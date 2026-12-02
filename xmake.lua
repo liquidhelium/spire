@@ -30,5 +30,9 @@ target("spire")
         os.cp(path.join(engine:installdir(), "bin", "*.dll"), target:targetdir())
         local resources = path.join(target:targetdir(), "Resources")
         os.rm(resources)
-        os.cp(path.join(os.projectdir(), "assets"), resources)
+        os.mkdir(resources)
+        local assets = path.join(os.projectdir(), "assets")
+        for _, asset in ipairs(os.filedirs(path.join(assets, "*|designs|.gitkeep"))) do
+            os.cp(asset, resources .. "/")
+        end
     end)

@@ -1,0 +1,38 @@
+#pragma once
+
+#include "2d/CCScene.h"
+
+#include <array>
+
+namespace cocos2d {
+class LayerGradient;
+class Sprite;
+}
+
+namespace spire {
+
+class MainMenuScene final : public cocos2d::Scene {
+public:
+    CREATE_FUNC(MainMenuScene);
+    bool init() override;
+
+    static constexpr const char* cursorLeftWindow = "spire.cursorLeftWindow";
+
+private:
+    void onEnter() override;
+    void layout();
+    void clearPointerState();
+    void updateMenuColors();
+    [[nodiscard]] int itemAt(cocos2d::Vec2 position) const;
+
+    cocos2d::LayerGradient* background_ = nullptr;
+    cocos2d::Sprite* decor_ = nullptr;
+    cocos2d::Sprite* title_ = nullptr;
+    cocos2d::Node* menu_ = nullptr;
+    std::array<cocos2d::Sprite*, 4> items_{};
+    int hovered_ = -1;
+    int pressed_ = -1;
+    int clicked_ = -1;
+};
+
+} // namespace spire
