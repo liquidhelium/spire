@@ -1,5 +1,7 @@
 #include "scenes/MainMenuScene.hpp"
 
+#include "scenes/MainMenuDecorations.hpp"
+
 #include "2d/CCLayer.h"
 #include "2d/CCSprite.h"
 #include "base/CCDirector.h"
@@ -26,6 +28,19 @@ constexpr const char* itemTextures[] = {
     "main-menu/start.png", "main-menu/continue.png", "main-menu/settings.png", "main-menu/about.png",
 };
 constexpr float rowBottoms[] = {347.0f, 260.0f, 173.0f, 85.0f};
+constexpr float titleSlideDuration = 0.56f;
+constexpr float menuSlideDelay = 0.15f;
+constexpr float menuStagger = 0.085f;
+constexpr float menuSlideDuration = 0.46f;
+
+float itemDelay(std::size_t index) {
+    return menuSlideDelay + static_cast<float>(index) * menuStagger;
+}
+
+float distanceRemaining(float elapsed, float duration) {
+    const float remaining = 1.0f - std::clamp(elapsed / duration, 0.0f, 1.0f);
+    return remaining * remaining * remaining;
+}
 
 Vec2 cursorPosition(Event* event) {
     const auto* mouse = static_cast<EventMouse*>(event);
@@ -42,7 +57,7 @@ bool MainMenuScene::init() {
     }
 
     background_ = LayerGradient::create({0, 0, 0, 255}, {61, 1, 70, 255});
-    decor_ = Sprite::create("main-menu/decor.png");
+    decor_ = MainMenuDecorations::create();
     title_ = Sprite::create("main-menu/title.png");
     menu_ = Node::create();
     if (!background_ || !decor_ || !title_ || !menu_) {
@@ -104,8 +119,19 @@ bool MainMenuScene::init() {
 
 void MainMenuScene::onEnter() {
     Scene::onEnter();
+    entranceTime_ = 0.0f;
+    decor_->beginEntrance();
     // GLFW can resize the window before scene-graph listeners become active.
     layout();
+    scheduleUpdate();
+}
+
+void MainMenuScene::update(float dt) {
+    entranceTime_ += dt;
+    placeEntranceItems();
+    if (entranceTime_ >= itemDelay(items_.size() - 1) + menuSlideDuration) {
+        unscheduleUpdate();
+    }
 }
 
 void MainMenuScene::layout() {
@@ -115,19 +141,35 @@ void MainMenuScene::layout() {
     const float heightScale = canvas.height / designHeight;
     const float uiScale = std::min(widthScale, heightScale);
     background_->setContentSize(canvas);
-    decor_->setPosition(canvas.width * 0.5f, canvas.height * 0.5f);
-    // Crop only decorative artwork; keep the title and menu anchored to the window.
-    decor_->setScale(assetScale * std::max(widthScale, heightScale));
-    title_->setPosition(titleLeftInset * uiScale, canvas.height - titleTopInset * uiScale);
+    // Cover the background; keep the title and menu anchored to the window.
+    decor_->layout(canvas, uiScale, std::max(widthScale, heightScale));
+    title_->setPositionX(titleLeftInset * uiScale);
     title_->setScale(assetScale * uiScale); // Logo and shadow share the same sprite.
     menu_->setPosition(canvas.width - menuRightInset * uiScale, 0.0f);
     menu_->setScale(uiScale);
+    placeEntranceItems();
     clearPointerState();
+}
+
+void MainMenuScene::placeEntranceItems() {
+    const float uiScale = menu_->getScale();
+    const float titleTravel = titleTopInset + title_->getContentSize().height * assetScale + 2.0f;
+    const float titleOffset = titleTravel * distanceRemaining(entranceTime_, titleSlideDuration);
+    title_->setPositionY(background_->getContentSize().height + (titleOffset - titleTopInset) * uiScale);
+
+    for (std::size_t i = 0; i < items_.size(); ++i) {
+        auto* item = items_[i];
+        const float travel = menuRightInset + item->getContentSize().width * assetScale + 2.0f;
+        item->setPositionX(travel * distanceRemaining(entranceTime_ - itemDelay(i), menuSlideDuration));
+    }
 }
 
 int MainMenuScene::itemAt(cocos2d::Vec2 position) const {
     const auto local = menu_->convertToNodeSpace(position);
     for (std::size_t i = 0; i < items_.size(); ++i) {
+        if (entranceTime_ < itemDelay(i) + menuSlideDuration) {
+            continue;
+        }
         auto hit = items_[i]->getBoundingBox();
         hit.origin -= cocos2d::Vec2{12.0f, 10.0f};
         hit.size.width += 24.0f;
