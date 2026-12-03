@@ -1,0 +1,130 @@
+#pragma once
+
+#include "game/Types.hpp"
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace spire::game {
+
+class BattleEngine;
+struct CardInstance;
+
+struct EffectContext {
+    BattleEngine& engine;
+    ActorId sourceId = kInvalidActorId;
+    std::optional<ActorId> targetId;
+    const CardInstance* sourceCard = nullptr;
+};
+
+class IEffect {
+public:
+    virtual ~IEffect() = default;
+    virtual void enqueue(EffectContext& ctx) const = 0;
+    [[nodiscard]] virtual std::string describe() const = 0;
+};
+
+enum class EffectTarget {
+    CardTarget,
+    Self,
+    AllEnemies,
+    AllAllies,
+};
+
+class DamageEffect final : public IEffect {
+public:
+    DamageEffect(int amount, EffectTarget scope = EffectTarget::CardTarget, bool piercing = false);
+    void enqueue(EffectContext& ctx) const override;
+    [[nodiscard]] std::string describe() const override;
+
+private:
+    int amount_;
+    EffectTarget scope_;
+    bool piercing_;
+};
+
+class GainBlockEffect final : public IEffect {
+public:
+    GainBlockEffect(int amount, EffectTarget scope = EffectTarget::Self);
+    void enqueue(EffectContext& ctx) const override;
+    [[nodiscard]] std::string describe() const override;
+
+private:
+    int amount_;
+    EffectTarget scope_;
+};
+
+class ApplyStatusEffect final : public IEffect {
+public:
+    ApplyStatusEffect(StatusType status, int stacks, EffectTarget scope = EffectTarget::CardTarget);
+    void enqueue(EffectContext& ctx) const override;
+    [[nodiscard]] std::string describe() const override;
+
+private:
+    StatusType status_;
+    int stacks_;
+    EffectTarget scope_;
+};
+
+class DrawCardEffect final : public IEffect {
+public:
+    explicit DrawCardEffect(int count);
+    void enqueue(EffectContext& ctx) const override;
+    [[nodiscard]] std::string describe() const override;
+
+private:
+    int count_;
+};
+
+class GainEnergyEffect final : public IEffect {
+public:
+    explicit GainEnergyEffect(int amount);
+    void enqueue(EffectContext& ctx) const override;
+    [[nodiscard]] std::string describe() const override;
+
+private:
+    int amount_;
+};
+
+struct CardDef {
+    std::string id;
+    std::string name;
+    std::string description;
+    CardType type = CardType::Attack;
+    TargetType target = TargetType::None;
+    int cost = 0;
+    bool exhausts = false;
+    std::vector<std::shared_ptr<const IEffect>> effects;
+};
+
+struct CardInstance {
+    CardInstanceId uid = kInvalidCardInstanceId;
+    ActorId ownerId = kInvalidActorId;
+    const CardDef* def = nullptr;
+    std::optional<int> costOverride;
+
+    [[nodiscard]] int effectiveCost() const {
+        if (costOverride.has_value()) {
+            return *costOverride;
+        }
+        return def ? def->cost : 0;
+    }
+};
+
+class CardRegistry {
+public:
+    bool registerCard(CardDef def);
+    [[nodiscard]] const CardDef* find(std::string_view id) const;
+    [[nodiscard]] std::size_t size() const { return defs_.size(); }
+
+    [[nodiscard]] static CardRegistry createCoreRegistry();
+
+private:
+    std::unordered_map<std::string, CardDef> defs_;
+};
+
+} // namespace spire::game

@@ -1,0 +1,25 @@
+#pragma once
+
+#include "2d/CCScene.h"
+
+namespace cocos2d {
+class LayerColor;
+class Node;
+}
+
+namespace spire {
+
+class ModeSelectScene final : public cocos2d::Scene {
+public:
+    CREATE_FUNC(ModeSelectScene);
+    bool init() override;
+
+private:
+    void onEnter() override;
+    void layout();
+
+    cocos2d::LayerColor* background_ = nullptr;
+    cocos2d::Node* root_ = nullptr;
+};
+
+} // namespace spire

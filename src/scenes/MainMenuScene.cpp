@@ -1,6 +1,7 @@
 #include "scenes/MainMenuScene.hpp"
 
 #include "scenes/MainMenuDecorations.hpp"
+#include "scenes/ModeSelectScene.hpp"
 
 #include "2d/CCLayer.h"
 #include "2d/CCSprite.h"
@@ -100,7 +101,13 @@ bool MainMenuScene::init() {
         if (static_cast<EventMouse*>(event)->getMouseButton() == EventMouse::MouseButton::BUTTON_LEFT) {
             hovered_ = itemAt(cursorPosition(event));
             if (pressed_ >= 0 && pressed_ == hovered_) {
-                clicked_ = pressed_; // Visual acknowledgment only; no menu actions yet.
+                clicked_ = pressed_;
+                if (clicked_ == 0) {
+                    if (auto* next = ModeSelectScene::create()) {
+                        Director::getInstance()->replaceScene(next);
+                        return;
+                    }
+                }
             }
             pressed_ = -1;
             updateMenuColors();
