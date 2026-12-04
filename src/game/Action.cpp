@@ -67,8 +67,8 @@ std::string DamageAction::debugName() const {
     return "DamageAction";
 }
 
-GainBlockAction::GainBlockAction(ActorId targetId, int amount)
-    : targetId_(targetId), amount_(amount) {}
+GainBlockAction::GainBlockAction(ActorId sourceId, ActorId targetId, int amount)
+    : sourceId_(sourceId), targetId_(targetId), amount_(amount) {}
 
 void GainBlockAction::execute(BattleEngine& engine) {
     if (amount_ <= 0) {
@@ -83,15 +83,13 @@ void GainBlockAction::execute(BattleEngine& engine) {
     BattleEvent event;
     event.type = BattleEventType::BlockGained;
     event.round = engine.round();
-    event.sourceId = targetId_;
+    event.sourceId = sourceId_;
     event.targetId = targetId_;
     event.value = amount_;
     event.secondaryValue = target->block;
     engine.emitEvent(event);
 
-    const std::optional<ActorId> scoped =
-        target->team == Team::Player ? std::optional<ActorId>(targetId_) : std::nullopt;
-    engine.dispatchTrigger(TriggerTiming::OnBlockGained, event, scoped);
+    engine.dispatchTrigger(TriggerTiming::OnBlockGained, event);
 }
 
 std::string GainBlockAction::debugName() const {

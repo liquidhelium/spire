@@ -68,7 +68,6 @@ public:
     void dispatchTrigger(TriggerTiming timing,
                          const BattleEvent& event,
                          std::optional<ActorId> scopedPlayerId = std::nullopt);
-    void applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing);
 
     [[nodiscard]] BattlePhase phase() const { return phase_; }
     [[nodiscard]] int round() const { return round_; }
@@ -85,11 +84,17 @@ public:
     [[nodiscard]] std::mt19937_64& rng() { return rng_; }
 
 private:
+    friend class DamageAction;
+    friend class TriggerPoisonAction;
+
+    void applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing);
     void beginPlayerTurn();
     void executeEnemyTurn();
+    void tryAdvanceFromPlayerTurn();
     void drainActionQueue();
     void refreshReactiveIntents();
     void decideAllEnemyIntents();
+    [[nodiscard]] std::optional<BattlePhase> battleOutcome() const;
     bool checkBattleEnd();
     [[nodiscard]] bool allLivingPlayersEndedTurn() const;
     [[nodiscard]] std::vector<BattleEvent> sliceEvents(std::size_t startIndex) const;
@@ -112,6 +117,7 @@ private:
     std::vector<EnemyState> enemies_;
     std::deque<std::unique_ptr<IAction>> actionQueue_;
     std::vector<BattleEvent> eventLog_;
+    bool resolvingCommand_ = false;
 };
 
 } // namespace spire::game

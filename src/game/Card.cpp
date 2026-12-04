@@ -60,7 +60,7 @@ GainBlockEffect::GainBlockEffect(int amount, EffectTarget scope)
 
 void GainBlockEffect::enqueue(EffectContext& ctx) const {
     for (const ActorId target : resolveTargets(ctx, scope_)) {
-        ctx.engine.enqueueBottom(std::make_unique<GainBlockAction>(target, amount_));
+        ctx.engine.enqueueBottom(std::make_unique<GainBlockAction>(ctx.sourceId, target, amount_));
     }
 }
 

@@ -81,6 +81,7 @@ enum class CommandError {
     InvalidTarget,
     TargetDead,
     TargetWrongTeam,
+    ReentrancyNotAllowed,
 };
 
 [[nodiscard]] constexpr const char* toString(Team team) {
@@ -217,6 +218,8 @@ enum class CommandError {
         return "TargetDead";
     case CommandError::TargetWrongTeam:
         return "TargetWrongTeam";
+    case CommandError::ReentrancyNotAllowed:
+        return "ReentrancyNotAllowed";
     }
     return "Unknown";
 }

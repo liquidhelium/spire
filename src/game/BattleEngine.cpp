@@ -5,6 +5,17 @@
 #include <utility>
 
 namespace spire::game {
+namespace {
+
+struct ScopedResolutionGuard {
+    bool& flag;
+    explicit ScopedResolutionGuard(bool& target) : flag(target) { flag = true; }
+    ~ScopedResolutionGuard() { flag = false; }
+    ScopedResolutionGuard(const ScopedResolutionGuard&) = delete;
+    ScopedResolutionGuard& operator=(const ScopedResolutionGuard&) = delete;
+};
+
+} // namespace
 
 BasicAttackEnemyAI::BasicAttackEnemyAI(int attackDamage) : attackDamage_(attackDamage) {}
 
@@ -84,12 +95,18 @@ ActorId BattleEngine::addEnemy(EnemySetup setup) {
 
 CommandResult BattleEngine::startBattle() {
     const std::size_t eventStart = eventLog_.size();
+    if (resolvingCommand_) {
+        return {false, CommandError::ReentrancyNotAllowed,
+                "Cannot call startBattle re-entrantly while resolving a command", {}};
+    }
     if (phase_ != BattlePhase::NotStarted) {
         return {false, CommandError::BattleNotActive, "Battle already started", {}};
     }
     if (players_.empty() || enemies_.empty()) {
         return {false, CommandError::BattleNotActive, "Battle requires at least 1 player and 1 enemy", {}};
     }
+
+    ScopedResolutionGuard guard(resolvingCommand_);
 
     for (auto& player : players_) {
         player.deck.shuffleDrawPile(rng_);
@@ -115,6 +132,11 @@ CommandResult BattleEngine::startBattle() {
 CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     const std::size_t eventStart = eventLog_.size();
 
+    if (resolvingCommand_) {
+        return rejectCommand(cmd, CommandError::ReentrancyNotAllowed,
+                             "Cannot submitPlayCard re-entrantly while resolving another command",
+                             eventStart);
+    }
     if (phase_ == BattlePhase::NotStarted || phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
         return rejectCommand(cmd, CommandError::BattleNotActive, "Battle is not active", eventStart);
     }
@@ -190,6 +212,8 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
         return rejectCommand(cmd, CommandError::UnexpectedTarget, oss.str(), eventStart);
     }
 
+    ScopedResolutionGuard guard(resolvingCommand_);
+
     if (cost != 0) {
         player->energy -= cost;
         BattleEvent energyEvent;
@@ -244,10 +268,12 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     movedEvent.toPile = destPile;
     emitEvent(std::move(movedEvent));
 
-    if (phase_ != BattlePhase::Victory && phase_ != BattlePhase::Defeat) {
-        refreshReactiveIntents();
-        checkBattleEnd();
+    if (checkBattleEnd()) {
+        return {true, CommandError::None, "OK", sliceEvents(eventStart)};
     }
+
+    refreshReactiveIntents();
+    tryAdvanceFromPlayerTurn();
 
     return {true, CommandError::None, "OK", sliceEvents(eventStart)};
 }
@@ -255,6 +281,11 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
 CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
     const std::size_t eventStart = eventLog_.size();
 
+    if (resolvingCommand_) {
+        return rejectEndTurn(cmd, CommandError::ReentrancyNotAllowed,
+                             "Cannot submitEndTurn re-entrantly while resolving another command",
+                             eventStart);
+    }
     if (phase_ == BattlePhase::NotStarted || phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
         return rejectEndTurn(cmd, CommandError::BattleNotActive, "Battle is not active", eventStart);
     }
@@ -275,6 +306,8 @@ CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
         return rejectEndTurn(cmd, CommandError::PlayerAlreadyEndedTurn, "Player already ended turn", eventStart);
     }
 
+    ScopedResolutionGuard guard(resolvingCommand_);
+
     player->endedTurn = true;
     BattleEvent endedEvent;
     endedEvent.type = BattleEventType::PlayerEndedTurn;
@@ -286,19 +319,7 @@ CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
     enqueueBottom(std::make_unique<DiscardHandAction>(cmd.playerId));
     drainActionQueue();
 
-    if (checkBattleEnd()) {
-        return {true, CommandError::None, "OK", sliceEvents(eventStart)};
-    }
-
-    if (allLivingPlayersEndedTurn()) {
-        BattleEvent turnEndEvent;
-        turnEndEvent.type = BattleEventType::TurnEnded;
-        turnEndEvent.round = round_;
-        turnEndEvent.detail = "PlayerTurn";
-        emitEvent(std::move(turnEndEvent));
-
-        executeEnemyTurn();
-    }
+    tryAdvanceFromPlayerTurn();
 
     return {true, CommandError::None, "OK", sliceEvents(eventStart)};
 }
@@ -384,7 +405,6 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
         diedEvent.targetId = target->id;
         diedEvent.detail = target->name;
         emitEvent(std::move(diedEvent));
-        checkBattleEnd();
     }
 }
 
@@ -487,9 +507,27 @@ void BattleEngine::beginPlayerTurn() {
         }
     }
     drainActionQueue();
-    if (phase_ != BattlePhase::Victory && phase_ != BattlePhase::Defeat) {
-        refreshReactiveIntents();
-        checkBattleEnd();
+    if (checkBattleEnd()) {
+        return;
+    }
+    refreshReactiveIntents();
+}
+
+void BattleEngine::tryAdvanceFromPlayerTurn() {
+    if (phase_ != BattlePhase::PlayerTurn) {
+        return;
+    }
+    if (checkBattleEnd()) {
+        return;
+    }
+    if (allLivingPlayersEndedTurn()) {
+        BattleEvent turnEndEvent;
+        turnEndEvent.type = BattleEventType::TurnEnded;
+        turnEndEvent.round = round_;
+        turnEndEvent.detail = "PlayerTurn";
+        emitEvent(std::move(turnEndEvent));
+
+        executeEnemyTurn();
     }
 }
 
@@ -503,8 +541,8 @@ void BattleEngine::executeEnemyTurn() {
     emitEvent(std::move(enemyTurnStart));
 
     for (std::size_t i = 0; i < enemies_.size(); ++i) {
-        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
-            break;
+        if (checkBattleEnd()) {
+            return;
         }
         if (!enemies_[i].isAlive()) {
             continue;
@@ -514,8 +552,8 @@ void BattleEngine::executeEnemyTurn() {
         enqueueBottom(std::make_unique<TriggerPoisonAction>(enemyId));
         drainActionQueue();
 
-        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
-            break;
+        if (checkBattleEnd()) {
+            return;
         }
         if (!enemies_[i].isAlive()) {
             continue;
@@ -523,9 +561,13 @@ void BattleEngine::executeEnemyTurn() {
 
         enqueueBottom(std::make_unique<EnemyActAction>(enemyId));
         drainActionQueue();
+
+        if (checkBattleEnd()) {
+            return;
+        }
     }
 
-    if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
+    if (checkBattleEnd()) {
         return;
     }
 
@@ -543,7 +585,7 @@ void BattleEngine::executeEnemyTurn() {
 void BattleEngine::drainActionQueue() {
     std::size_t steps = 0;
     while (!actionQueue_.empty() && steps < kMaxActionsPerFlush) {
-        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
+        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat || battleOutcome().has_value()) {
             actionQueue_.clear();
             break;
         }
@@ -552,7 +594,7 @@ void BattleEngine::drainActionQueue() {
         action->execute(*this);
         ++steps;
     }
-    if (steps >= kMaxActionsPerFlush) {
+    if (steps >= kMaxActionsPerFlush || battleOutcome().has_value()) {
         actionQueue_.clear();
     }
 }
@@ -596,36 +638,36 @@ void BattleEngine::decideAllEnemyIntents() {
     }
 }
 
+std::optional<BattlePhase> BattleEngine::battleOutcome() const {
+    const bool anyEnemyAlive = std::any_of(enemies_.begin(), enemies_.end(),
+                                           [](const EnemyState& e) { return e.isAlive(); });
+    if (!anyEnemyAlive) {
+        return BattlePhase::Victory;
+    }
+    const bool anyPlayerAlive = std::any_of(players_.begin(), players_.end(),
+                                            [](const PlayerState& p) { return p.isAlive(); });
+    if (!anyPlayerAlive) {
+        return BattlePhase::Defeat;
+    }
+    return std::nullopt;
+}
+
 bool BattleEngine::checkBattleEnd() {
     if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
         return true;
     }
-    const bool anyEnemyAlive = std::any_of(enemies_.begin(), enemies_.end(),
-                                           [](const EnemyState& e) { return e.isAlive(); });
-    const bool anyPlayerAlive = std::any_of(players_.begin(), players_.end(),
-                                            [](const PlayerState& p) { return p.isAlive(); });
-
-    if (!anyEnemyAlive) {
-        phase_ = BattlePhase::Victory;
-        BattleEvent endEvent;
-        endEvent.type = BattleEventType::BattleEnded;
-        endEvent.round = round_;
-        endEvent.flag = true;
-        endEvent.detail = "Victory";
-        emitEvent(std::move(endEvent));
-        return true;
+    const auto outcome = battleOutcome();
+    if (!outcome.has_value()) {
+        return false;
     }
-    if (!anyPlayerAlive) {
-        phase_ = BattlePhase::Defeat;
-        BattleEvent endEvent;
-        endEvent.type = BattleEventType::BattleEnded;
-        endEvent.round = round_;
-        endEvent.flag = false;
-        endEvent.detail = "Defeat";
-        emitEvent(std::move(endEvent));
-        return true;
-    }
-    return false;
+    phase_ = *outcome;
+    BattleEvent endEvent;
+    endEvent.type = BattleEventType::BattleEnded;
+    endEvent.round = round_;
+    endEvent.flag = (phase_ == BattlePhase::Victory);
+    endEvent.detail = phase_ == BattlePhase::Victory ? "Victory" : "Defeat";
+    emitEvent(std::move(endEvent));
+    return true;
 }
 
 bool BattleEngine::allLivingPlayersEndedTurn() const {

@@ -397,6 +397,16 @@ void testPoisonAndRetainBlockRules() {
             std::make_shared<GainBlockEffect>(5, EffectTarget::Self),
         },
     });
+    registry.registerCard(CardDef{
+        .id = "pierce_strike",
+        .name = "Pierce Strike",
+        .description = "Deal 5 piercing damage.",
+        .type = CardType::Attack,
+        .target = TargetType::SingleEnemy,
+        .cost = 1,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(5, EffectTarget::CardTarget, true)},
+    });
 
     class GuardAndAttackAI final : public IEnemyAI {
     public:
@@ -405,7 +415,7 @@ void testPoisonAndRetainBlockRules() {
             return {"GuardAndStrike", 3, true, target};
         }
         void enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) override {
-            engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, 10));
+            engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, 10));
             engine.enqueueBottom(std::make_unique<DamageAction>(self.id, intent.preferredTargetId, intent.primaryValue, false));
         }
     };
@@ -416,7 +426,7 @@ void testPoisonAndRetainBlockRules() {
         .maxHp = 70,
         .maxEnergy = 3,
         .drawPerTurn = 5,
-        .starterDeckIds = {"poison_dart", "barricade_stance", "defend"},
+        .starterDeckIds = {"poison_dart", "barricade_stance", "defend", "pierce_strike"},
         .passive = nullptr,
         .relics = {},
     });
@@ -443,14 +453,13 @@ void testPoisonAndRetainBlockRules() {
     TEST_CHECK(player->deck.exhaustPile().size() == 1);
 
     // Give enemy 10 Block right now to verify Poison pierces Block at EnemyTurn start.
-    engine.enqueueBottom(std::make_unique<GainBlockAction>(e1, 10));
+    engine.enqueueBottom(std::make_unique<GainBlockAction>(e1, e1, 10));
     TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "defend")->uid, std::nullopt}).ok);
     TEST_CHECK(player->block == 10);
     TEST_CHECK(enemy->block == 10);
 
     // End Turn -> Enemy Turn:
     // 1. ClearBlock clears enemy's 10 block -> Poison deals 4 piercing damage (30->26), decays to 3.
-    //    (Even if enemy hadn't cleared block, piercing flag ignores block; let's also verify piercing explicitly below.)
     // 2. Enemy gains 10 block and deals 3 damage to player (player block 10 -> 7).
     // 3. Round 2 PlayerTurn: player has RetainBlock, so 7 block stays!
     TEST_CHECK(engine.submitEndTurn({p1}).ok);
@@ -459,8 +468,10 @@ void testPoisonAndRetainBlockRules() {
     TEST_CHECK(player->hp == 70);
     TEST_CHECK(player->block == 7);
 
-    // Direct piercing check: apply 5 piercing damage to enemy who now has 10 block.
-    engine.applyDamage(p1, e1, 5, true);
+    // Piercing card check through normal command path: deal 5 piercing damage while enemy has 10 block.
+    const auto* pierceCard = findFirstCardInHand(*player, "pierce_strike");
+    TEST_CHECK(pierceCard != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, pierceCard->uid, e1}).ok);
     TEST_CHECK(enemy->block == 10);
     TEST_CHECK(enemy->hp == 21);
 }
@@ -473,10 +484,10 @@ void testActionQueueTopVsBottomAndTriggerOrder() {
         void onTrigger(TriggerTiming timing, const BattleEvent&, BattleEngine& engine, ActorId ownerId) override {
             trace_.push_back(std::string("Passive:") + toString(timing));
             if (timing == TriggerTiming::OnBattleStart) {
-                engine.enqueueBottom(std::make_unique<GainBlockAction>(ownerId, 2));
+                engine.enqueueBottom(std::make_unique<GainBlockAction>(ownerId, ownerId, 2));
             } else if (timing == TriggerTiming::OnCardPlayed) {
                 // enqueueTop must run BEFORE the card's own enqueueBottom DamageAction!
-                engine.enqueueTop(std::make_unique<GainBlockAction>(ownerId, 3));
+                engine.enqueueTop(std::make_unique<GainBlockAction>(ownerId, ownerId, 3));
             }
         }
     private:
@@ -505,12 +516,12 @@ void testActionQueueTopVsBottomAndTriggerOrder() {
             public:
                 RecordAction(ActorId src, ActorId dst, int dmg, std::vector<std::string>& trace)
                     : src_(src), dst_(dst), dmg_(dmg), trace_(trace) {}
-                void execute(BattleEngine& engine) override {
-                    trace_.push_back("BottomCardDamage:" + std::to_string(engine.findPlayer(src_)->block));
-                    engine.applyDamage(src_, dst_, dmg_, false);
-                }
                 std::string debugName() const override { return "RecordAction"; }
             private:
+                void execute(BattleEngine& engine) override {
+                    trace_.push_back("BottomCardDamage:" + std::to_string(engine.findPlayer(src_)->block));
+                    engine.enqueueTop(std::make_unique<DamageAction>(src_, dst_, dmg_, false));
+                }
                 ActorId src_;
                 ActorId dst_;
                 int dmg_;
@@ -756,6 +767,553 @@ void testTwoPlayerSyncCoopTurn() {
     TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
 }
 
+void testTwoPlayerTurnAdvancesWhenRemainingPlayerDiesMidPlay() {
+    auto registry = CardRegistry::createCoreRegistry();
+    registry.registerCard(CardDef{
+        .id = "blood_pact",
+        .name = "Blood Pact",
+        .description = "Lose 2 HP.",
+        .type = CardType::Skill,
+        .target = TargetType::Self,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(2, EffectTarget::Self, true)},
+    });
+
+    BattleEngine engine(registry, 314ULL);
+    const ActorId p1 = engine.addPlayer(PlayerSetup{
+        .name = "Survivor",
+        .maxHp = 20,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"strike", "strike", "defend", "defend", "strike"},
+        .passive = nullptr,
+        .relics = {},
+    });
+    const ActorId p2 = engine.addPlayer(PlayerSetup{
+        .name = "Martyr",
+        .maxHp = 2,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"blood_pact", "defend"},
+        .passive = nullptr,
+        .relics = {},
+    });
+    const ActorId e1 = engine.addEnemy(EnemySetup{
+        .name = "Cultist",
+        .maxHp = 30,
+        .ai = std::make_unique<BasicAttackEnemyAI>(5),
+    });
+
+    TEST_CHECK(engine.startBattle().ok);
+    const auto* player1 = engine.findPlayer(p1);
+    const auto* player2 = engine.findPlayer(p2);
+    const auto* enemy = engine.findEnemy(e1);
+
+    // P1 ends turn first; battle remains in Round 1 PlayerTurn while P2 is still alive and active.
+    TEST_CHECK(engine.submitEndTurn({p1}).ok);
+    TEST_CHECK(engine.phase() == BattlePhase::PlayerTurn);
+    TEST_CHECK(engine.round() == 1);
+
+    // P2 plays self-damage card and dies. Turn must advance automatically without deadlocking!
+    const auto* bloodPact = findFirstCardInHand(*player2, "blood_pact");
+    TEST_CHECK(bloodPact != nullptr);
+    const auto res = engine.submitPlayCard({p2, bloodPact->uid, std::nullopt});
+    TEST_CHECK(res.ok);
+    TEST_CHECK(!player2->isAlive());
+    TEST_CHECK(player1->isAlive());
+    TEST_CHECK(countEventType(res.events, BattleEventType::EnemyActed) == 1);
+    TEST_CHECK(player1->hp == 15);
+    TEST_CHECK(engine.phase() == BattlePhase::PlayerTurn);
+    TEST_CHECK(engine.round() == 2);
+    TEST_CHECK(!player1->endedTurn);
+
+    // P1 can play normally in Round 2.
+    const auto* p1Strike = findFirstCardInHand(*player1, "strike");
+    TEST_CHECK(p1Strike != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, p1Strike->uid, e1}).ok);
+    TEST_CHECK(enemy->hp == 24);
+}
+
+void testBattleEndedEmittedAfterCardMovedOnLethalPlay() {
+    auto registry = CardRegistry::createCoreRegistry();
+    registry.registerCard(CardDef{
+        .id = "iron_wave",
+        .name = "Iron Wave",
+        .description = "Deal 6 damage, then gain 4 Block.",
+        .type = CardType::Attack,
+        .target = TargetType::SingleEnemy,
+        .cost = 1,
+        .exhausts = false,
+        .effects = {
+            std::make_shared<DamageEffect>(6, EffectTarget::CardTarget, false),
+            std::make_shared<GainBlockEffect>(4, EffectTarget::Self),
+        },
+    });
+    registry.registerCard(CardDef{
+        .id = "lethal_poison",
+        .name = "Deadly Poison",
+        .description = "Apply 5 Poison.",
+        .type = CardType::Skill,
+        .target = TargetType::SingleEnemy,
+        .cost = 1,
+        .exhausts = false,
+        .effects = {std::make_shared<ApplyStatusEffect>(StatusType::Poison, 5, EffectTarget::CardTarget)},
+    });
+
+    // Sub-case A: Lethal play card moves to discard BEFORE BattleEnded is emitted as final event.
+    {
+        BattleEngine engine(registry, 7ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Hero",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"iron_wave"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "LastGoblin",
+            .maxHp = 6,
+            .ai = std::make_unique<BasicAttackEnemyAI>(4),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player = engine.findPlayer(p1);
+        const auto* wave = findFirstCardInHand(*player, "iron_wave");
+        TEST_CHECK(wave != nullptr);
+
+        const auto res = engine.submitPlayCard({p1, wave->uid, e1});
+        TEST_CHECK(res.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Victory);
+        TEST_CHECK(player->block == 0);
+        TEST_CHECK(countEventType(res.events, BattleEventType::BlockGained) == 0);
+        TEST_CHECK(player->deck.hand().empty());
+        TEST_CHECK(player->deck.discardPile().size() == 1);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!res.events.empty());
+        TEST_CHECK(res.events.back().type == BattleEventType::BattleEnded);
+
+        int cardMovedIdx = -1;
+        int battleEndedIdx = -1;
+        for (std::size_t i = 0; i < res.events.size(); ++i) {
+            if (res.events[i].type == BattleEventType::CardMoved) {
+                cardMovedIdx = static_cast<int>(i);
+            } else if (res.events[i].type == BattleEventType::BattleEnded) {
+                battleEndedIdx = static_cast<int>(i);
+            }
+        }
+        TEST_CHECK(cardMovedIdx >= 0 && battleEndedIdx > cardMovedIdx);
+    }
+
+    // Sub-case B: Poison kills last enemy during EnemyTurn; must end in Round 1 without advancing round.
+    {
+        BattleEngine engine(registry, 13ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Alchemist",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"lethal_poison"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "PoisonedSlime",
+            .maxHp = 5,
+            .ai = std::make_unique<BasicAttackEnemyAI>(9),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* poison = findFirstCardInHand(*engine.findPlayer(p1), "lethal_poison");
+        TEST_CHECK(poison != nullptr);
+        TEST_CHECK(engine.submitPlayCard({p1, poison->uid, e1}).ok);
+
+        const auto endRes = engine.submitEndTurn({p1});
+        TEST_CHECK(endRes.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Victory);
+        TEST_CHECK(engine.round() == 1);
+        TEST_CHECK(engine.findPlayer(p1)->hp == 50);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::EnemyActed) == 0);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::TurnStarted) == 1);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!endRes.events.empty() && endRes.events.back().type == BattleEventType::BattleEnded);
+    }
+}
+
+void testAllyBlockPreservesSourceAndTarget() {
+    struct BlockObservation {
+        ActorId listenerOwner;
+        ActorId sourceId;
+        ActorId targetId;
+        int value;
+    };
+
+    class BlockObserverRelic final : public IRelic {
+    public:
+        BlockObserverRelic(std::string id, std::vector<BlockObservation>& out)
+            : id_(std::move(id)), out_(out) {}
+        std::string id() const override { return id_; }
+        std::string name() const override { return id_; }
+        void onTrigger(TriggerTiming timing,
+                       const BattleEvent& event,
+                       BattleEngine&,
+                       ActorId ownerId) override {
+            if (timing == TriggerTiming::OnBlockGained) {
+                out_.push_back(BlockObservation{ownerId, event.sourceId, event.targetId, event.value});
+            }
+        }
+    private:
+        std::string id_;
+        std::vector<BlockObservation>& out_;
+    };
+
+    auto registry = CardRegistry::createCoreRegistry();
+    registry.registerCard(CardDef{
+        .id = "ally_shield",
+        .name = "Cover",
+        .description = "Give an ally 6 Block.",
+        .type = CardType::Skill,
+        .target = TargetType::SingleAlly,
+        .cost = 1,
+        .exhausts = false,
+        .effects = {std::make_shared<GainBlockEffect>(6, EffectTarget::CardTarget)},
+    });
+
+    std::vector<BlockObservation> p1Observations;
+    std::vector<BlockObservation> p2Observations;
+
+    std::vector<std::unique_ptr<IRelic>> p1Relics;
+    p1Relics.push_back(std::make_unique<BlockObserverRelic>("p1_obs", p1Observations));
+    std::vector<std::unique_ptr<IRelic>> p2Relics;
+    p2Relics.push_back(std::make_unique<BlockObserverRelic>("p2_obs", p2Observations));
+
+    BattleEngine engine(registry, 99ULL);
+    const ActorId p1 = engine.addPlayer(PlayerSetup{
+        .name = "Vanguard",
+        .maxHp = 80,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"ally_shield"},
+        .passive = nullptr,
+        .relics = std::move(p1Relics),
+    });
+    const ActorId p2 = engine.addPlayer(PlayerSetup{
+        .name = "Alchemist",
+        .maxHp = 70,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"strike"},
+        .passive = nullptr,
+        .relics = std::move(p2Relics),
+    });
+    engine.addEnemy(EnemySetup{
+        .name = "Dummy",
+        .maxHp = 30,
+        .ai = std::make_unique<BasicAttackEnemyAI>(4),
+    });
+
+    TEST_CHECK(engine.startBattle().ok);
+    const auto* cover = findFirstCardInHand(*engine.findPlayer(p1), "ally_shield");
+    TEST_CHECK(cover != nullptr);
+
+    const auto res = engine.submitPlayCard({p1, cover->uid, p2});
+    TEST_CHECK(res.ok);
+    TEST_CHECK(engine.findPlayer(p1)->block == 0);
+    TEST_CHECK(engine.findPlayer(p2)->block == 6);
+
+    int blockEvents = 0;
+    for (const auto& ev : res.events) {
+        if (ev.type == BattleEventType::BlockGained) {
+            ++blockEvents;
+            TEST_CHECK(ev.sourceId == p1);
+            TEST_CHECK(ev.targetId == p2);
+            TEST_CHECK(ev.value == 6);
+        }
+    }
+    TEST_CHECK(blockEvents == 1);
+
+    TEST_CHECK(p1Observations.size() == 1);
+    TEST_CHECK(p1Observations[0].listenerOwner == p1);
+    TEST_CHECK(p1Observations[0].sourceId == p1 && p1Observations[0].targetId == p2);
+
+    TEST_CHECK(p2Observations.size() == 1);
+    TEST_CHECK(p2Observations[0].listenerOwner == p2);
+    TEST_CHECK(p2Observations[0].sourceId == p1 && p2Observations[0].targetId == p2);
+}
+
+void testDefeatOnLastPlayerSelfDamageAndTurnStartPoison() {
+    auto registry = CardRegistry::createCoreRegistry();
+    registry.registerCard(CardDef{
+        .id = "blood_pact",
+        .name = "Blood Pact",
+        .description = "Lose 2 HP.",
+        .type = CardType::Skill,
+        .target = TargetType::Self,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(2, EffectTarget::Self, true)},
+    });
+
+    // Sub-case A: Solo player dies to self-damage card; must end Defeat after CardMoved without EnemyTurn.
+    {
+        BattleEngine engine(registry, 21ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "SoloHero",
+            .maxHp = 2,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"blood_pact"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "Cultist",
+            .maxHp = 30,
+            .ai = std::make_unique<BasicAttackEnemyAI>(5),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player = engine.findPlayer(p1);
+        const auto* pact = findFirstCardInHand(*player, "blood_pact");
+        TEST_CHECK(pact != nullptr);
+
+        const auto res = engine.submitPlayCard({p1, pact->uid, std::nullopt});
+        TEST_CHECK(res.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Defeat);
+        TEST_CHECK(player->deck.hand().empty());
+        TEST_CHECK(player->deck.discardPile().size() == 1);
+        TEST_CHECK(countEventType(res.events, BattleEventType::TurnStarted) == 0);
+        TEST_CHECK(countEventType(res.events, BattleEventType::EnemyActed) == 0);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!res.events.empty() && res.events.back().type == BattleEventType::BattleEnded);
+        TEST_CHECK(!res.events.back().flag);
+
+        int cardMovedIdx = -1;
+        int battleEndedIdx = -1;
+        for (std::size_t i = 0; i < res.events.size(); ++i) {
+            if (res.events[i].type == BattleEventType::CardMoved) {
+                cardMovedIdx = static_cast<int>(i);
+            } else if (res.events[i].type == BattleEventType::BattleEnded) {
+                battleEndedIdx = static_cast<int>(i);
+            }
+        }
+        TEST_CHECK(cardMovedIdx >= 0 && battleEndedIdx > cardMovedIdx);
+    }
+
+    // Sub-case B: Solo player dies to Poison at start of Round 2 PlayerTurn; Defeat unique at tail, no cards drawn.
+    {
+        class VenomSpitterAI final : public IEnemyAI {
+        public:
+            EnemyIntent decideIntent(const BattleEngine& engine, const EnemyState&) override {
+                return {"SpitVenom", 3, false, engine.players().front().id};
+            }
+            void enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) override {
+                engine.enqueueBottom(std::make_unique<ApplyStatusAction>(
+                    self.id, intent.preferredTargetId, StatusType::Poison, intent.primaryValue));
+            }
+        };
+
+        BattleEngine engine(registry, 22ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "PoisonedHero",
+            .maxHp = 3,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"strike", "defend"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "VenomSpitter",
+            .maxHp = 30,
+            .ai = std::make_unique<VenomSpitterAI>(),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto endRes = engine.submitEndTurn({p1});
+        TEST_CHECK(endRes.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Defeat);
+        TEST_CHECK(!engine.findPlayer(p1)->isAlive());
+        TEST_CHECK(engine.findPlayer(p1)->deck.hand().empty());
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::CardDrawn) == 0);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!endRes.events.empty() && endRes.events.back().type == BattleEventType::BattleEnded);
+        TEST_CHECK(!endRes.events.back().flag);
+    }
+}
+
+void testEndTurnHookLethalAndThornsEnemyTurnLethal() {
+    const auto registry = CardRegistry::createCoreRegistry();
+
+    // Sub-case A: OnTurnEnd relic kills last enemy; BattleEnded is final event & unique, no EnemyTurn starts.
+    {
+        class EndTurnBombRelic final : public IRelic {
+        public:
+            explicit EndTurnBombRelic(ActorId enemyId) : enemyId_(enemyId) {}
+            std::string id() const override { return "end_turn_bomb"; }
+            std::string name() const override { return "End Turn Bomb"; }
+            void onTrigger(TriggerTiming timing, const BattleEvent&, BattleEngine& engine, ActorId ownerId) override {
+                if (timing == TriggerTiming::OnTurnEnd) {
+                    engine.enqueueBottom(std::make_unique<DamageAction>(ownerId, enemyId_, 6, false));
+                }
+            }
+        private:
+            ActorId enemyId_;
+        };
+
+        BattleEngine engine(registry, 31ULL);
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "FragileImp",
+            .maxHp = 6,
+            .ai = std::make_unique<BasicAttackEnemyAI>(9),
+        });
+        std::vector<std::unique_ptr<IRelic>> relics;
+        relics.push_back(std::make_unique<EndTurnBombRelic>(e1));
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Bomber",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"strike"},
+            .passive = nullptr,
+            .relics = std::move(relics),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto endRes = engine.submitEndTurn({p1});
+        TEST_CHECK(endRes.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Victory);
+        TEST_CHECK(engine.round() == 1);
+        TEST_CHECK(engine.findPlayer(p1)->deck.hand().size() == 1);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::TurnStarted) == 0);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::CardMoved) == 0);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!endRes.events.empty() && endRes.events.back().type == BattleEventType::BattleEnded);
+        TEST_CHECK(endRes.events.back().flag);
+    }
+
+    // Sub-case B: Enemy attacks player with Thorns relic and dies during EnemyTurn; no extra TurnStarted.
+    {
+        class ThornsRelic final : public IRelic {
+        public:
+            std::string id() const override { return "thorns"; }
+            std::string name() const override { return "Thorns"; }
+            void onTrigger(TriggerTiming timing,
+                           const BattleEvent& event,
+                           BattleEngine& engine,
+                           ActorId ownerId) override {
+                if (timing == TriggerTiming::OnAfterDamageTaken &&
+                    event.targetId == ownerId &&
+                    event.sourceId != kInvalidActorId &&
+                    event.sourceId != ownerId) {
+                    engine.enqueueBottom(std::make_unique<DamageAction>(ownerId, event.sourceId, 10, false));
+                }
+            }
+        };
+
+        std::vector<std::unique_ptr<IRelic>> relics;
+        relics.push_back(std::make_unique<ThornsRelic>());
+
+        BattleEngine engine(registry, 32ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "SpikyHero",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"defend"},
+            .passive = nullptr,
+            .relics = std::move(relics),
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "GlassAttacker",
+            .maxHp = 8,
+            .ai = std::make_unique<BasicAttackEnemyAI>(4),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto endRes = engine.submitEndTurn({p1});
+        TEST_CHECK(endRes.ok);
+        TEST_CHECK(engine.phase() == BattlePhase::Victory);
+        TEST_CHECK(engine.round() == 1);
+        TEST_CHECK(engine.findPlayer(p1)->hp == 46);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::EnemyActed) == 1);
+        TEST_CHECK(countEventType(endRes.events, BattleEventType::TurnStarted) == 1);
+        TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+        TEST_CHECK(!endRes.events.empty() && endRes.events.back().type == BattleEventType::BattleEnded);
+        TEST_CHECK(endRes.events.back().flag);
+    }
+}
+
+void testReentrancyRejectedDuringHook() {
+    class ReentrantHookRelic final : public IRelic {
+    public:
+        ReentrantHookRelic(ActorId enemyId,
+                           std::vector<CommandResult>& results)
+            : enemyId_(enemyId), results_(results) {}
+        std::string id() const override { return "reentrant_hook"; }
+        std::string name() const override { return "Reentrant Hook"; }
+        void onTrigger(TriggerTiming timing,
+                       const BattleEvent& event,
+                       BattleEngine& engine,
+                       ActorId ownerId) override {
+            if (timing == TriggerTiming::OnCardPlayed) {
+                results_.push_back(engine.submitEndTurn({ownerId}));
+                results_.push_back(engine.submitPlayCard({ownerId, event.cardUid, enemyId_}));
+            }
+        }
+    private:
+        ActorId enemyId_;
+        std::vector<CommandResult>& results_;
+    };
+
+    const auto registry = CardRegistry::createCoreRegistry();
+    std::vector<CommandResult> innerResults;
+
+    BattleEngine engine(registry, 41ULL);
+    const ActorId e1 = engine.addEnemy(EnemySetup{
+        .name = "TargetDummy",
+        .maxHp = 6,
+        .ai = std::make_unique<BasicAttackEnemyAI>(5),
+    });
+    std::vector<std::unique_ptr<IRelic>> relics;
+    relics.push_back(std::make_unique<ReentrantHookRelic>(e1, innerResults));
+    const ActorId p1 = engine.addPlayer(PlayerSetup{
+        .name = "Hero",
+        .maxHp = 50,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"strike", "defend"},
+        .passive = nullptr,
+        .relics = std::move(relics),
+    });
+
+    TEST_CHECK(engine.startBattle().ok);
+    const auto* strike = findFirstCardInHand(*engine.findPlayer(p1), "strike");
+    TEST_CHECK(strike != nullptr);
+
+    const auto res = engine.submitPlayCard({p1, strike->uid, e1});
+    TEST_CHECK(res.ok);
+    TEST_CHECK(innerResults.size() == 2);
+    TEST_CHECK(!innerResults[0].ok && innerResults[0].error == CommandError::ReentrancyNotAllowed);
+    TEST_CHECK(!innerResults[1].ok && innerResults[1].error == CommandError::ReentrancyNotAllowed);
+    TEST_CHECK(engine.phase() == BattlePhase::Victory);
+    TEST_CHECK(countEventType(engine.eventLog(), BattleEventType::BattleEnded) == 1);
+    TEST_CHECK(!res.events.empty() && res.events.back().type == BattleEventType::BattleEnded);
+
+    int cardMovedIdx = -1;
+    int battleEndedIdx = -1;
+    for (std::size_t i = 0; i < res.events.size(); ++i) {
+        if (res.events[i].type == BattleEventType::CardMoved) {
+            cardMovedIdx = static_cast<int>(i);
+        } else if (res.events[i].type == BattleEventType::BattleEnded) {
+            battleEndedIdx = static_cast<int>(i);
+        }
+    }
+    TEST_CHECK(cardMovedIdx >= 0 && battleEndedIdx > cardMovedIdx);
+}
+
 } // namespace
 
 int main() {
@@ -774,6 +1332,12 @@ int main() {
         {"testActionQueueTopVsBottomAndTriggerOrder", testActionQueueTopVsBottomAndTriggerOrder},
         {"testReactiveEnemyIntentUpdate", testReactiveEnemyIntentUpdate},
         {"testTwoPlayerSyncCoopTurn", testTwoPlayerSyncCoopTurn},
+        {"testTwoPlayerTurnAdvancesWhenRemainingPlayerDiesMidPlay", testTwoPlayerTurnAdvancesWhenRemainingPlayerDiesMidPlay},
+        {"testBattleEndedEmittedAfterCardMovedOnLethalPlay", testBattleEndedEmittedAfterCardMovedOnLethalPlay},
+        {"testAllyBlockPreservesSourceAndTarget", testAllyBlockPreservesSourceAndTarget},
+        {"testDefeatOnLastPlayerSelfDamageAndTurnStartPoison", testDefeatOnLastPlayerSelfDamageAndTurnStartPoison},
+        {"testEndTurnHookLethalAndThornsEnemyTurnLethal", testEndTurnHookLethalAndThornsEnemyTurnLethal},
+        {"testReentrancyRejectedDuringHook", testReentrancyRejectedDuringHook},
     };
 
     int passed = 0;
