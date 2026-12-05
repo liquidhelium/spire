@@ -1,0 +1,383 @@
+#include "game/Adventure.hpp"
+
+#include "game/Action.hpp"
+
+#include <algorithm>
+#include <sstream>
+#include <utility>
+
+namespace spire::game {
+namespace {
+
+ActorId firstLivingPlayerId(const BattleEngine& engine) {
+    for (const auto& player : engine.players()) {
+        if (player.isAlive()) {
+            return player.id;
+        }
+    }
+    return kInvalidActorId;
+}
+
+std::vector<MapNode> buildAct1Map() {
+    return {
+        MapNode{
+            .id = 0,
+            .row = 0,
+            .col = 0,
+            .title = "1. 起始遭遇",
+            .subtitle = "测试敌人·小怪 (22 血, 6 攻)",
+            .kind = MapNodeKind::Combat,
+            .encounter = EncounterKind::CultistSolo,
+            .nextNodes = {1, 2},
+        },
+        MapNode{
+            .id = 1,
+            .row = 1,
+            .col = 0,
+            .title = "2A. 上路·双小怪",
+            .subtitle = "2x 测试小怪 (各 16 血, 4 攻)",
+            .kind = MapNodeKind::Combat,
+            .encounter = EncounterKind::GoblinDuo,
+            .nextNodes = {3},
+        },
+        MapNode{
+            .id = 2,
+            .row = 1,
+            .col = 1,
+            .title = "2B. 下路·狂暴怪",
+            .subtitle = "测试狂暴怪 (24 血, 半血 5->12)",
+            .kind = MapNodeKind::Combat,
+            .encounter = EncounterKind::BruteSolo,
+            .nextNodes = {3},
+        },
+        MapNode{
+            .id = 3,
+            .row = 2,
+            .col = 0,
+            .title = "3. 第一章首领（占位）",
+            .subtitle = "测试首领 (40 血, 半血 7->11)",
+            .kind = MapNodeKind::Boss,
+            .encounter = EncounterKind::Act1Boss,
+            .nextNodes = {},
+        },
+    };
+}
+
+const std::vector<std::string>& soloRewardPool() {
+    static const std::vector<std::string> kPool = {
+        "inflame",
+        "neutralize",
+        "thunderclap",
+        "poison_dart",
+        "draw_three",
+        "barricade_stance",
+    };
+    return kPool;
+}
+
+} // namespace
+
+ReactiveBruteAI::ReactiveBruteAI(int normalDamage,
+                                 int enragedDamage,
+                                 std::string normalLabel,
+                                 std::string enragedLabel)
+    : normalDamage_(normalDamage),
+      enragedDamage_(enragedDamage),
+      normalLabel_(std::move(normalLabel)),
+      enragedLabel_(std::move(enragedLabel)) {}
+
+EnemyIntent ReactiveBruteAI::decideIntent(const BattleEngine& engine, const EnemyState& self) {
+    const ActorId targetId = firstLivingPlayerId(engine);
+    if (static_cast<std::int64_t>(self.hp) * 2 <= static_cast<std::int64_t>(self.maxHp)) {
+        return EnemyIntent{enragedLabel_, enragedDamage_, true, targetId};
+    }
+    return EnemyIntent{normalLabel_, normalDamage_, true, targetId};
+}
+
+void ReactiveBruteAI::enqueueIntentActions(BattleEngine& engine,
+                                           EnemyState& self,
+                                           const EnemyIntent& intent) {
+    ActorId targetId = intent.preferredTargetId;
+    const auto* preferred = engine.findPlayer(targetId);
+    if (!preferred || !preferred->isAlive()) {
+        targetId = firstLivingPlayerId(engine);
+    }
+    if (targetId != kInvalidActorId && intent.primaryValue > 0) {
+        engine.enqueueBottom(std::make_unique<DamageAction>(self.id, targetId, intent.primaryValue, false));
+    }
+}
+
+bool ReactiveBruteAI::refreshIntentOnStateChange(const BattleEngine&,
+                                                 const EnemyState& self,
+                                                 EnemyIntent& intent) {
+    if (static_cast<std::int64_t>(self.hp) * 2 <= static_cast<std::int64_t>(self.maxHp) && intent.label != enragedLabel_) {
+        intent.label = enragedLabel_;
+        intent.primaryValue = enragedDamage_;
+        return true;
+    }
+    return false;
+}
+
+std::vector<std::string> defaultSoloStarterDeck() {
+    return {
+        "strike", "strike", "strike", "strike", "strike",
+        "defend", "defend", "defend", "defend", "defend",
+    };
+}
+
+std::vector<std::string> extendedStatusTestDeck() {
+    return {
+        "strike", "strike", "strike",
+        "defend", "defend", "defend",
+        "inflame", "inflame", "neutralize", "neutralize", "thunderclap",
+    };
+}
+
+std::string formatDeckSummary(const CardRegistry& registry,
+                              const std::vector<std::string>& deckIds) {
+    std::vector<std::pair<std::string, int>> counts;
+    for (const auto& id : deckIds) {
+        bool found = false;
+        for (auto& entry : counts) {
+            if (entry.first == id) {
+                ++entry.second;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            counts.emplace_back(id, 1);
+        }
+    }
+    std::ostringstream oss;
+    for (std::size_t i = 0; i < counts.size(); ++i) {
+        if (i > 0) {
+            oss << ", ";
+        }
+        const CardDef* def = registry.find(counts[i].first);
+        oss << (def ? def->name : counts[i].first) << " x" << counts[i].second;
+    }
+    return oss.str();
+}
+
+AdventureRun::AdventureRun(AdventureConfig config)
+    : config_(std::move(config)),
+      registry_(CardRegistry::createTestCatalogRegistry()),
+      rng_(config_.seed),
+      nodes_(buildAct1Map()),
+      completed_(nodes_.size(), false),
+      maxHp_(std::max(1, config_.maxHp)) {
+    hp_ = config_.startingHp.has_value()
+        ? std::clamp(*config_.startingHp, 1, maxHp_)
+        : maxHp_;
+    masterDeck_ = config_.starterDeckIds.empty()
+        ? defaultSoloStarterDeck()
+        : config_.starterDeckIds;
+}
+
+std::vector<int> AdventureRun::availableNextNodes() const {
+    if (phase_ != RunPhase::ChoosingNode) {
+        return {};
+    }
+    if (!lastCompletedNodeId_.has_value()) {
+        return nodes_.empty() ? std::vector<int>{} : std::vector<int>{0};
+    }
+    const int prev = *lastCompletedNodeId_;
+    if (prev < 0 || static_cast<std::size_t>(prev) >= nodes_.size()) {
+        return {};
+    }
+    return nodes_[static_cast<std::size_t>(prev)].nextNodes;
+}
+
+bool AdventureRun::canEnterNode(int nodeId) const {
+    if (phase_ != RunPhase::ChoosingNode) {
+        return false;
+    }
+    if (nodeId < 0 || static_cast<std::size_t>(nodeId) >= nodes_.size()) {
+        return false;
+    }
+    const auto avail = availableNextNodes();
+    return std::find(avail.begin(), avail.end(), nodeId) != avail.end();
+}
+
+BattleEngine* AdventureRun::enterNode(int nodeId) {
+    if (!canEnterNode(nodeId)) {
+        return nullptr;
+    }
+
+    ++battleIndex_;
+    const std::uint64_t battleSeed = rng_();
+    auto engine = std::make_unique<BattleEngine>(registry_, battleSeed);
+    engine->addPlayer(PlayerSetup{
+        .name = config_.heroName,
+        .maxHp = maxHp_,
+        .maxEnergy = config_.maxEnergy,
+        .drawPerTurn = config_.drawPerTurn,
+        .starterDeckIds = masterDeck_,
+        .passive = nullptr,
+        .relics = {},
+        .startingHp = hp_,
+    });
+    populateEncounter(*engine, nodes_[static_cast<std::size_t>(nodeId)].encounter);
+
+    const CommandResult started = engine->startBattle();
+    if (!started.ok) {
+        return nullptr;
+    }
+
+    activeBattle_ = std::move(engine);
+    activeNodeId_ = nodeId;
+    phase_ = RunPhase::InBattle;
+    return activeBattle_.get();
+}
+
+bool AdventureRun::finishActiveBattle() {
+    if (!activeBattle_) {
+        return false;
+    }
+    return finishBattle(*activeBattle_);
+}
+
+bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
+    if (phase_ != RunPhase::InBattle || !activeNodeId_.has_value() || !activeBattle_) {
+        return false;
+    }
+    if (&finishedEngine != activeBattle_.get()) {
+        return false;
+    }
+    const BattlePhase battlePhase = finishedEngine.phase();
+    if (battlePhase != BattlePhase::Victory && battlePhase != BattlePhase::Defeat) {
+        return false;
+    }
+    if (!finishedEngine.players().empty()) {
+        hp_ = std::clamp(finishedEngine.players().front().hp, 0, maxHp_);
+    }
+
+    const int nodeId = *activeNodeId_;
+    activeNodeId_.reset();
+    activeBattle_.reset();
+
+    if (battlePhase == BattlePhase::Defeat || hp_ <= 0) {
+        hp_ = 0;
+        phase_ = RunPhase::Defeat;
+        rewardChoices_.clear();
+        return true;
+    }
+
+    completed_[static_cast<std::size_t>(nodeId)] = true;
+    lastCompletedNodeId_ = nodeId;
+
+    if (nodes_[static_cast<std::size_t>(nodeId)].kind == MapNodeKind::Boss) {
+        phase_ = RunPhase::Victory;
+        rewardChoices_.clear();
+        return true;
+    }
+
+    rollRewardChoices();
+    phase_ = RunPhase::ChoosingReward;
+    return true;
+}
+
+bool AdventureRun::selectRewardCard(std::size_t choiceIndex) {
+    if (phase_ != RunPhase::ChoosingReward || choiceIndex >= rewardChoices_.size()) {
+        return false;
+    }
+    masterDeck_.push_back(rewardChoices_[choiceIndex]);
+    rewardChoices_.clear();
+    phase_ = RunPhase::ChoosingNode;
+    return true;
+}
+
+bool AdventureRun::skipReward() {
+    if (phase_ != RunPhase::ChoosingReward) {
+        return false;
+    }
+    rewardChoices_.clear();
+    phase_ = RunPhase::ChoosingNode;
+    return true;
+}
+
+bool AdventureRun::isNodeCompleted(int nodeId) const {
+    if (nodeId < 0 || static_cast<std::size_t>(nodeId) >= completed_.size()) {
+        return false;
+    }
+    return completed_[static_cast<std::size_t>(nodeId)];
+}
+
+int AdventureRun::completedNodeCount() const {
+    int count = 0;
+    for (const bool done : completed_) {
+        if (done) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+std::string AdventureRun::activeNodeTitle() const {
+    if (!activeNodeId_.has_value()) {
+        return "";
+    }
+    const std::size_t idx = static_cast<std::size_t>(*activeNodeId_);
+    return idx < nodes_.size() ? nodes_[idx].title : "";
+}
+
+bool AdventureRun::isActiveNodeBoss() const {
+    if (!activeNodeId_.has_value()) {
+        return false;
+    }
+    const std::size_t idx = static_cast<std::size_t>(*activeNodeId_);
+    return idx < nodes_.size() && nodes_[idx].kind == MapNodeKind::Boss;
+}
+
+void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encounter) const {
+    switch (encounter) {
+    case EncounterKind::CultistSolo:
+        engine.addEnemy(EnemySetup{
+            .name = "测试敌人·小怪",
+            .maxHp = 22,
+            .ai = std::make_unique<BasicAttackEnemyAI>(6, "攻击"),
+        });
+        break;
+    case EncounterKind::GoblinDuo:
+        engine.addEnemy(EnemySetup{
+            .name = "测试敌人·小怪A",
+            .maxHp = 16,
+            .ai = std::make_unique<BasicAttackEnemyAI>(4, "攻击"),
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "测试敌人·小怪B",
+            .maxHp = 16,
+            .ai = std::make_unique<BasicAttackEnemyAI>(4, "攻击"),
+        });
+        break;
+    case EncounterKind::BruteSolo:
+        engine.addEnemy(EnemySetup{
+            .name = "测试敌人·狂暴怪",
+            .maxHp = 24,
+            .ai = std::make_unique<ReactiveBruteAI>(5, 12, "轻击", "狂暴重击"),
+        });
+        break;
+    case EncounterKind::Act1Boss:
+        engine.addEnemy(EnemySetup{
+            .name = "测试首领",
+            .maxHp = 40,
+            .ai = std::make_unique<ReactiveBruteAI>(7, 11, "重击", "猛击"),
+        });
+        break;
+    }
+}
+
+void AdventureRun::rollRewardChoices() {
+    std::vector<std::string> pool = soloRewardPool();
+    if (pool.size() >= 2) {
+        for (std::size_t i = pool.size() - 1; i > 0; --i) {
+            const std::size_t j = static_cast<std::size_t>(rng_() % static_cast<std::uint64_t>(i + 1));
+            std::swap(pool[i], pool[j]);
+        }
+    }
+    const std::size_t count = std::min<std::size_t>(3, pool.size());
+    rewardChoices_.assign(pool.begin(), pool.begin() + static_cast<std::ptrdiff_t>(count));
+}
+
+} // namespace spire::game

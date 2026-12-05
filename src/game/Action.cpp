@@ -193,6 +193,35 @@ std::string TriggerPoisonAction::debugName() const {
     return "TriggerPoisonAction";
 }
 
+DecayTurnEndStatusesAction::DecayTurnEndStatusesAction(ActorId targetId)
+    : targetId_(targetId) {}
+
+void DecayTurnEndStatusesAction::execute(BattleEngine& engine) {
+    auto* target = engine.findActor(targetId_);
+    if (!target || !target->isAlive()) {
+        return;
+    }
+
+    for (const StatusType status : {StatusType::Weak, StatusType::Vulnerable}) {
+        if (target->statusStacks(status) > 0) {
+            target->reduceStatus(status, 1);
+
+            BattleEvent decayed;
+            decayed.type = BattleEventType::StatusDecayed;
+            decayed.round = engine.round();
+            decayed.targetId = targetId_;
+            decayed.status = status;
+            decayed.value = 1;
+            decayed.secondaryValue = target->statusStacks(status);
+            engine.emitEvent(std::move(decayed));
+        }
+    }
+}
+
+std::string DecayTurnEndStatusesAction::debugName() const {
+    return "DecayTurnEndStatusesAction";
+}
+
 GainEnergyAction::GainEnergyAction(ActorId playerId, int amount)
     : playerId_(playerId), amount_(amount) {}
 

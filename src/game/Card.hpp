@@ -26,6 +26,11 @@ public:
     virtual ~IEffect() = default;
     virtual void enqueue(EffectContext& ctx) const = 0;
     [[nodiscard]] virtual std::string describe() const = 0;
+    [[nodiscard]] virtual std::string describeDynamic(const BattleEngine&,
+                                                      ActorId,
+                                                      std::optional<ActorId>) const {
+        return describe();
+    }
 };
 
 enum class EffectTarget {
@@ -40,6 +45,9 @@ public:
     DamageEffect(int amount, EffectTarget scope = EffectTarget::CardTarget, bool piercing = false);
     void enqueue(EffectContext& ctx) const override;
     [[nodiscard]] std::string describe() const override;
+    [[nodiscard]] std::string describeDynamic(const BattleEngine& engine,
+                                              ActorId sourceId,
+                                              std::optional<ActorId> targetId) const override;
 
 private:
     int amount_;
@@ -122,9 +130,15 @@ public:
     [[nodiscard]] std::size_t size() const { return defs_.size(); }
 
     [[nodiscard]] static CardRegistry createCoreRegistry();
+    [[nodiscard]] static CardRegistry createTestCatalogRegistry();
 
 private:
     std::unordered_map<std::string, CardDef> defs_;
 };
+
+[[nodiscard]] std::string formatCardDescription(const CardDef& def,
+                                                const BattleEngine& engine,
+                                                ActorId sourceId,
+                                                std::optional<ActorId> targetId);
 
 } // namespace spire::game

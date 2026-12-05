@@ -112,7 +112,7 @@ public:
 
 class BasicAttackEnemyAI final : public IEnemyAI {
 public:
-    explicit BasicAttackEnemyAI(int attackDamage);
+    explicit BasicAttackEnemyAI(int attackDamage, std::string attackLabel = "Attack");
     [[nodiscard]] EnemyIntent decideIntent(const BattleEngine& engine,
                                            const EnemyState& self) override;
     void enqueueIntentActions(BattleEngine& engine,
@@ -121,6 +121,7 @@ public:
 
 private:
     int attackDamage_;
+    std::string attackLabel_;
 };
 
 struct PlayerState : Actor {

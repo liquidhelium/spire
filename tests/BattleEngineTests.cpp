@@ -1,10 +1,13 @@
 #include "game/Action.hpp"
+#include "game/Adventure.hpp"
 #include "game/BattleEngine.hpp"
 #include "game/BattleEvent.hpp"
 #include "game/Card.hpp"
 #include "game/Combatant.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <limits>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -1314,6 +1317,707 @@ void testReentrancyRejectedDuringHook() {
     TEST_CHECK(cardMovedIdx >= 0 && battleEndedIdx > cardMovedIdx);
 }
 
+void testStrengthWeakVulnerableAndStatusTestCards() {
+    const auto registry = CardRegistry::createTestCatalogRegistry();
+    BattleEngine engine(registry, 51ULL);
+
+    const ActorId p1 = engine.addPlayer(PlayerSetup{
+        .name = "Hero",
+        .maxHp = 80,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
+        .starterDeckIds = {"inflame", "neutralize", "thunderclap", "strike", "poison_dart"},
+        .passive = nullptr,
+        .relics = {},
+    });
+    const ActorId e1 = engine.addEnemy(EnemySetup{
+        .name = "Goblin1",
+        .maxHp = 40,
+        .ai = std::make_unique<BasicAttackEnemyAI>(8),
+    });
+    const ActorId e2 = engine.addEnemy(EnemySetup{
+        .name = "Goblin2",
+        .maxHp = 40,
+        .ai = std::make_unique<BasicAttackEnemyAI>(8),
+    });
+
+    TEST_CHECK(engine.startBattle().ok);
+    const auto* player = engine.findPlayer(p1);
+    const auto* enemy1 = engine.findEnemy(e1);
+    const auto* enemy2 = engine.findEnemy(e2);
+
+    // 1. Inflame (1 energy): +2 Strength, exhausts.
+    const auto* inflame = findFirstCardInHand(*player, "inflame");
+    TEST_CHECK(inflame != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, inflame->uid, std::nullopt}).ok);
+    TEST_CHECK(player->statusStacks(StatusType::Strength) == 2);
+    TEST_CHECK(player->deck.exhaustPile().size() == 1);
+
+    // 2. Neutralize (0 energy): 3 + 2 Strength = 5 damage to e1, applies 1 Weak.
+    const auto* neutralize = findFirstCardInHand(*player, "neutralize");
+    TEST_CHECK(neutralize != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, neutralize->uid, e1}).ok);
+    TEST_CHECK(enemy1->hp == 35);
+    TEST_CHECK(enemy1->statusStacks(StatusType::Weak) == 1);
+    TEST_CHECK(player->energy == 2);
+
+    // 3. Thunderclap (1 energy, AllEnemies): 4 + 2 Strength = 6 damage to BOTH enemies + 1 Vulnerable to BOTH.
+    const auto* thunderclap = findFirstCardInHand(*player, "thunderclap");
+    TEST_CHECK(thunderclap != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, thunderclap->uid, std::nullopt}).ok);
+    TEST_CHECK(enemy1->hp == 29);
+    TEST_CHECK(enemy2->hp == 34);
+    TEST_CHECK(enemy1->statusStacks(StatusType::Vulnerable) == 1);
+    TEST_CHECK(enemy2->statusStacks(StatusType::Vulnerable) == 1);
+
+    // 4. Strike (1 energy) on Vulnerable e1: (6 + 2 Strength) * 1.5 = 12 damage!
+    const auto* strike = findFirstCardInHand(*player, "strike");
+    TEST_CHECK(strike != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, strike->uid, e1}).ok);
+    TEST_CHECK(enemy1->hp == 17);
+
+    // 5. End Turn:
+    //    - e1 has Weak(1) -> attacks for floor(8 * 3 / 4) = 6 damage; then e1 Weak & Vulnerable decay to 0!
+    //    - e2 has no Weak -> attacks for 8 damage; then e2 Vulnerable decays to 0!
+    //    - Player HP: 80 - 6 - 8 = 66; Player Strength stays 2 (does NOT decay!).
+    TEST_CHECK(engine.submitEndTurn({p1}).ok);
+    TEST_CHECK(player->hp == 66);
+    TEST_CHECK(player->statusStacks(StatusType::Strength) == 2);
+    TEST_CHECK(enemy1->statusStacks(StatusType::Weak) == 0);
+    TEST_CHECK(enemy1->statusStacks(StatusType::Vulnerable) == 0);
+    TEST_CHECK(enemy2->statusStacks(StatusType::Vulnerable) == 0);
+
+    // 6. Verify piercing Poison ignores Strength/Vulnerable: apply 4 Poison to e2 (which has 0 Vuln) and
+    //    also apply Vulnerable to e2 on same turn -> Poison at e2 turn start deals exact 4 (not 6).
+    const auto* poison = findFirstCardInHand(*player, "poison_dart");
+    const auto* thunder2 = findFirstCardInHand(*player, "thunderclap");
+    TEST_CHECK(poison != nullptr && thunder2 != nullptr);
+    TEST_CHECK(engine.submitPlayCard({p1, thunder2->uid, std::nullopt}).ok); // e2: 34 - 6 = 28, Vuln 1
+    TEST_CHECK(engine.submitPlayCard({p1, poison->uid, e2}).ok);             // e2: Poison 4
+    TEST_CHECK(enemy2->hp == 28 && enemy2->statusStacks(StatusType::Vulnerable) == 1);
+    TEST_CHECK(engine.submitEndTurn({p1}).ok);
+    // Poison deals exact 4 piercing (28 -> 24), ignoring Vulnerable!
+    TEST_CHECK(enemy2->hp == 24);
+}
+
+void testAdventureRunBranchingRewardAndVictory() {
+    auto autoWinBattle = [](BattleEngine& engine) {
+        for (int turn = 0; turn < 30 && engine.phase() == BattlePhase::PlayerTurn; ++turn) {
+            const ActorId pid = engine.players().front().id;
+            while (engine.phase() == BattlePhase::PlayerTurn) {
+                const auto* player = engine.findPlayer(pid);
+                if (!player || player->energy <= 0) {
+                    break;
+                }
+                ActorId livingEnemy = kInvalidActorId;
+                for (const auto& e : engine.enemies()) {
+                    if (e.isAlive()) {
+                        livingEnemy = e.id;
+                        break;
+                    }
+                }
+                if (livingEnemy == kInvalidActorId) {
+                    break;
+                }
+                // Play any affordable attack/skill cleanly.
+                bool playedAny = false;
+                for (const auto& card : player->deck.hand()) {
+                    if (!card.def || player->energy < card.effectiveCost()) {
+                        continue;
+                    }
+                    const std::optional<ActorId> target =
+                        requiresExplicitTarget(card.def->target)
+                            ? std::optional<ActorId>(livingEnemy)
+                            : std::nullopt;
+                    if (engine.submitPlayCard({pid, card.uid, target}).ok) {
+                        playedAny = true;
+                        break;
+                    }
+                }
+                if (!playedAny) {
+                    break;
+                }
+            }
+            if (engine.phase() == BattlePhase::PlayerTurn) {
+                TEST_CHECK(engine.submitEndTurn({pid}).ok);
+            }
+        }
+        TEST_CHECK(engine.phase() == BattlePhase::Victory);
+    };
+
+    AdventureConfig cfg;
+    cfg.heroName = "Vanguard";
+    cfg.maxHp = 80;
+    cfg.seed = 2026ULL;
+    cfg.starterDeckIds = defaultSoloStarterDeck();
+    AdventureRun run(cfg);
+
+    TEST_CHECK(run.phase() == RunPhase::ChoosingNode);
+    TEST_CHECK(run.hp() == 80 && run.masterDeck().size() == 10);
+    const auto startNodes = run.availableNextNodes();
+    TEST_CHECK(startNodes.size() == 1 && startNodes[0] == 0);
+    TEST_CHECK(!run.canEnterNode(1) && !run.canEnterNode(2) && !run.canEnterNode(3));
+    TEST_CHECK(run.enterNode(1) == nullptr);
+
+    // Node 0: Outskirts Patrol
+    BattleEngine* b0 = run.enterNode(0);
+    TEST_CHECK(b0 != nullptr && run.activeBattle() == b0);
+    TEST_CHECK(run.phase() == RunPhase::InBattle);
+    // Reject settling with a foreign/unrelated BattleEngine without mutating state.
+    {
+        const auto foreignRegistry = CardRegistry::createCoreRegistry();
+        BattleEngine foreign(foreignRegistry, 1ULL);
+        const ActorId fp = foreign.addPlayer(PlayerSetup{
+            .name = "Foreign",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"strike"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId fe = foreign.addEnemy(EnemySetup{
+            .name = "ForeignDummy",
+            .maxHp = 6,
+            .ai = std::make_unique<BasicAttackEnemyAI>(1),
+        });
+        TEST_CHECK(foreign.startBattle().ok);
+        TEST_CHECK(foreign.submitPlayCard({fp, foreign.findPlayer(fp)->deck.hand().front().uid, fe}).ok);
+        TEST_CHECK(foreign.phase() == BattlePhase::Victory);
+        TEST_CHECK(!run.finishBattle(foreign));
+        TEST_CHECK(run.phase() == RunPhase::InBattle && run.activeBattle() == b0);
+    }
+
+    // Intentionally end turn 1 once so player takes 6 dmg from Cultist -> verifies HP carry-over!
+    TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
+    autoWinBattle(*b0);
+    const int hpAfterNode0 = b0->players().front().hp;
+    TEST_CHECK(hpAfterNode0 < 80 && hpAfterNode0 > 0);
+
+    TEST_CHECK(run.finishActiveBattle());
+    TEST_CHECK(run.activeBattle() == nullptr);
+    TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
+    TEST_CHECK(run.hp() == hpAfterNode0);
+    TEST_CHECK(run.rewardChoices().size() == 3);
+    TEST_CHECK(run.rewardChoices()[0] != run.rewardChoices()[1]);
+    TEST_CHECK(run.rewardChoices()[1] != run.rewardChoices()[2]);
+    TEST_CHECK(run.rewardChoices()[0] != run.rewardChoices()[2]);
+
+    // Out-of-range reward index must fail cleanly and still allow picking a valid choice afterwards.
+    TEST_CHECK(!run.selectRewardCard(99));
+    TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
+
+    // Pick reward card 0 -> must enter masterDeck and open branch {1, 2}!
+    const std::string pickedCard = run.rewardChoices()[0];
+    TEST_CHECK(run.selectRewardCard(0));
+    TEST_CHECK(run.phase() == RunPhase::ChoosingNode);
+    TEST_CHECK(run.masterDeck().size() == 11);
+    TEST_CHECK(run.masterDeck().back() == pickedCard);
+    const auto branchNodes = run.availableNextNodes();
+    TEST_CHECK(branchNodes.size() == 2 && branchNodes[0] == 1 && branchNodes[1] == 2);
+    TEST_CHECK(!run.canEnterNode(0) && !run.canEnterNode(3));
+
+    // Choose upper branch Node 1 (Twin Ambush: 2 enemies)
+    BattleEngine* b1 = run.enterNode(1);
+    TEST_CHECK(b1 != nullptr);
+    TEST_CHECK(b1->enemies().size() == 2);
+    TEST_CHECK(b1->players().front().hp == hpAfterNode0);
+    // Verify the 11-card deck (including pickedCard) was loaded into Battle 2!
+    const auto& d1 = b1->players().front().deck;
+    TEST_CHECK(d1.hand().size() + d1.drawPile().size() == 11);
+    bool foundPicked = false;
+    for (const auto& c : d1.hand()) {
+        if (c.def && c.def->id == pickedCard) {
+            foundPicked = true;
+        }
+    }
+    for (const auto& c : d1.drawPile()) {
+        if (c.def && c.def->id == pickedCard) {
+            foundPicked = true;
+        }
+    }
+    TEST_CHECK(foundPicked);
+
+    autoWinBattle(*b1);
+    TEST_CHECK(run.finishActiveBattle());
+    TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
+    TEST_CHECK(run.skipReward());
+    TEST_CHECK(run.masterDeck().size() == 11);
+    const auto bossNodes = run.availableNextNodes();
+    TEST_CHECK(bossNodes.size() == 1 && bossNodes[0] == 3);
+
+    // Node 3: Act 1 Boss
+    BattleEngine* b3 = run.enterNode(3);
+    TEST_CHECK(b3 != nullptr && run.isActiveNodeBoss());
+    autoWinBattle(*b3);
+    TEST_CHECK(run.finishActiveBattle());
+    TEST_CHECK(run.phase() == RunPhase::Victory);
+    TEST_CHECK(run.completedNodeCount() == 3);
+    TEST_CHECK(run.availableNextNodes().empty());
+
+    // Also verify the lower branch path 0 -> 2 -> 3 clears Act 1 cleanly.
+    AdventureConfig lowerCfg = cfg;
+    lowerCfg.seed = 2027ULL;
+    AdventureRun lowerRun(lowerCfg);
+    BattleEngine* lb0 = lowerRun.enterNode(0);
+    TEST_CHECK(lb0 != nullptr);
+    autoWinBattle(*lb0);
+    TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
+    BattleEngine* lb2 = lowerRun.enterNode(2);
+    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1);
+    autoWinBattle(*lb2);
+    TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
+    BattleEngine* lb3 = lowerRun.enterNode(3);
+    TEST_CHECK(lb3 != nullptr);
+    autoWinBattle(*lb3);
+    TEST_CHECK(lowerRun.finishActiveBattle());
+    TEST_CHECK(lowerRun.phase() == RunPhase::Victory);
+    TEST_CHECK(lowerRun.completedNodeCount() == 3);
+}
+
+void testAdventureRunDefeatAndInvalidTransitions() {
+    AdventureConfig cfg;
+    cfg.heroName = "FragileHero";
+    cfg.maxHp = 80;
+    cfg.startingHp = 5;
+    cfg.seed = 999ULL;
+    cfg.starterDeckIds = defaultSoloStarterDeck();
+    AdventureRun run(cfg);
+
+    TEST_CHECK(!run.skipReward());
+    TEST_CHECK(!run.selectRewardCard(0));
+
+    BattleEngine* b0 = run.enterNode(0);
+    TEST_CHECK(b0 != nullptr);
+    TEST_CHECK(b0->players().front().hp == 5);
+    // Cannot finish battle while still in progress
+    TEST_CHECK(!run.finishActiveBattle());
+    // End turn without blocking -> Cultist deals 6 dmg -> Defeat!
+    TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
+    TEST_CHECK(b0->phase() == BattlePhase::Defeat);
+
+    TEST_CHECK(run.finishActiveBattle());
+    TEST_CHECK(run.phase() == RunPhase::Defeat);
+    TEST_CHECK(run.hp() == 0);
+    TEST_CHECK(run.activeBattle() == nullptr);
+    TEST_CHECK(run.availableNextNodes().empty());
+    TEST_CHECK(run.enterNode(0) == nullptr);
+    TEST_CHECK(!run.selectRewardCard(0));
+}
+
+void testDamageModifierEdgeCasesAndOverflow() {
+    auto registry = CardRegistry::createTestCatalogRegistry();
+    registry.registerCard(CardDef{
+        .id = "zero_poke",
+        .name = "Zero Poke",
+        .description = "Deal 0 base damage.",
+        .type = CardType::Attack,
+        .target = TargetType::SingleEnemy,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(0, EffectTarget::CardTarget, false)},
+    });
+    registry.registerCard(CardDef{
+        .id = "self_weak",
+        .name = "Self Weak",
+        .description = "Apply 1 Weak to self.",
+        .type = CardType::Skill,
+        .target = TargetType::Self,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<ApplyStatusEffect>(StatusType::Weak, 1, EffectTarget::Self)},
+    });
+    registry.registerCard(CardDef{
+        .id = "pierce_five",
+        .name = "Pierce Five",
+        .description = "Deal 5 piercing damage.",
+        .type = CardType::Attack,
+        .target = TargetType::SingleEnemy,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(5, EffectTarget::CardTarget, true)},
+    });
+    registry.registerCard(CardDef{
+        .id = "mega_strike",
+        .name = "Mega Strike",
+        .description = "Huge damage overflow check.",
+        .type = CardType::Attack,
+        .target = TargetType::SingleEnemy,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<DamageEffect>(1500000000, EffectTarget::CardTarget, false)},
+    });
+
+    // 1. Safe maxHp <= 0 clamping with startingHp
+    {
+        BattleEngine clampEngine(registry, 1ULL);
+        const ActorId pid = clampEngine.addPlayer(PlayerSetup{
+            .name = "Clamped",
+            .maxHp = 0,
+            .maxEnergy = 3,
+            .drawPerTurn = 1,
+            .starterDeckIds = {"strike"},
+            .passive = nullptr,
+            .relics = {},
+            .startingHp = 5,
+        });
+        TEST_CHECK(clampEngine.findPlayer(pid)->maxHp == 1);
+        TEST_CHECK(clampEngine.findPlayer(pid)->hp == 1);
+    }
+
+    // 2. Zero-base attack + 2 Strength = 2 dmg; (3 + 2 Str) -> Weak 3 -> Vuln 4; Piercing ignores Str/Weak/Vuln/Block!
+    {
+        BattleEngine engine(registry, 61ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Hero",
+            .maxHp = 80,
+            .maxEnergy = 5,
+            .drawPerTurn = 6,
+            .starterDeckIds = {"inflame", "zero_poke", "self_weak", "thunderclap", "neutralize", "pierce_five"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "ArmoredTarget",
+            .maxHp = 100,
+            .ai = std::make_unique<BasicAttackEnemyAI>(0),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player = engine.findPlayer(p1);
+        const auto* enemy = engine.findEnemy(e1);
+
+        // +2 Strength
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "inflame")->uid, std::nullopt}).ok);
+        // Zero-base attack + 2 Strength => 2 damage (100 -> 98)
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "zero_poke")->uid, e1}).ok);
+        TEST_CHECK(enemy->hp == 98);
+
+        // Apply Weak(1) to self, Vulnerable(1) to enemy via Thunderclap ((4+2)=6 -> Weak floor(6*3/4)=4; 98->94)
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "self_weak")->uid, std::nullopt}).ok);
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "thunderclap")->uid, std::nullopt}).ok);
+        TEST_CHECK(enemy->hp == 94 && enemy->statusStacks(StatusType::Vulnerable) == 1);
+
+        // Neutralize (base 3) with Strength(2) + Weak(1) + target Vulnerable(1):
+        // (3 + 2) = 5 -> Weak floor(5 * 3 / 4) = 3 -> Vuln floor(3 * 3 / 2) = 4! (94 -> 90)
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "neutralize")->uid, e1}).ok);
+        TEST_CHECK(enemy->hp == 90);
+
+        // Give enemy 10 Block via queue, then play Pierce Five (5 piercing): must ignore Str/Weak/Vuln/Block!
+        engine.enqueueBottom(std::make_unique<GainBlockAction>(e1, e1, 10));
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "pierce_five")->uid, e1}).ok);
+        TEST_CHECK(enemy->block == 10);
+        TEST_CHECK(enemy->hp == 85);
+    }
+
+    // 3. Overflow protection: 1.5e9 * 1.5 must clamp cleanly to INT_MAX without negative wrap.
+    {
+        BattleEngine engine(registry, 62ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Titan",
+            .maxHp = 80,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"thunderclap", "mega_strike"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "Boss",
+            .maxHp = 500,
+            .ai = std::make_unique<BasicAttackEnemyAI>(0),
+        });
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player = engine.findPlayer(p1);
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "thunderclap")->uid, std::nullopt}).ok);
+        const auto res = engine.submitPlayCard({p1, findFirstCardInHand(*player, "mega_strike")->uid, e1});
+        TEST_CHECK(res.ok && engine.phase() == BattlePhase::Victory);
+        bool sawClampedDamage = false;
+        for (const auto& ev : res.events) {
+            if (ev.type == BattleEventType::DamageDealt && ev.value > 0) {
+                sawClampedDamage = true;
+            }
+        }
+        TEST_CHECK(sawClampedDamage);
+    }
+}
+
+void testEndTurnChainedWeakAndTwoPlayerIndependentDecay() {
+    auto registry = CardRegistry::createTestCatalogRegistry();
+    registry.registerCard(CardDef{
+        .id = "self_weak",
+        .name = "Self Weak",
+        .description = "Apply 1 Weak to self.",
+        .type = CardType::Skill,
+        .target = TargetType::Self,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<ApplyStatusEffect>(StatusType::Weak, 1, EffectTarget::Self)},
+    });
+
+    // Sub-case A: OnTurnEnd gains Block -> OnBlockGained enqueues 8-dmg attack.
+    // Weak(1) must STILL apply to that chained attack (8 * 3/4 = 6 dmg), and decay to 0 AFTER!
+    {
+        class EndTurnBlockChainRelic final : public IRelic {
+        public:
+            explicit EndTurnBlockChainRelic(ActorId enemyId) : enemyId_(enemyId) {}
+            std::string id() const override { return "end_turn_chain"; }
+            std::string name() const override { return "End Turn Chain"; }
+            void onTrigger(TriggerTiming timing,
+                           const BattleEvent& event,
+                           BattleEngine& engine,
+                           ActorId ownerId) override {
+                if (timing == TriggerTiming::OnTurnEnd) {
+                    armed_ = true;
+                    engine.enqueueBottom(std::make_unique<GainBlockAction>(ownerId, ownerId, 4));
+                } else if (timing == TriggerTiming::OnBlockGained && armed_ && event.targetId == ownerId) {
+                    armed_ = false;
+                    engine.enqueueBottom(std::make_unique<DamageAction>(ownerId, enemyId_, 8, false));
+                }
+            }
+        private:
+            ActorId enemyId_;
+            bool armed_ = false;
+        };
+
+        BattleEngine engine(registry, 71ULL);
+        const ActorId e1 = engine.addEnemy(EnemySetup{
+            .name = "Dummy",
+            .maxHp = 30,
+            .ai = std::make_unique<BasicAttackEnemyAI>(0),
+        });
+        std::vector<std::unique_ptr<IRelic>> relics;
+        relics.push_back(std::make_unique<EndTurnBlockChainRelic>(e1));
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "Hero",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"self_weak"},
+            .passive = nullptr,
+            .relics = std::move(relics),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player = engine.findPlayer(p1);
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "self_weak")->uid, std::nullopt}).ok);
+        TEST_CHECK(player->statusStacks(StatusType::Weak) == 1);
+
+        TEST_CHECK(engine.submitEndTurn({p1}).ok);
+        // Chained 8-dmg attack ran while Weak(1) was still active -> 6 dmg (30 -> 24), then Weak decayed to 0.
+        TEST_CHECK(engine.findEnemy(e1)->hp == 24);
+        TEST_CHECK(player->statusStacks(StatusType::Weak) == 0);
+    }
+
+    // Sub-case B: Two-player separate EndTurn decays only the player who ended turn.
+    {
+        BattleEngine engine(registry, 72ULL);
+        const ActorId p1 = engine.addPlayer(PlayerSetup{
+            .name = "P1",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"self_weak", "strike"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        const ActorId p2 = engine.addPlayer(PlayerSetup{
+            .name = "P2",
+            .maxHp = 50,
+            .maxEnergy = 3,
+            .drawPerTurn = 5,
+            .starterDeckIds = {"self_weak", "strike"},
+            .passive = nullptr,
+            .relics = {},
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "Dummy",
+            .maxHp = 50,
+            .ai = std::make_unique<BasicAttackEnemyAI>(0),
+        });
+
+        TEST_CHECK(engine.startBattle().ok);
+        const auto* player1 = engine.findPlayer(p1);
+        const auto* player2 = engine.findPlayer(p2);
+        TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player1, "self_weak")->uid, std::nullopt}).ok);
+        TEST_CHECK(engine.submitPlayCard({p2, findFirstCardInHand(*player2, "self_weak")->uid, std::nullopt}).ok);
+        TEST_CHECK(player1->statusStacks(StatusType::Weak) == 1);
+        TEST_CHECK(player2->statusStacks(StatusType::Weak) == 1);
+
+        // P1 ends turn -> only P1 decays Weak to 0; P2 still has Weak(1)!
+        TEST_CHECK(engine.submitEndTurn({p1}).ok);
+        TEST_CHECK(player1->statusStacks(StatusType::Weak) == 0);
+        TEST_CHECK(player2->statusStacks(StatusType::Weak) == 1);
+
+        // P2 ends turn -> P2 decays Weak to 0 and Round 2 begins.
+        TEST_CHECK(engine.submitEndTurn({p2}).ok);
+        TEST_CHECK(player2->statusStacks(StatusType::Weak) == 0);
+        TEST_CHECK(engine.round() == 2);
+    }
+}
+
+void testDynamicDamagePreviewMatchesActualDamage() {
+    auto registry = CardRegistry::createTestCatalogRegistry();
+    registry.registerCard(CardDef{
+        .id = "single_vuln",
+        .name = "测试·单体易伤",
+        .description = "施加 1 层易伤。",
+        .type = CardType::Skill,
+        .target = TargetType::SingleEnemy,
+        .cost = 0,
+        .exhausts = false,
+        .effects = {std::make_shared<ApplyStatusEffect>(StatusType::Vulnerable, 1, EffectTarget::CardTarget)},
+    });
+
+    BattleEngine engine(registry, 81ULL);
+    const ActorId p1 = engine.addPlayer(PlayerSetup{
+        .name = "测试角色",
+        .maxHp = 80,
+        .maxEnergy = 5,
+        .drawPerTurn = 6,
+        .starterDeckIds = {"inflame", "neutralize", "single_vuln", "thunderclap", "strike"},
+        .passive = nullptr,
+        .relics = {},
+    });
+    const ActorId e1 = engine.addEnemy(EnemySetup{
+        .name = "测试敌人1",
+        .maxHp = 60,
+        .ai = std::make_unique<BasicAttackEnemyAI>(8, "攻击"),
+    });
+    const ActorId e2 = engine.addEnemy(EnemySetup{
+        .name = "测试敌人2",
+        .maxHp = 60,
+        .ai = std::make_unique<BasicAttackEnemyAI>(8, "攻击"),
+    });
+
+    TEST_CHECK(engine.startBattle().ok);
+    const auto* player = engine.findPlayer(p1);
+    const auto* strikeDef = registry.find("strike");
+    const auto* thunderDef = registry.find("thunderclap");
+    TEST_CHECK(strikeDef && thunderDef);
+
+    // 1. Baseline preview == 6, description contains "6" without base annotation.
+    TEST_CHECK(engine.previewDamage(p1, e1, 6, false) == 6);
+    TEST_CHECK(engine.previewDamage(e1, p1, 8, false) == 8);
+    const std::string baseStrikeDesc = formatCardDescription(*strikeDef, engine, p1, e1);
+    TEST_CHECK(baseStrikeDesc.find("6") != std::string::npos);
+
+    // 2. Play Inflame (+2 Strength): Strike preview becomes 8, AoE Thunderclap preview becomes 6.
+    TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "inflame")->uid, std::nullopt}).ok);
+    TEST_CHECK(engine.previewDamage(p1, e1, 6, false) == 8);
+    const std::string buffedStrikeDesc = formatCardDescription(*strikeDef, engine, p1, e1);
+    TEST_CHECK(buffedStrikeDesc.find("8") != std::string::npos);
+
+    // 3. Apply Vulnerable ONLY to e1:
+    //    - Strike preview on e1 == 12 ((6+2)*3/2), on e2 == 8;
+    //    - AoE Thunderclap preview across {e1(Vuln), e2(normal)} shows range "6~9"!
+    TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "single_vuln")->uid, e1}).ok);
+    TEST_CHECK(engine.previewDamage(p1, e1, 6, false) == 12);
+    TEST_CHECK(engine.previewDamage(p1, e2, 6, false) == 8);
+    const std::string rangeDesc = formatCardDescription(*thunderDef, engine, p1, std::nullopt);
+    TEST_CHECK(rangeDesc.find("6~9") != std::string::npos);
+
+    // 4. Play Neutralize on e1 (applies Weak 1 to e1):
+    //    - Enemy intent preview for e1 (base 8) drops to 6 (8*3/4)!
+    TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "neutralize")->uid, e1}).ok);
+    TEST_CHECK(engine.previewDamage(e1, p1, 8, false) == 6);
+    TEST_CHECK(engine.previewDamage(e2, p1, 8, false) == 8);
+
+    // 5. Actual Strike on e1 deals exact predicted 12 damage!
+    const int hpBeforeStrike = engine.findEnemy(e1)->hp;
+    const int predictedStrike = engine.previewDamage(p1, e1, 6, false);
+    TEST_CHECK(engine.submitPlayCard({p1, findFirstCardInHand(*player, "strike")->uid, e1}).ok);
+    TEST_CHECK(hpBeforeStrike - engine.findEnemy(e1)->hp == predictedStrike);
+
+    // 6. Piercing preview ignores Strength/Weak/Vulnerable.
+    TEST_CHECK(engine.previewDamage(p1, e1, 5, true) == 5);
+    TEST_CHECK(engine.previewDamage(e1, p1, 5, true) == 5);
+
+    // 7. End Turn: actual enemy damage matches e1 preview(6) + e2 preview(8) = 14!
+    const int expectedEnemyDmg =
+        engine.previewDamage(e1, p1, 8, false) + engine.previewDamage(e2, p1, 8, false);
+    TEST_CHECK(expectedEnemyDmg == 14);
+    TEST_CHECK(engine.submitEndTurn({p1}).ok);
+    TEST_CHECK(player->hp == 80 - expectedEnemyDmg);
+}
+
+void testChineseCommandErrors() {
+    for (int n = 0; n <= static_cast<int>(CommandError::ReentrancyNotAllowed); ++n) {
+        const std::string text = toDisplayName(static_cast<CommandError>(n));
+        TEST_CHECK(!text.empty() && text != "未知错误");
+        // All current labels consist entirely of UTF-8 Chinese glyphs/punctuation.
+        TEST_CHECK(std::all_of(text.begin(), text.end(), [](unsigned char c) { return c >= 0x80; }));
+    }
+    TEST_CHECK(std::string(toString(CommandError::TargetDead)) == "TargetDead");
+}
+
+void testLocalizedBattleEvents() {
+    auto registry = CardRegistry::createTestCatalogRegistry();
+    const BattleEngine empty(registry, 7);
+    BattleEngine battle(registry, 7);
+    PlayerSetup hero;
+    hero.name = "先锋";
+    const auto player = battle.addPlayer(std::move(hero));
+    EnemySetup foe;
+    foe.name = "狂暴怪";
+    const auto enemy = battle.addEnemy(std::move(foe));
+    BattleEvent event;
+    event.sourceId = player;
+    event.targetId = enemy;
+    event.type = BattleEventType::CardPlayed;
+    event.cardDefId = "neutralize";
+    event.cardUid = 42;
+    const auto played = formatEventDisplay(event, battle);
+    for (const char* word : {"先锋", "狂暴怪", "测试·虚弱"}) TEST_CHECK(played.find(word) != std::string::npos);
+    event.type = BattleEventType::StatusApplied;
+    event.status = StatusType::Weak;
+    event.value = 1;
+    TEST_CHECK(formatEventDisplay(event, battle).find("1 层虚弱") != std::string::npos);
+    event.type = BattleEventType::CardMoved;
+    event.targetId = player;
+    event.fromPile = PileType::Hand;
+    event.toPile = PileType::Discard;
+    TEST_CHECK(formatEventDisplay(event, battle).find("从手牌移至弃牌堆") != std::string::npos);
+    TEST_CHECK(formatEvent(event).find("Hand->Discard") != std::string::npos);
+    event.cardDefId = "missing_definition";
+    const auto missing = formatEventDisplay(event, empty);
+    TEST_CHECK(missing.find("未知角色#") != std::string::npos && missing.find("未知卡牌#42") != std::string::npos);
+    event.type = BattleEventType::CommandRejected;
+    event.error = CommandError::TargetDead;
+    event.detail = "Target is already dead";
+    TEST_CHECK(formatEventDisplay(event, battle) == "操作被拒绝：目标已阵亡");
+}
+
+void testLargeBruteHalfHpBoundary() {
+    const auto registry = CardRegistry::createCoreRegistry();
+    const BattleEngine battle(registry, 1);
+    ReactiveBruteAI ai;
+    EnemyState foe;
+    for (int maxHp : {std::numeric_limits<int>::max(), std::numeric_limits<int>::max() - 1}) {
+        foe.maxHp = maxHp;
+        foe.hp = maxHp;
+        auto intent = ai.decideIntent(battle, foe);
+        TEST_CHECK(intent.primaryValue == 5 && !ai.refreshIntentOnStateChange(battle, foe, intent));
+        foe.hp = maxHp / 2 + 1;
+        TEST_CHECK(ai.decideIntent(battle, foe).primaryValue == 5);
+        TEST_CHECK(!ai.refreshIntentOnStateChange(battle, foe, intent));
+        foe.hp = maxHp / 2;
+        TEST_CHECK(ai.decideIntent(battle, foe).primaryValue == 12);
+        TEST_CHECK(ai.refreshIntentOnStateChange(battle, foe, intent) && intent.primaryValue == 12);
+    }
+}
+
+void testSoloStarterDeckComposition() {
+    const auto deck = extendedStatusTestDeck();
+    TEST_CHECK(deck.size() == 11);
+    TEST_CHECK(std::count(deck.begin(), deck.end(), "strike") == 3);
+    TEST_CHECK(std::count(deck.begin(), deck.end(), "defend") == 3);
+    TEST_CHECK(std::count(deck.begin(), deck.end(), "inflame") == 2);
+    TEST_CHECK(std::count(deck.begin(), deck.end(), "neutralize") == 2);
+    TEST_CHECK(std::count(deck.begin(), deck.end(), "thunderclap") == 1);
+    TEST_CHECK(defaultSoloStarterDeck() == starterTenCards());
+}
+
 } // namespace
 
 int main() {
@@ -1323,6 +2027,10 @@ int main() {
     };
 
     const TestCase cases[] = {
+        {"testChineseCommandErrors", testChineseCommandErrors},
+        {"testLocalizedBattleEvents", testLocalizedBattleEvents},
+        {"testLargeBruteHalfHpBoundary", testLargeBruteHalfHpBoundary},
+        {"testSoloStarterDeckComposition", testSoloStarterDeckComposition},
         {"testStarterStrikeAndDefendFlow", testStarterStrikeAndDefendFlow},
         {"testDrawDiscardReshuffleAndEmptyPiles", testDrawDiscardReshuffleAndEmptyPiles},
         {"testHandSizeLimitTen", testHandSizeLimitTen},
@@ -1338,6 +2046,12 @@ int main() {
         {"testDefeatOnLastPlayerSelfDamageAndTurnStartPoison", testDefeatOnLastPlayerSelfDamageAndTurnStartPoison},
         {"testEndTurnHookLethalAndThornsEnemyTurnLethal", testEndTurnHookLethalAndThornsEnemyTurnLethal},
         {"testReentrancyRejectedDuringHook", testReentrancyRejectedDuringHook},
+        {"testStrengthWeakVulnerableAndStatusTestCards", testStrengthWeakVulnerableAndStatusTestCards},
+        {"testAdventureRunBranchingRewardAndVictory", testAdventureRunBranchingRewardAndVictory},
+        {"testAdventureRunDefeatAndInvalidTransitions", testAdventureRunDefeatAndInvalidTransitions},
+        {"testDamageModifierEdgeCasesAndOverflow", testDamageModifierEdgeCasesAndOverflow},
+        {"testEndTurnChainedWeakAndTwoPlayerIndependentDecay", testEndTurnChainedWeakAndTwoPlayerIndependentDecay},
+        {"testDynamicDamagePreviewMatchesActualDamage", testDynamicDamagePreviewMatchesActualDamage},
     };
 
     int passed = 0;
@@ -1345,10 +2059,10 @@ int main() {
     for (const auto& test : cases) {
         try {
             test.fn();
-            std::cout << "[PASS] " << test.name << '\n';
+            std::cout << "[PASS] " << test.name << std::endl;
             ++passed;
         } catch (const std::exception& ex) {
-            std::cerr << "[FAIL] " << test.name << ": " << ex.what() << '\n';
+            std::cerr << "[FAIL] " << test.name << ": " << ex.what() << std::endl;
         }
     }
 

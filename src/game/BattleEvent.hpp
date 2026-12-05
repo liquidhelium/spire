@@ -6,6 +6,8 @@
 
 namespace spire::game {
 
+class BattleEngine;
+
 enum class BattleEventType {
     BattleStarted,
     BattleEnded,
@@ -103,5 +105,6 @@ struct BattleEvent {
 };
 
 [[nodiscard]] std::string formatEvent(const BattleEvent& event);
+[[nodiscard]] std::string formatEventDisplay(const BattleEvent& event, const BattleEngine& engine);
 
 } // namespace spire::game

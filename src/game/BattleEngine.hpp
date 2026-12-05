@@ -12,6 +12,7 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace spire::game {
@@ -24,6 +25,7 @@ struct PlayerSetup {
     std::vector<std::string> starterDeckIds;
     std::unique_ptr<ICharacterPassive> passive;
     std::vector<std::unique_ptr<IRelic>> relics;
+    std::optional<int> startingHp;
 };
 
 struct EnemySetup {
@@ -54,6 +56,7 @@ public:
     static constexpr std::size_t kMaxActionsPerFlush = 1024;
 
     BattleEngine(const CardRegistry& registry, std::uint64_t seed);
+    BattleEngine(const CardRegistry&&, std::uint64_t) = delete;
 
     ActorId addPlayer(PlayerSetup setup);
     ActorId addEnemy(EnemySetup setup);
@@ -69,12 +72,18 @@ public:
                          const BattleEvent& event,
                          std::optional<ActorId> scopedPlayerId = std::nullopt);
 
+    [[nodiscard]] int previewDamage(ActorId sourceId,
+                                    std::optional<ActorId> targetId,
+                                    int baseAmount,
+                                    bool piercing = false) const;
+
     [[nodiscard]] BattlePhase phase() const { return phase_; }
     [[nodiscard]] int round() const { return round_; }
     [[nodiscard]] const std::vector<PlayerState>& players() const { return players_; }
     [[nodiscard]] const std::vector<EnemyState>& enemies() const { return enemies_; }
     [[nodiscard]] const std::vector<BattleEvent>& eventLog() const { return eventLog_; }
 
+    [[nodiscard]] const CardDef* findCardDefinition(std::string_view id) const { return registry_.find(id); }
     [[nodiscard]] Actor* findActor(ActorId id);
     [[nodiscard]] const Actor* findActor(ActorId id) const;
     [[nodiscard]] PlayerState* findPlayer(ActorId id);
@@ -87,6 +96,10 @@ private:
     friend class DamageAction;
     friend class TriggerPoisonAction;
 
+    [[nodiscard]] int computeModifiedDamage(ActorId sourceId,
+                                            const Actor* target,
+                                            int baseAmount,
+                                            bool piercing) const;
     void applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing);
     void beginPlayerTurn();
     void executeEnemyTurn();

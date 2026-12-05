@@ -46,6 +46,9 @@ enum class PileType {
 enum class StatusType {
     Poison,
     RetainBlock,
+    Strength,
+    Weak,
+    Vulnerable,
 };
 
 enum class BattlePhase {
@@ -148,6 +151,12 @@ enum class CommandError {
         return "Poison";
     case StatusType::RetainBlock:
         return "RetainBlock";
+    case StatusType::Strength:
+        return "Strength";
+    case StatusType::Weak:
+        return "Weak";
+    case StatusType::Vulnerable:
+        return "Vulnerable";
     }
     return "Unknown";
 }
@@ -222,6 +231,122 @@ enum class CommandError {
         return "ReentrancyNotAllowed";
     }
     return "Unknown";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(CardType type) {
+    switch (type) {
+    case CardType::Attack:
+        return "攻击";
+    case CardType::Skill:
+        return "技能";
+    case CardType::Power:
+        return "能力";
+    case CardType::Status:
+        return "状态";
+    case CardType::Curse:
+        return "诅咒";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(TargetType type) {
+    switch (type) {
+    case TargetType::None:
+        return "无目标";
+    case TargetType::Self:
+        return "自身";
+    case TargetType::SingleEnemy:
+        return "单体敌人";
+    case TargetType::AllEnemies:
+        return "全体敌人";
+    case TargetType::SingleAlly:
+        return "单体队友";
+    case TargetType::AllAllies:
+        return "全体队友";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(PileType pile) {
+    switch (pile) {
+    case PileType::Draw:
+        return "抽牌堆";
+    case PileType::Hand:
+        return "手牌";
+    case PileType::Discard:
+        return "弃牌堆";
+    case PileType::Exhaust:
+        return "消耗堆";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(StatusType status) {
+    switch (status) {
+    case StatusType::Poison:
+        return "中毒";
+    case StatusType::RetainBlock:
+        return "保留护盾";
+    case StatusType::Strength:
+        return "力量";
+    case StatusType::Weak:
+        return "虚弱";
+    case StatusType::Vulnerable:
+        return "易伤";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(BattlePhase phase) {
+    switch (phase) {
+    case BattlePhase::NotStarted:
+        return "未开始";
+    case BattlePhase::PlayerTurn:
+        return "玩家回合";
+    case BattlePhase::EnemyTurn:
+        return "敌方回合";
+    case BattlePhase::Victory:
+        return "胜利";
+    case BattlePhase::Defeat:
+        return "战败";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(CommandError error) {
+    switch (error) {
+    case CommandError::None:
+        return "无";
+    case CommandError::BattleNotActive:
+        return "战斗未在进行中";
+    case CommandError::NotPlayerTurn:
+        return "当前不是玩家回合";
+    case CommandError::InvalidPlayer:
+        return "无效的玩家";
+    case CommandError::PlayerDead:
+        return "该玩家已阵亡";
+    case CommandError::PlayerAlreadyEndedTurn:
+        return "该玩家已结束回合";
+    case CommandError::CardNotInHand:
+        return "该卡牌不在手牌中";
+    case CommandError::CardNotOwnedByPlayer:
+        return "该卡牌不属于当前玩家";
+    case CommandError::NotEnoughEnergy:
+        return "能量不足";
+    case CommandError::MissingTarget:
+        return "未选择目标";
+    case CommandError::UnexpectedTarget:
+        return "该卡牌不需要指定目标";
+    case CommandError::InvalidTarget:
+        return "无效的目标";
+    case CommandError::TargetDead:
+        return "目标已阵亡";
+    case CommandError::TargetWrongTeam:
+        return "目标阵营不合法";
+    case CommandError::ReentrancyNotAllowed:
+        return "结算中，请稍后操作";
+    }
+    return "未知错误";
 }
 
 } // namespace spire::game

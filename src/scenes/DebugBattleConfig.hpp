@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace spire {
@@ -25,11 +26,11 @@ struct DebugBattleConfig {
 [[nodiscard]] inline const char* characterName(CharacterPreset preset) {
     switch (preset) {
     case CharacterPreset::Vanguard:
-        return "Vanguard";
+        return "测试角色·护盾";
     case CharacterPreset::Alchemist:
-        return "Alchemist";
+        return "测试角色·状态";
     }
-    return "Hero";
+    return "测试角色";
 }
 
 [[nodiscard]] inline int characterMaxHp(CharacterPreset preset) {
@@ -42,14 +43,17 @@ struct DebugBattleConfig {
     return 75;
 }
 
-[[nodiscard]] inline const char* characterSummary(CharacterPreset preset) {
-    switch (preset) {
-    case CharacterPreset::Vanguard:
-        return "HP 80 | Energy 3\nPlaceholder Role A\nExt: Barricade + Cover";
-    case CharacterPreset::Alchemist:
-        return "HP 70 | Energy 3\nPlaceholder Role B\nExt: Poison Dart + Skim";
+[[nodiscard]] inline std::string characterSummary(CharacterPreset preset, BattleMode mode, bool extended) {
+    const std::string stats = "生命 " + std::to_string(characterMaxHp(preset)) + " | 能量 3\n";
+    if (!extended) {
+        return stats + "5×打击 + 5×防御";
     }
-    return "";
+    if (mode == BattleMode::Solo) {
+        return stats + "3×打击、3×防御、2×测试·力量\n2×测试·虚弱、1×测试·群体易伤";
+    }
+    return stats + "4×打击、4×防御；以下各 1 张：\n" + (preset == CharacterPreset::Vanguard
+        ? "力量、群体易伤、留盾、友方护盾"
+        : "虚弱、群体易伤、中毒、抽牌");
 }
 
 } // namespace spire

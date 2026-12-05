@@ -27,7 +27,7 @@ constexpr float kLogicalHeight = 819.0f;
 
 Label* addLabel(Node& parent, const std::string& text, float size, Vec2 pos,
                 Color3B color = {235, 239, 248}) {
-    auto* label = Label::createWithSystemFont(text, "Segoe UI", size);
+    auto* label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
     label->setPosition(pos);
     label->setTextColor(Color4B(color));
     label->setHorizontalAlignment(TextHAlignment::CENTER);
@@ -77,8 +77,8 @@ bool ModeSelectScene::init() {
     addChild(background_);
     addChild(root_);
 
-    addLabel(*root_, "MODE SELECT (PLACEHOLDER)", 40.0f, {kLogicalWidth * 0.5f, 675.0f});
-    addLabel(*root_, "Choose 1P Solo or 2P Local Co-op to enter Character Select and Battle Debug.",
+    addLabel(*root_, "模式选择（占位）", 40.0f, {kLogicalWidth * 0.5f, 675.0f});
+    addLabel(*root_, "选择单人冒险 (1P) 或双人合作调试 (2P) 进入角色选择界面。",
              19.0f, {kLogicalWidth * 0.5f, 622.0f}, {172, 186, 210});
 
     auto* soloBtn = makeRectButton(
@@ -86,8 +86,8 @@ bool ModeSelectScene::init() {
         {0.16f, 0.25f, 0.42f, 1.0f},
         {0.23f, 0.36f, 0.58f, 1.0f},
         {0.42f, 0.65f, 0.96f, 1.0f},
-        "SOLO (1P)",
-        "Single-player battle testbench",
+        "单人冒险 (1P)",
+        "体验第一章分支路线与战后选牌",
         [](Ref*) {
             if (auto* next = CharacterSelectScene::create(BattleMode::Solo)) {
                 Director::getInstance()->replaceScene(next);
@@ -100,8 +100,8 @@ bool ModeSelectScene::init() {
         {0.20f, 0.30f, 0.28f, 1.0f},
         {0.28f, 0.43f, 0.39f, 1.0f},
         {0.45f, 0.88f, 0.72f, 1.0f},
-        "CO-OP (2P)",
-        "2-player synchronous turn testbench",
+        "双人调试 (2P)",
+        "本地双人同步回合战斗测试台",
         [](Ref*) {
             if (auto* next = CharacterSelectScene::create(BattleMode::Coop)) {
                 Director::getInstance()->replaceScene(next);
@@ -114,7 +114,7 @@ bool ModeSelectScene::init() {
         {0.22f, 0.23f, 0.30f, 1.0f},
         {0.32f, 0.34f, 0.44f, 1.0f},
         {0.55f, 0.58f, 0.70f, 1.0f},
-        "Back to Main Menu",
+        "返回主菜单",
         "",
         [](Ref*) {
             if (auto* next = MainMenuScene::create()) {

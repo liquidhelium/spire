@@ -93,6 +93,17 @@ private:
     ActorId targetId_;
 };
 
+class DecayTurnEndStatusesAction final : public IAction {
+public:
+    explicit DecayTurnEndStatusesAction(ActorId targetId);
+    [[nodiscard]] std::string debugName() const override;
+
+private:
+    void execute(BattleEngine& engine) override;
+
+    ActorId targetId_;
+};
+
 class GainEnergyAction final : public IAction {
 public:
     GainEnergyAction(ActorId playerId, int amount);

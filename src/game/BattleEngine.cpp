@@ -1,6 +1,8 @@
 #include "game/BattleEngine.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <sstream>
 #include <utility>
 
@@ -17,15 +19,16 @@ struct ScopedResolutionGuard {
 
 } // namespace
 
-BasicAttackEnemyAI::BasicAttackEnemyAI(int attackDamage) : attackDamage_(attackDamage) {}
+BasicAttackEnemyAI::BasicAttackEnemyAI(int attackDamage, std::string attackLabel)
+    : attackDamage_(attackDamage), attackLabel_(std::move(attackLabel)) {}
 
 EnemyIntent BasicAttackEnemyAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     for (const auto& player : engine.players()) {
         if (player.isAlive()) {
-            return EnemyIntent{"Attack", attackDamage_, true, player.id};
+            return EnemyIntent{attackLabel_, attackDamage_, true, player.id};
         }
     }
-    return EnemyIntent{"Idle", 0, false, kInvalidActorId};
+    return EnemyIntent{"待机", 0, false, kInvalidActorId};
 }
 
 void BasicAttackEnemyAI::enqueueIntentActions(BattleEngine& engine,
@@ -55,8 +58,11 @@ ActorId BattleEngine::addPlayer(PlayerSetup setup) {
     player.id = nextActorId_++;
     player.name = std::move(setup.name);
     player.team = Team::Player;
-    player.hp = setup.maxHp;
-    player.maxHp = setup.maxHp;
+    const int safeMaxHp = std::max(1, setup.maxHp);
+    player.hp = setup.startingHp.has_value()
+        ? std::clamp(*setup.startingHp, 1, safeMaxHp)
+        : safeMaxHp;
+    player.maxHp = safeMaxHp;
     player.energy = 0;
     player.maxEnergy = setup.maxEnergy;
     player.drawPerTurn = setup.drawPerTurn;
@@ -251,11 +257,14 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     dispatchTrigger(TriggerTiming::OnCardPlayed, playedEvent, cmd.playerId);
     drainActionQueue();
 
+    player = findPlayer(cmd.playerId);
     const PileType destPile = played.def->exhausts ? PileType::Exhaust : PileType::Discard;
-    if (played.def->exhausts) {
-        player->deck.addToExhaustPile(played);
-    } else {
-        player->deck.addToDiscardPile(played);
+    if (player) {
+        if (played.def->exhausts) {
+            player->deck.addToExhaustPile(played);
+        } else {
+            player->deck.addToDiscardPile(played);
+        }
     }
     BattleEvent movedEvent;
     movedEvent.type = BattleEventType::CardMoved;
@@ -319,6 +328,12 @@ CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
     enqueueBottom(std::make_unique<DiscardHandAction>(cmd.playerId));
     drainActionQueue();
 
+    player = findPlayer(cmd.playerId);
+    if (!checkBattleEnd() && player && player->isAlive()) {
+        enqueueBottom(std::make_unique<DecayTurnEndStatusesAction>(cmd.playerId));
+        drainActionQueue();
+    }
+
     tryAdvanceFromPlayerTurn();
 
     return {true, CommandError::None, "OK", sliceEvents(eventStart)};
@@ -363,8 +378,47 @@ void BattleEngine::dispatchTrigger(TriggerTiming timing,
     }
 }
 
+int BattleEngine::computeModifiedDamage(ActorId sourceId,
+                                        const Actor* target,
+                                        int baseAmount,
+                                        bool piercing) const {
+    if (baseAmount < 0 || (piercing && baseAmount == 0)) {
+        return 0;
+    }
+    std::int64_t effective64 = static_cast<std::int64_t>(baseAmount);
+    if (!piercing) {
+        if (const Actor* source = findActor(sourceId)) {
+            effective64 += static_cast<std::int64_t>(source->statusStacks(StatusType::Strength));
+            effective64 = std::max<std::int64_t>(0, effective64);
+            if (source->statusStacks(StatusType::Weak) > 0) {
+                effective64 = (effective64 * 3) / 4;
+            }
+        }
+        if (target && target->statusStacks(StatusType::Vulnerable) > 0) {
+            effective64 = (effective64 * 3) / 2;
+        }
+        effective64 = std::clamp<std::int64_t>(
+            effective64, 0, static_cast<std::int64_t>(std::numeric_limits<int>::max()));
+    }
+    return static_cast<int>(effective64);
+}
+
+int BattleEngine::previewDamage(ActorId sourceId,
+                                std::optional<ActorId> targetId,
+                                int baseAmount,
+                                bool piercing) const {
+    const Actor* target = nullptr;
+    if (targetId.has_value()) {
+        const Actor* candidate = findActor(*targetId);
+        if (candidate && candidate->isAlive()) {
+            target = candidate;
+        }
+    }
+    return computeModifiedDamage(sourceId, target, baseAmount, piercing);
+}
+
 void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing) {
-    if (amount <= 0) {
+    if (amount < 0 || (piercing && amount == 0)) {
         return;
     }
     Actor* target = findActor(targetId);
@@ -372,14 +426,16 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
         return;
     }
 
+    const int effective = computeModifiedDamage(sourceId, target, amount, piercing);
+
     int blocked = 0;
     int hpLost = 0;
     if (piercing) {
-        hpLost = std::min(target->hp, amount);
+        hpLost = std::min(target->hp, effective);
     } else {
-        blocked = std::min(target->block, amount);
+        blocked = std::min(target->block, effective);
         target->block -= blocked;
-        const int remaining = amount - blocked;
+        const int remaining = effective - blocked;
         hpLost = std::min(target->hp, remaining);
     }
     target->hp -= hpLost;
@@ -389,7 +445,7 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
     dmgEvent.round = round_;
     dmgEvent.sourceId = sourceId;
     dmgEvent.targetId = targetId;
-    dmgEvent.value = amount;
+    dmgEvent.value = effective;
     dmgEvent.secondaryValue = blocked;
     dmgEvent.tertiaryValue = hpLost;
     dmgEvent.flag = piercing;
@@ -564,6 +620,10 @@ void BattleEngine::executeEnemyTurn() {
 
         if (checkBattleEnd()) {
             return;
+        }
+        if (enemies_[i].isAlive()) {
+            enqueueBottom(std::make_unique<DecayTurnEndStatusesAction>(enemyId));
+            drainActionQueue();
         }
     }
 

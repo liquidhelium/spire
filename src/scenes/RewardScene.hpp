@@ -1,0 +1,30 @@
+#pragma once
+
+#include "game/Adventure.hpp"
+
+#include "2d/CCScene.h"
+
+#include <memory>
+
+namespace cocos2d {
+class LayerColor;
+class Node;
+}
+
+namespace spire {
+
+class RewardScene final : public cocos2d::Scene {
+public:
+    static RewardScene* create(std::shared_ptr<game::AdventureRun> run);
+    bool initWithRun(std::shared_ptr<game::AdventureRun> run);
+
+private:
+    void onEnter() override;
+    void layout();
+
+    std::shared_ptr<game::AdventureRun> run_;
+    cocos2d::LayerColor* background_ = nullptr;
+    cocos2d::Node* root_ = nullptr;
+};
+
+} // namespace spire
