@@ -3,6 +3,7 @@
 #include "game/Action.hpp"
 
 #include <algorithm>
+#include <array>
 #include <sstream>
 #include <utility>
 
@@ -25,7 +26,7 @@ std::vector<MapNode> buildAct1Map() {
             .row = 0,
             .col = 0,
             .title = "1. 起始遭遇",
-            .subtitle = "测试敌人·小怪 (22 血, 6 攻)",
+            .subtitle = "巡逻兵 (22 血, 6 攻)",
             .kind = MapNodeKind::Combat,
             .encounter = EncounterKind::CultistSolo,
             .nextNodes = {1, 2},
@@ -35,7 +36,7 @@ std::vector<MapNode> buildAct1Map() {
             .row = 1,
             .col = 0,
             .title = "2A. 上路·双小怪",
-            .subtitle = "2x 测试小怪 (各 16 血, 4 攻)",
+            .subtitle = "两名巡逻兵 (各 16 血, 4 攻)",
             .kind = MapNodeKind::Combat,
             .encounter = EncounterKind::GoblinDuo,
             .nextNodes = {3},
@@ -45,7 +46,7 @@ std::vector<MapNode> buildAct1Map() {
             .row = 1,
             .col = 1,
             .title = "2B. 下路·狂暴怪",
-            .subtitle = "测试狂暴怪 (24 血, 半血 5->12)",
+            .subtitle = "狂暴怪 (24 血, 半血 5->12)",
             .kind = MapNodeKind::Combat,
             .encounter = EncounterKind::BruteSolo,
             .nextNodes = {3},
@@ -54,25 +55,13 @@ std::vector<MapNode> buildAct1Map() {
             .id = 3,
             .row = 2,
             .col = 0,
-            .title = "3. 第一章首领（占位）",
-            .subtitle = "测试首领 (40 血, 半血 7->11)",
+            .title = "3. 第一章首领",
+            .subtitle = "守关首领 (40 血, 半血 7->11)",
             .kind = MapNodeKind::Boss,
             .encounter = EncounterKind::Act1Boss,
             .nextNodes = {},
         },
     };
-}
-
-const std::vector<std::string>& soloRewardPool() {
-    static const std::vector<std::string> kPool = {
-        "inflame",
-        "neutralize",
-        "thunderclap",
-        "poison_dart",
-        "draw_three",
-        "barricade_stance",
-    };
-    return kPool;
 }
 
 } // namespace
@@ -118,23 +107,66 @@ bool ReactiveBruteAI::refreshIntentOnStateChange(const BattleEngine&,
     return false;
 }
 
-std::vector<std::string> defaultSoloStarterDeck() {
-    return {
-        "strike", "strike", "strike", "strike", "strike",
-        "defend", "defend", "defend", "defend", "defend",
-    };
+std::vector<std::string> starterDeck(CharacterId id) {
+    return {"token_strike", "token_strike", "token_strike", "token_strike",
+            "firewall", "firewall", "firewall", "firewall", "shallow_thinking",
+            id == CharacterId::BigFatFish ? "prompt_jailbreak" : "data_poisoning"};
 }
 
-std::vector<std::string> extendedStatusTestDeck() {
-    return {
-        "strike", "strike", "strike",
-        "defend", "defend", "defend",
-        "inflame", "inflame", "neutralize", "neutralize", "thunderclap",
+const std::vector<std::string>& rewardPool(CharacterId id) {
+    static const std::vector<std::string> big = {
+        "moe_sparse_activation", "zero_cost_distillation", "compute_recoil",
+        "deep_thinking", "reasoning_burst", "reverse_proxy",
+        "machine_redundancy", "physical_disconnect", "on_premise",
+        "hallucination_induction", "elastic_scaling", "quantized_compression",
+        "hot_patch", "concurrency_flood", "kv_cache_reuse",
+        "api_limit_break",
     };
+    static const std::vector<std::string> small = {
+        "attention_retrieval", "context_rollback", "data_poisoning",
+        "closed_source_collapse", "open_source_prosperity", "open_source_fission",
+        "continuous_finetuning", "weight_leak", "hallucination_induction",
+        "elastic_scaling", "quantized_compression", "hot_patch",
+        "concurrency_flood", "kv_cache_reuse", "api_limit_break",
+    };
+    return id == CharacterId::BigFatFish ? big : small;
+}
+
+std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry, std::mt19937_64& rng) {
+    std::array<std::vector<std::string>, 3> tiers;
+    for (const auto& key : rewardPool(id)) {
+        const auto* def = registry.find(key);
+        if (!def) continue;
+        switch (def->rarity) {
+        case CardRarity::Common: tiers[0].push_back(key); break;
+        case CardRarity::Uncommon: tiers[1].push_back(key); break;
+        case CardRarity::Rare: tiers[2].push_back(key); break;
+        case CardRarity::Starter: break;
+        }
+    }
+    std::vector<std::string> result;
+    while (result.size() < 3) {
+        std::array<int, 3> weights{60, 30, 10};
+        int total = 0;
+        for (std::size_t i = 0; i < tiers.size(); ++i) {
+            if (tiers[i].empty()) weights[i] = 0;
+            total += weights[i];
+        }
+        if (total == 0) break;
+        int roll = std::uniform_int_distribution<int>(1, total)(rng);
+        std::size_t tier = 0;
+        while (roll > weights[tier]) roll -= weights[tier++];
+        auto& cards = tiers[tier];
+        const auto pick = std::uniform_int_distribution<std::size_t>(0, cards.size() - 1)(rng);
+        result.push_back(cards[pick]);
+        std::swap(cards[pick], cards.back());
+        cards.pop_back();
+    }
+    return result;
 }
 
 std::string formatDeckSummary(const CardRegistry& registry,
-                              const std::vector<std::string>& deckIds) {
+                              const std::vector<std::string>& deckIds, std::size_t entriesPerLine) {
     std::vector<std::pair<std::string, int>> counts;
     for (const auto& id : deckIds) {
         bool found = false;
@@ -152,27 +184,26 @@ std::string formatDeckSummary(const CardRegistry& registry,
     std::ostringstream oss;
     for (std::size_t i = 0; i < counts.size(); ++i) {
         if (i > 0) {
-            oss << ", ";
+            oss << (entriesPerLine && i % entriesPerLine == 0 ? "\n" : "、");
         }
         const CardDef* def = registry.find(counts[i].first);
-        oss << (def ? def->name : counts[i].first) << " x" << counts[i].second;
+        oss << (def ? def->name : counts[i].first) << " ×" << counts[i].second;
     }
     return oss.str();
 }
 
 AdventureRun::AdventureRun(AdventureConfig config)
     : config_(std::move(config)),
-      registry_(CardRegistry::createTestCatalogRegistry()),
+      registry_(CardRegistry::createOfficialRegistry()),
       rng_(config_.seed),
       nodes_(buildAct1Map()),
       completed_(nodes_.size(), false),
-      maxHp_(std::max(1, config_.maxHp)) {
+      maxHp_(characterMaxHp(config_.character)) {
     hp_ = config_.startingHp.has_value()
         ? std::clamp(*config_.startingHp, 1, maxHp_)
         : maxHp_;
-    masterDeck_ = config_.starterDeckIds.empty()
-        ? defaultSoloStarterDeck()
-        : config_.starterDeckIds;
+    if (config_.customStarterDeckIds) masterDeck_ = registry_.filterDeckIds(*config_.customStarterDeckIds);
+    if (masterDeck_.empty()) masterDeck_ = starterDeck(config_.character);
 }
 
 std::vector<int> AdventureRun::availableNextNodes() const {
@@ -209,10 +240,10 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
     const std::uint64_t battleSeed = rng_();
     auto engine = std::make_unique<BattleEngine>(registry_, battleSeed);
     engine->addPlayer(PlayerSetup{
-        .name = config_.heroName,
+        .name = heroName(),
         .maxHp = maxHp_,
-        .maxEnergy = config_.maxEnergy,
-        .drawPerTurn = config_.drawPerTurn,
+        .maxEnergy = 3,
+        .drawPerTurn = 5,
         .starterDeckIds = masterDeck_,
         .passive = nullptr,
         .relics = {},
@@ -334,33 +365,33 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
     switch (encounter) {
     case EncounterKind::CultistSolo:
         engine.addEnemy(EnemySetup{
-            .name = "测试敌人·小怪",
+            .name = "巡逻兵",
             .maxHp = 22,
             .ai = std::make_unique<BasicAttackEnemyAI>(6, "攻击"),
         });
         break;
     case EncounterKind::GoblinDuo:
         engine.addEnemy(EnemySetup{
-            .name = "测试敌人·小怪A",
+            .name = "巡逻兵甲",
             .maxHp = 16,
             .ai = std::make_unique<BasicAttackEnemyAI>(4, "攻击"),
         });
         engine.addEnemy(EnemySetup{
-            .name = "测试敌人·小怪B",
+            .name = "巡逻兵乙",
             .maxHp = 16,
             .ai = std::make_unique<BasicAttackEnemyAI>(4, "攻击"),
         });
         break;
     case EncounterKind::BruteSolo:
         engine.addEnemy(EnemySetup{
-            .name = "测试敌人·狂暴怪",
+            .name = "狂暴怪",
             .maxHp = 24,
             .ai = std::make_unique<ReactiveBruteAI>(5, 12, "轻击", "狂暴重击"),
         });
         break;
     case EncounterKind::Act1Boss:
         engine.addEnemy(EnemySetup{
-            .name = "测试首领",
+            .name = "守关首领",
             .maxHp = 40,
             .ai = std::make_unique<ReactiveBruteAI>(7, 11, "重击", "猛击"),
         });
@@ -369,15 +400,7 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
 }
 
 void AdventureRun::rollRewardChoices() {
-    std::vector<std::string> pool = soloRewardPool();
-    if (pool.size() >= 2) {
-        for (std::size_t i = pool.size() - 1; i > 0; --i) {
-            const std::size_t j = static_cast<std::size_t>(rng_() % static_cast<std::uint64_t>(i + 1));
-            std::swap(pool[i], pool[j]);
-        }
-    }
-    const std::size_t count = std::min<std::size_t>(3, pool.size());
-    rewardChoices_.assign(pool.begin(), pool.begin() + static_cast<std::ptrdiff_t>(count));
+    rewardChoices_ = drawRewards(config_.character, registry_, rng_);
 }
 
 } // namespace spire::game

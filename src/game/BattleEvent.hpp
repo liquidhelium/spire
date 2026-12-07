@@ -20,6 +20,9 @@ enum class BattleEventType {
     HandFull,
     CardPlayed,
     CardMoved,
+    PowerRemoved,
+    CardUpgraded,
+    CardCopied,
     DamageDealt,
     BlockGained,
     BlockCleared,
@@ -56,6 +59,9 @@ enum class BattleEventType {
         return "HandFull";
     case BattleEventType::CardPlayed:
         return "CardPlayed";
+    case BattleEventType::PowerRemoved: return "PowerRemoved";
+    case BattleEventType::CardUpgraded: return "CardUpgraded";
+    case BattleEventType::CardCopied: return "CardCopied";
     case BattleEventType::CardMoved:
         return "CardMoved";
     case BattleEventType::DamageDealt:
@@ -96,6 +102,7 @@ struct BattleEvent {
     PileType fromPile = PileType::Draw;
     PileType toPile = PileType::Draw;
     StatusType status = StatusType::Poison;
+    DamageKind damageKind = DamageKind::Attack;
     int value = 0;
     int secondaryValue = 0;
     int tertiaryValue = 0;

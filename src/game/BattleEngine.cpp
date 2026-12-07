@@ -143,6 +143,9 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
                              "Cannot submitPlayCard re-entrantly while resolving another command",
                              eventStart);
     }
+    if (pendingSelection_) {
+        return {false, CommandError::PendingSelectionRequired, "Card selection required", {}};
+    }
     if (phase_ == BattlePhase::NotStarted || phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
         return rejectCommand(cmd, CommandError::BattleNotActive, "Battle is not active", eventStart);
     }
@@ -183,7 +186,7 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
         return rejectCommand(cmd, CommandError::CardNotInHand, "Card has null definition", eventStart);
     }
 
-    const int cost = handCard->effectiveCost();
+    const int cost = handCard->def->isXCost ? std::max(0, player->energy) : handCard->effectiveCost();
     if (player->energy < cost) {
         std::ostringstream oss;
         oss << "Not enough energy: need " << cost << ", have " << player->energy;
@@ -231,11 +234,8 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
         emitEvent(std::move(energyEvent));
     }
 
-    auto playedOpt = player->deck.removeFromHand(cmd.cardUid);
-    if (!playedOpt.has_value()) {
-        return rejectCommand(cmd, CommandError::CardNotInHand, "Failed to remove card from hand", eventStart);
-    }
-    CardInstance played = std::move(*playedOpt);
+    pendingPlayedCard_ = player->deck.removeFromHand(cmd.cardUid);
+    const auto& played = *pendingPlayedCard_; // validated above; held outside all piles, including while paused
 
     BattleEvent playedEvent;
     playedEvent.type = BattleEventType::CardPlayed;
@@ -247,7 +247,7 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     playedEvent.value = cost;
     emitEvent(playedEvent);
 
-    EffectContext ctx{*this, cmd.playerId, cmd.targetId, &played};
+    EffectContext ctx{*this, cmd.playerId, cmd.targetId, &played, cost};
     for (const auto& effect : played.def->effects) {
         if (effect) {
             effect->enqueue(ctx);
@@ -257,34 +257,116 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     dispatchTrigger(TriggerTiming::OnCardPlayed, playedEvent, cmd.playerId);
     drainActionQueue();
 
-    player = findPlayer(cmd.playerId);
-    const PileType destPile = played.def->exhausts ? PileType::Exhaust : PileType::Discard;
-    if (player) {
-        if (played.def->exhausts) {
-            player->deck.addToExhaustPile(played);
-        } else {
-            player->deck.addToDiscardPile(played);
-        }
-    }
-    BattleEvent movedEvent;
-    movedEvent.type = BattleEventType::CardMoved;
-    movedEvent.round = round_;
-    movedEvent.sourceId = cmd.playerId;
-    movedEvent.targetId = cmd.playerId;
-    movedEvent.cardUid = played.uid;
-    movedEvent.cardDefId = played.def->id;
-    movedEvent.fromPile = PileType::Hand;
-    movedEvent.toPile = destPile;
-    emitEvent(std::move(movedEvent));
-
-    if (checkBattleEnd()) {
-        return {true, CommandError::None, "OK", sliceEvents(eventStart)};
-    }
-
-    refreshReactiveIntents();
-    tryAdvanceFromPlayerTurn();
-
+    if (!pendingSelection_) finishPlayedCard();
     return {true, CommandError::None, "OK", sliceEvents(eventStart)};
+}
+
+void BattleEngine::emitCardEvent(BattleEventType type, const CardInstance& card, PileType from, PileType to) {
+    BattleEvent event;
+    event.type = type;
+    event.round = round_;
+    event.sourceId = event.targetId = card.ownerId;
+    event.cardUid = card.uid;
+    event.cardDefId = card.def ? card.def->id : "";
+    event.fromPile = from;
+    event.toPile = to;
+    emitEvent(std::move(event));
+}
+
+void BattleEngine::copyToDiscard(ActorId owner, const CardDef& def) {
+    if (auto* player = findPlayer(owner)) {
+        CardInstance copy{nextCardUid_++, owner, &def, std::nullopt};
+        player->deck.addToDiscardPile(copy);
+        emitCardEvent(BattleEventType::CardCopied, copy, PileType::Hand, PileType::Discard);
+    }
+}
+
+void BattleEngine::exhaustCard(PlayerState& player, CardInstance card) {
+    player.deck.addToExhaustPile(card);
+    emitCardEvent(BattleEventType::CardMoved, card, PileType::Hand, PileType::Exhaust);
+    // Hooks may append to eventLog_; give them a stable event, not a vector reference.
+    const auto moved = eventLog_.back();
+    dispatchTrigger(TriggerTiming::OnCardExhausted, moved, player.id);
+}
+
+void BattleEngine::finishPlayedCard() {
+    const auto played = *pendingPlayedCard_;
+    pendingPlayedCard_.reset();
+    auto& player = *findPlayer(played.ownerId);
+    if (played.def->type == CardType::Power) {
+        emitCardEvent(BattleEventType::PowerRemoved, played, PileType::Hand, PileType::Hand);
+    } else if (played.def->exhausts) {
+        exhaustCard(player, played);
+        drainActionQueue();
+    } else {
+        player.deck.addToDiscardPile(played);
+        emitCardEvent(BattleEventType::CardMoved, played, PileType::Hand, PileType::Discard);
+    }
+    if (!checkBattleEnd()) {
+        refreshReactiveIntents();
+        tryAdvanceFromPlayerTurn();
+    }
+}
+
+void BattleEngine::requestCardSelection(ActorId owner, SelectionKind kind, bool upgradeAll) {
+    auto* player = findPlayer(owner);
+    if (!pendingPlayedCard_ || pendingSelection_ || !player || !player->isAlive() || battleOutcome()) return;
+    const bool recover = kind == SelectionKind::RecoverDiscard;
+    PendingCardSelection selection{owner, kind, recover ? PileType::Discard : PileType::Hand, {}};
+    for (const auto& card : recover ? player->deck.discardPile() : player->deck.hand()) {
+        if (!card.def) continue;
+        if (kind == SelectionKind::UpgradeHand) {
+            const auto* upgrade = registry_.findUpgraded(*card.def);
+            if (!upgrade) continue;
+            if (upgradeAll) {
+                player->deck.upgradeInHand(card.uid, upgrade);
+                emitCardEvent(BattleEventType::CardUpgraded, card, PileType::Hand, PileType::Hand);
+                continue;
+            }
+        }
+        selection.candidates.push_back(card.uid);
+    }
+    if (!selection.candidates.empty()) pendingSelection_ = std::move(selection);
+}
+
+CommandResult BattleEngine::submitCardSelection(const CardSelectionCommand& cmd) {
+    if (resolvingCommand_) return {false, CommandError::ReentrancyNotAllowed, "Already resolving", {}};
+    if (!pendingSelection_) return {false, CommandError::NoPendingSelection, "No pending selection", {}};
+    const auto& selection = *pendingSelection_;
+    const auto invalid = [] { return CommandResult{false, CommandError::InvalidSelection, "Invalid selection", {}}; };
+    if (cmd.playerId != selection.playerId ||
+        std::find(selection.candidates.begin(), selection.candidates.end(), cmd.cardUid) == selection.candidates.end()) return invalid();
+
+    ScopedResolutionGuard guard(resolvingCommand_);
+    const auto start = eventLog_.size();
+    auto& player = *findPlayer(cmd.playerId);
+    switch (selection.kind) {
+    case SelectionKind::ExhaustHand: {
+        auto card = player.deck.removeFromHand(cmd.cardUid);
+        if (!card) return invalid();
+        exhaustCard(player, *card);
+        if (card->def->type == CardType::Status || card->def->type == CardType::Attack)
+            enqueueTop(std::make_unique<DrawCardAction>(player.id, 1));
+        break;
+    }
+    case SelectionKind::UpgradeHand: {
+        const auto* card = player.deck.findInHand(cmd.cardUid);
+        if (!card || !card->def || !player.deck.upgradeInHand(cmd.cardUid, registry_.findUpgraded(*card->def))) return invalid();
+        emitCardEvent(BattleEventType::CardUpgraded, *card, PileType::Hand, PileType::Hand);
+        break;
+    }
+    case SelectionKind::RecoverDiscard: {
+        auto card = player.deck.removeFromDiscard(cmd.cardUid);
+        if (!card) return invalid();
+        player.deck.addToDrawPileTop(*card);
+        emitCardEvent(BattleEventType::CardMoved, *card, PileType::Discard, PileType::Draw);
+        break;
+    }
+    }
+    pendingSelection_.reset();
+    drainActionQueue();
+    if (!pendingSelection_) finishPlayedCard();
+    return {true, CommandError::None, "OK", sliceEvents(start)};
 }
 
 CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
@@ -294,6 +376,9 @@ CommandResult BattleEngine::submitEndTurn(const EndTurnCommand& cmd) {
         return rejectEndTurn(cmd, CommandError::ReentrancyNotAllowed,
                              "Cannot submitEndTurn re-entrantly while resolving another command",
                              eventStart);
+    }
+    if (pendingSelection_) {
+        return {false, CommandError::PendingSelectionRequired, "Card selection required", {}};
     }
     if (phase_ == BattlePhase::NotStarted || phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
         return rejectEndTurn(cmd, CommandError::BattleNotActive, "Battle is not active", eventStart);
@@ -355,6 +440,16 @@ void BattleEngine::emitEvent(BattleEvent event) {
     eventLog_.push_back(std::move(event));
 }
 
+void BattleEngine::emitStatusTrigger(ActorId owner, StatusType status, int stacks) {
+    BattleEvent event;
+    event.type = BattleEventType::StatusTriggered;
+    event.round = round_;
+    event.sourceId = event.targetId = owner;
+    event.status = status;
+    event.value = stacks;
+    emitEvent(std::move(event));
+}
+
 void BattleEngine::dispatchTrigger(TriggerTiming timing,
                                    const BattleEvent& event,
                                    std::optional<ActorId> scopedPlayerId) {
@@ -375,27 +470,37 @@ void BattleEngine::dispatchTrigger(TriggerTiming timing,
                 players_[pIdx].relics[rIdx]->onTrigger(timing, event, *this, players_[pIdx].id);
             }
         }
+        if (timing == TriggerTiming::OnCardExhausted) {
+            const auto& owner = players_[pIdx];
+            const int stacks = owner.statusStacks(StatusType::BlockOnExhaust);
+            if (stacks > 0) {
+                // Mandatory pile-entry reaction, including on the killing blow.
+                emitStatusTrigger(owner.id, StatusType::BlockOnExhaust, stacks);
+                GainBlockAction gain(owner.id, owner.id, stacks);
+                gain.execute(*this);
+            }
+        }
     }
 }
 
 int BattleEngine::computeModifiedDamage(ActorId sourceId,
                                         const Actor* target,
                                         int baseAmount,
-                                        bool piercing) const {
-    if (baseAmount < 0 || (piercing && baseAmount == 0)) {
+                                        DamageKind kind, int strengthMultiplier) const {
+    if (baseAmount < 0) {
         return 0;
     }
     std::int64_t effective64 = static_cast<std::int64_t>(baseAmount);
-    if (!piercing) {
+    if (kind == DamageKind::Attack) {
         if (const Actor* source = findActor(sourceId)) {
-            effective64 += static_cast<std::int64_t>(source->statusStacks(StatusType::Strength));
+            effective64 += static_cast<std::int64_t>(source->statusStacks(StatusType::Strength)) * strengthMultiplier;
             effective64 = std::max<std::int64_t>(0, effective64);
             if (source->statusStacks(StatusType::Weak) > 0) {
-                effective64 = (effective64 * 3) / 4;
+                effective64 = (effective64 / 4) * 3 + (effective64 % 4) * 3 / 4;
             }
         }
         if (target && target->statusStacks(StatusType::Vulnerable) > 0) {
-            effective64 = (effective64 * 3) / 2;
+            effective64 = effective64 + effective64 / 2;
         }
         effective64 = std::clamp<std::int64_t>(
             effective64, 0, static_cast<std::int64_t>(std::numeric_limits<int>::max()));
@@ -406,7 +511,7 @@ int BattleEngine::computeModifiedDamage(ActorId sourceId,
 int BattleEngine::previewDamage(ActorId sourceId,
                                 std::optional<ActorId> targetId,
                                 int baseAmount,
-                                bool piercing) const {
+                                bool piercing, int strengthMultiplier) const {
     const Actor* target = nullptr;
     if (targetId.has_value()) {
         const Actor* candidate = findActor(*targetId);
@@ -414,10 +519,11 @@ int BattleEngine::previewDamage(ActorId sourceId,
             target = candidate;
         }
     }
-    return computeModifiedDamage(sourceId, target, baseAmount, piercing);
+    return computeModifiedDamage(sourceId, target, baseAmount, piercing ? DamageKind::Piercing : DamageKind::Attack, strengthMultiplier);
 }
 
-void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing) {
+void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, DamageKind kind, int strengthMultiplier) {
+    const bool piercing = kind == DamageKind::Piercing;
     if (amount < 0 || (piercing && amount == 0)) {
         return;
     }
@@ -426,7 +532,7 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
         return;
     }
 
-    const int effective = computeModifiedDamage(sourceId, target, amount, piercing);
+    const int effective = computeModifiedDamage(sourceId, target, amount, kind, strengthMultiplier);
 
     int blocked = 0;
     int hpLost = 0;
@@ -449,6 +555,7 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
     dmgEvent.secondaryValue = blocked;
     dmgEvent.tertiaryValue = hpLost;
     dmgEvent.flag = piercing;
+    dmgEvent.damageKind = kind;
     emitEvent(dmgEvent);
 
     dispatchTrigger(TriggerTiming::OnAfterDamageTaken, dmgEvent);
@@ -461,6 +568,23 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, b
         diedEvent.targetId = target->id;
         diedEvent.detail = target->name;
         emitEvent(std::move(diedEvent));
+        const int leak = target->statusStacks(StatusType::WeightLeak);
+        const int blast = clampAmount(static_cast<std::int64_t>(leak) * target->maxHp);
+        if (blast > 0) {
+            emitStatusTrigger(targetId, StatusType::WeightLeak, leak);
+            // Reverse insertion preserves encounter order. Effect damage may enqueue another death's blasts.
+            for (auto it = enemies_.rbegin(); it != enemies_.rend(); ++it) {
+                if (it->isAlive()) enqueueTop(std::make_unique<DamageAction>(targetId, it->id, blast, DamageKind::Effect));
+            }
+        }
+    }
+    const auto* source = findActor(sourceId);
+    if (target && source && source->isAlive() && sourceId != targetId && source->team != target->team && kind == DamageKind::Attack) {
+        const int thorns = target->statusStacks(StatusType::ThornsThisTurn);
+        if (thorns > 0) {
+            emitStatusTrigger(targetId, StatusType::ThornsThisTurn, thorns);
+            applyDamage(targetId, sourceId, thorns, DamageKind::Effect);
+        }
     }
 }
 
@@ -528,6 +652,17 @@ void BattleEngine::beginPlayerTurn() {
             continue;
         }
         player.endedTurn = false;
+        const int thorns = player.statusStacks(StatusType::ThornsThisTurn);
+        if (thorns > 0) {
+            player.reduceStatus(StatusType::ThornsThisTurn, thorns);
+            BattleEvent expired;
+            expired.type = BattleEventType::StatusDecayed;
+            expired.round = round_;
+            expired.targetId = player.id;
+            expired.status = StatusType::ThornsThisTurn;
+            expired.value = thorns;
+            emitEvent(std::move(expired));
+        }
         if (round_ > 1) {
             enqueueBottom(std::make_unique<ClearBlockAction>(player.id));
         }
@@ -541,6 +676,18 @@ void BattleEngine::beginPlayerTurn() {
     for (auto& player : players_) {
         if (!player.isAlive()) {
             continue;
+        }
+        const int strength = player.statusStacks(StatusType::StrengthPerTurn);
+        if (strength > 0) {
+            emitStatusTrigger(player.id, StatusType::StrengthPerTurn, strength);
+            enqueueBottom(std::make_unique<ApplyStatusAction>(player.id, player.id, StatusType::Strength, strength));
+        }
+        const int poison = player.statusStacks(StatusType::PoisonAllEnemiesPerTurn);
+        if (poison > 0) {
+            emitStatusTrigger(player.id, StatusType::PoisonAllEnemiesPerTurn, poison);
+            for (const auto& enemy : enemies_) {
+                if (enemy.isAlive()) enqueueBottom(std::make_unique<ApplyStatusAction>(player.id, enemy.id, StatusType::Poison, poison));
+            }
         }
         const int delta = player.maxEnergy - player.energy;
         player.energy = player.maxEnergy;
@@ -644,17 +791,28 @@ void BattleEngine::executeEnemyTurn() {
 
 void BattleEngine::drainActionQueue() {
     std::size_t steps = 0;
-    while (!actionQueue_.empty() && steps < kMaxActionsPerFlush) {
-        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat || battleOutcome().has_value()) {
+    while (!pendingSelection_ && !actionQueue_.empty() && steps < kMaxActionsPerFlush) {
+        if (phase_ == BattlePhase::Victory || phase_ == BattlePhase::Defeat) {
             actionQueue_.clear();
             break;
         }
-        auto action = std::move(actionQueue_.front());
-        actionQueue_.pop_front();
-        action->execute(*this);
-        ++steps;
+        // List iterators stay valid when a hit schedules an immediate reaction.
+        const auto current = actionQueue_.begin();
+        auto& action = **current;
+        // Ordinary effects (including selection) stop on lethal. Death reactions
+        // and card-copy bookkeeping still finish before publishing BattleEnded.
+        if (battleOutcome() && !action.resolvesAfterLethal()) {
+            actionQueue_.erase(current);
+            continue;
+        }
+        if (!action.started_) {
+            action.started_ = true;
+            ++steps;
+        }
+        action.execute(*this);
+        if (--action.stepsLeft_ == 0) actionQueue_.erase(current);
     }
-    if (steps >= kMaxActionsPerFlush || battleOutcome().has_value()) {
+    if (steps >= kMaxActionsPerFlush) {
         actionQueue_.clear();
     }
 }

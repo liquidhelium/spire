@@ -77,7 +77,7 @@ bool ModeSelectScene::init() {
     addChild(background_);
     addChild(root_);
 
-    addLabel(*root_, "模式选择（占位）", 40.0f, {kLogicalWidth * 0.5f, 675.0f});
+    addLabel(*root_, "模式选择", 40.0f, {kLogicalWidth * 0.5f, 675.0f});
     addLabel(*root_, "选择单人冒险 (1P) 或双人合作调试 (2P) 进入角色选择界面。",
              19.0f, {kLogicalWidth * 0.5f, 622.0f}, {172, 186, 210});
 

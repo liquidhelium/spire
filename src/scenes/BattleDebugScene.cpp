@@ -33,20 +33,6 @@ using namespace spire::game;
 constexpr float kLogicalWidth = 1152.0f;
 constexpr float kLogicalHeight = 819.0f;
 
-std::vector<std::string> buildStarterDeck(CharacterPreset preset, bool extended) {
-    if (!extended) {
-        return defaultSoloStarterDeck();
-    }
-    if (preset == CharacterPreset::Vanguard) {
-        return {"strike", "strike", "strike", "strike",
-                "defend", "defend", "defend", "defend",
-                "inflame", "thunderclap", "barricade_stance", "ally_shield"};
-    }
-    return {"strike", "strike", "strike", "strike",
-            "defend", "defend", "defend", "defend",
-            "neutralize", "thunderclap", "poison_dart", "draw_three"};
-}
-
 std::string formatStatuses(const Actor& actor) {
     if (actor.statuses.empty()) {
         return "无";
@@ -158,10 +144,8 @@ bool BattleDebugScene::initWithConfig(DebugBattleConfig config) {
         return false;
     }
     config_ = std::move(config);
-    if (config_.characters.empty()) {
-        config_.characters.push_back(CharacterPreset::Vanguard);
-    }
-    registry_ = CardRegistry::createTestCatalogRegistry();
+    config_.normalizePlayerSlots();
+    registry_ = CardRegistry::createOfficialRegistry();
     if (!initSceneChrome()) {
         return false;
     }
@@ -207,27 +191,27 @@ void BattleDebugScene::startNewBattle() {
     standaloneEngine_ = std::make_unique<BattleEngine>(registry_, config_.seed);
 
     for (std::size_t i = 0; i < config_.characters.size(); ++i) {
-        const CharacterPreset preset = config_.characters[i];
+        const CharacterId preset = config_.characters[i];
         std::ostringstream name;
-        name << "P" << (i + 1) << " " << characterName(preset);
+        name << "P" << (i + 1) << " " << toDisplayName(preset);
         standaloneEngine_->addPlayer(PlayerSetup{
             .name = name.str(),
             .maxHp = characterMaxHp(preset),
             .maxEnergy = 3,
             .drawPerTurn = 5,
-            .starterDeckIds = buildStarterDeck(preset, config_.useExtendedDeck),
+            .starterDeckIds = config_.startingDeck(i, registry_),
             .passive = nullptr,
             .relics = {},
         });
     }
 
     standaloneEngine_->addEnemy(EnemySetup{
-        .name = "测试敌人·小怪",
+        .name = "巡逻兵",
         .maxHp = 30,
         .ai = std::make_unique<BasicAttackEnemyAI>(7, "攻击"),
     });
     standaloneEngine_->addEnemy(EnemySetup{
-        .name = "测试敌人·狂暴怪",
+        .name = "狂暴怪",
         .maxHp = 24,
         .ai = std::make_unique<ReactiveBruteAI>(5, 12, "轻击", "狂暴重击"),
     });
@@ -371,6 +355,53 @@ void BattleDebugScene::onContinueAdventure() {
     }
 }
 
+void BattleDebugScene::showSelectionPanel(BattleEngine& engine, const PendingCardSelection& selection) {
+    const auto* player = engine.findPlayer(selection.playerId);
+    if (!player) return;
+    constexpr std::size_t perPage = 8;
+    const auto lastPage = (selection.candidates.size() - 1) / perPage;
+    selectionPage_ = std::min(selectionPage_, lastPage);
+    addLabel(*uiLayer_, player->name + " · " + selection.prompt(), 30, {576, 745});
+    addLabel(*uiLayer_, std::string(toDisplayName(selection.sourcePile)) + "　" + std::to_string(selectionPage_ + 1) +
+        " / " + std::to_string(lastPage + 1), 20, {576, 690});
+    auto* menu = Menu::create();
+    menu->setPosition(Vec2::ZERO);
+    uiLayer_->addChild(menu);
+    auto button = [&](Size size, Vec2 pos, const std::string& text, const ccMenuCallback& callback) {
+        auto* item = makeTextButton(size, {0.14f, 0.23f, 0.36f, 1}, {0.24f, 0.36f, 0.52f, 1},
+                                    {0.45f, 0.74f, 0.86f, 1}, text, 18, callback);
+        item->setPosition(pos);
+        menu->addChild(item);
+    };
+    const auto& pile = selection.sourcePile == PileType::Hand ? player->deck.hand() : player->deck.discardPile();
+    for (std::size_t i = selectionPage_ * perPage; i < std::min(selection.candidates.size(), (selectionPage_ + 1) * perPage); ++i) {
+        const auto uid = selection.candidates[i];
+        const auto it = std::find_if(pile.begin(), pile.end(), [uid](const auto& c) { return c.uid == uid; });
+        if (it == pile.end() || !it->def) continue;
+        const auto& def = *it->def;
+        const std::string text = "[" + (def.isXCost ? "X" : std::to_string(it->effectiveCost())) + "费] " + def.name + "\n" +
+            formatCardDescription(def, engine, player->id, def.target == TargetType::SingleEnemy ? std::optional<ActorId>(selectedEnemyId_) : std::nullopt);
+        const float x = i % 2 == 0 ? 302.0f : 850.0f;
+        const float y = 590.0f - static_cast<float>((i % perPage) / 2) * 139.0f;
+        button({520, 124}, {x, y}, text, [this, uid, owner = player->id](Ref*) {
+            auto* battle = currentEngine();
+            if (!battle || refreshPending_ || !battle->pendingSelection()) return;
+            const auto result = battle->submitCardSelection({owner, uid});
+            lastFeedbackIsError_ = !result.ok;
+            lastFeedback_ = result.ok ? "已完成选牌" : toDisplayName(result.error);
+            selectionPage_ = 0;
+            ensureValidActivePlayer();
+            scheduleRefresh();
+        });
+    }
+    if (selectionPage_ > 0) button({180, 50}, {440, 56}, "上一页", [this](Ref*) {
+        if (!refreshPending_) { --selectionPage_; scheduleRefresh(); }
+    });
+    if (selectionPage_ < lastPage) button({180, 50}, {712, 56}, "下一页", [this](Ref*) {
+        if (!refreshPending_) { ++selectionPage_; scheduleRefresh(); }
+    });
+}
+
 void BattleDebugScene::refresh() {
     refreshPending_ = false;
     uiLayer_->removeAllChildren();
@@ -416,6 +447,10 @@ void BattleDebugScene::refresh() {
     }
 
     normalizeTargets(*engine);
+    if (engine->pendingSelection()) {
+        showSelectionPanel(*engine, *engine->pendingSelection());
+        return; // Exclusive menu: no hand, target switching, or end-turn callbacks.
+    }
     const bool interactive = engine->phase() == BattlePhase::PlayerTurn;
     auto* chrome = DrawNode::create();
     // Top bar
@@ -450,21 +485,23 @@ void BattleDebugScene::refresh() {
                << "  |  阶段: " << toDisplayName(engine->phase())
                << "  |  种子: " << config_.seed
                << "  |  模式: " << (config_.mode == BattleMode::Solo ? "单人" : "双人")
-               << "  |  卡组: " << (config_.useExtendedDeck ? "测试" : "基础");
+               << "  |  卡组: " << (std::any_of(config_.customDecks.begin(), config_.customDecks.end(), [](const auto& deck) { return !deck.empty(); })
+                   ? "自选" : config_.useTrialDeck ? "试玩" : "标准");
     }
     addLabel(*uiLayer_, header.str(), 18.0f, {20.0f, 788.0f}, {226, 236, 250},
              {0.0f, 0.5f}, TextHAlignment::LEFT);
 
-    if (!adventureRun_ && interactive) {
+    if (!adventureRun_ && interactive && std::any_of(config_.customDecks.begin(), config_.customDecks.end(),
+                                                    [](const auto& deck) { return deck.empty(); })) {
         auto* toggleDeckBtn = makeTextButton(
             {116.0f, 38.0f},
             {0.18f, 0.24f, 0.38f, 1.0f},
             {0.26f, 0.34f, 0.52f, 1.0f},
             {0.48f, 0.62f, 0.88f, 1.0f},
-            config_.useExtendedDeck ? "卡组: 测试" : "卡组: 基础",
+            config_.useTrialDeck ? "卡组: 试玩" : "卡组: 标准",
             15.0f,
             [this](Ref*) {
-                config_.useExtendedDeck = !config_.useExtendedDeck;
+                config_.useTrialDeck = !config_.useTrialDeck;
                 ++config_.seed;
                 scheduleOnce([this](float) { startNewBattle(); }, 0.0f, "battle_debug_restart");
             });
@@ -496,8 +533,8 @@ void BattleDebugScene::refresh() {
             {0.55f, 0.58f, 0.72f, 1.0f},
             "角色选择",
             15.0f,
-            [mode = config_.mode](Ref*) {
-                if (auto* next = CharacterSelectScene::create(mode)) {
+            [this](Ref*) {
+                if (auto* next = CharacterSelectScene::create(config_)) {
                     Director::getInstance()->replaceScene(next);
                 }
             });
@@ -568,6 +605,7 @@ void BattleDebugScene::refresh() {
             {w, h}, fill, {0.22f, 0.34f, 0.52f, 1.0f}, border,
             info.str(), 16.0f,
             [this, pid = player.id](Ref*) {
+                if (refreshPending_) return;
                 selectedAllyId_ = pid;
                 focusedTeam_ = Team::Player;
                 scheduleRefresh();
@@ -586,6 +624,7 @@ void BattleDebugScene::refresh() {
                 isActive ? "操作中" : "切换操作",
                 15.0f,
                 [this, pid = player.id](Ref*) {
+                    if (refreshPending_) return;
                     activePlayerId_ = pid;
                     scheduleRefresh();
                 });
@@ -655,6 +694,7 @@ void BattleDebugScene::refresh() {
             {548.0f, 114.0f}, fill, {0.34f, 0.18f, 0.22f, 1.0f}, border,
             info.str(), 16.0f,
             [this, eid = enemy.id](Ref*) {
+                if (refreshPending_) return;
                 selectedEnemyId_ = eid;
                 focusedTeam_ = Team::Enemy;
                 scheduleRefresh();
@@ -707,7 +747,7 @@ void BattleDebugScene::refresh() {
         pileLine << "  |  抽牌堆: " << activePlayer->deck.drawPile().size()
                  << "  手牌: " << activePlayer->deck.hand().size() << "/" << Deck::kMaxHandSize
                  << "  弃牌堆: " << activePlayer->deck.discardPile().size()
-                 << "  消耗堆: " << activePlayer->deck.exhaustPile().size();
+                 << "  量化堆: " << activePlayer->deck.exhaustPile().size();
     }
     addLabel(*uiLayer_, pileLine.str(), 15.0f, {20.0f, 202.0f},
              {214, 228, 248}, {0.0f, 0.5f}, TextHAlignment::LEFT);
@@ -743,7 +783,7 @@ void BattleDebugScene::refresh() {
                     : "";
 
                 std::ostringstream cardText;
-                cardText << "[" << cost << "费] " << (card.def ? card.def->name : "?")
+                cardText << "[" << (card.def && card.def->isXCost ? "X" : std::to_string(cost)) << "费] " << (card.def ? card.def->name : "?")
                          << "\n(" << toDisplayName(tType) << ")"
                          << "\n\n" << dynamicDesc;
 
@@ -816,6 +856,7 @@ void BattleDebugScene::refresh() {
         auto* clearTargetBtn = makeTextButton(
             {186.0f, 40.0f}, {0.20f, 0.22f, 0.30f, 1.0f}, {0.28f, 0.32f, 0.42f, 1.0f},
             {0.52f, 0.56f, 0.70f, 1.0f}, "清除指定目标", 15.0f, [this](Ref*) {
+                if (refreshPending_) return;
                 focusedTeam_.reset();
                 scheduleRefresh();
             });
@@ -831,6 +872,7 @@ void BattleDebugScene::refresh() {
         strictTargetForwarding_ ? "严格目标校验: 开" : "严格目标校验: 关",
         14.0f,
         [this](Ref*) {
+            if (refreshPending_) return;
             strictTargetForwarding_ = !strictTargetForwarding_;
             scheduleRefresh();
         });

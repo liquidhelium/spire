@@ -4,6 +4,8 @@
 
 #include "2d/CCScene.h"
 
+#include <functional>
+
 namespace cocos2d {
 class LayerColor;
 class Node;
@@ -11,21 +13,23 @@ class Node;
 
 namespace spire {
 
+// Both the normal start button and deck builder launch through the same path.
+cocos2d::Scene* createOpeningScene(const DebugBattleConfig& config);
+
 class CharacterSelectScene final : public cocos2d::Scene {
 public:
     static CharacterSelectScene* create(BattleMode mode);
-    bool initWithMode(BattleMode mode);
+    static CharacterSelectScene* create(DebugBattleConfig config);
 
 private:
+    bool initWithConfig(DebugBattleConfig config);
     void onEnter() override;
     void layout();
-    void scheduleRefresh();
+    void scheduleRefresh(std::function<cocos2d::Scene*()> nextScene = {});
     void refresh();
 
-    BattleMode mode_ = BattleMode::Solo;
-    CharacterPreset p1Preset_ = CharacterPreset::Vanguard;
-    CharacterPreset p2Preset_ = CharacterPreset::Alchemist;
-    bool useExtendedDeck_ = false;
+    DebugBattleConfig config_;
+    bool refreshPending_ = false;
 
     cocos2d::LayerColor* background_ = nullptr;
     cocos2d::Node* root_ = nullptr;

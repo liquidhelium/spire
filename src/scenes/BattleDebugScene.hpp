@@ -35,6 +35,8 @@ private:
     void startNewBattle();
     void scheduleRefresh();
     void refresh();
+    void showSelectionPanel(game::BattleEngine& engine, const game::PendingCardSelection& selection);
+    std::size_t selectionPage_ = 0;
     void ensureValidActivePlayer();
     void normalizeTargets(const game::BattleEngine& engine);
     [[nodiscard]] std::optional<game::ActorId> targetFor(game::TargetType type) const;

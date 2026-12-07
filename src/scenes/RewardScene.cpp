@@ -107,7 +107,7 @@ bool RewardScene::initWithRun(std::shared_ptr<AdventureRun> run) {
         const CardDef* def = run_->registry().find(choices[i]);
         std::ostringstream cardText;
         if (def) {
-            cardText << "[" << def->cost << " 费]  " << def->name
+            cardText << "[" << (def->isXCost ? "X" : std::to_string(def->cost)) << " 费] [" << toDisplayName(def->rarity) << "] " << def->name
                      << "\n" << toDisplayName(def->type) << "  |  目标: " << toDisplayName(def->target)
                      << "\n\n" << def->description
                      << "\n\n（点击加入牌组）";

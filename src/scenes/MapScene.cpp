@@ -158,7 +158,7 @@ void MapScene::refresh() {
     content_->addChild(draw);
 
     std::ostringstream header;
-    header << "第一章路线图（占位）  |  " << run_->heroName()
+    header << "第一章路线图  |  " << run_->heroName()
            << "  |  生命: " << run_->hp() << "/" << run_->maxHp()
            << "  |  已通关: " << run_->completedNodeCount() << "/3"
            << "  |  种子: " << run_->config().seed;

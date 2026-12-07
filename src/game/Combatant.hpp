@@ -44,7 +44,7 @@ struct Actor {
         }
         for (auto& entry : statuses) {
             if (entry.type == type) {
-                entry.stacks += delta;
+                entry.stacks = clampAmount(static_cast<std::int64_t>(entry.stacks) + delta);
                 return;
             }
         }

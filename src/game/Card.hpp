@@ -19,6 +19,7 @@ struct EffectContext {
     ActorId sourceId = kInvalidActorId;
     std::optional<ActorId> targetId;
     const CardInstance* sourceCard = nullptr;
+    int energySpent = 0;
 };
 
 class IEffect {
@@ -42,7 +43,8 @@ enum class EffectTarget {
 
 class DamageEffect final : public IEffect {
 public:
-    DamageEffect(int amount, EffectTarget scope = EffectTarget::CardTarget, bool piercing = false);
+    DamageEffect(int amount, EffectTarget scope = EffectTarget::CardTarget, bool piercing = false,
+                 int strengthMultiplier = 1, int hits = 1, DamagePattern pattern = DamagePattern::Fixed);
     void enqueue(EffectContext& ctx) const override;
     [[nodiscard]] std::string describe() const override;
     [[nodiscard]] std::string describeDynamic(const BattleEngine& engine,
@@ -53,6 +55,9 @@ private:
     int amount_;
     EffectTarget scope_;
     bool piercing_;
+    int strengthMultiplier_;
+    int hits_;
+    DamagePattern pattern_;
 };
 
 class GainBlockEffect final : public IEffect {
@@ -106,6 +111,12 @@ struct CardDef {
     TargetType target = TargetType::None;
     int cost = 0;
     bool exhausts = false;
+    CardRarity rarity = CardRarity::Starter;
+    CardPool pool = CardPool::Shared;
+    std::string upgradedId;
+    bool upgraded = false;
+    bool isXCost = false;
+    std::string artPath;
     std::vector<std::shared_ptr<const IEffect>> effects;
 };
 
@@ -127,10 +138,14 @@ class CardRegistry {
 public:
     bool registerCard(CardDef def);
     [[nodiscard]] const CardDef* find(std::string_view id) const;
+    // IDs are sorted lexicographically; pointers borrow this registry's definitions.
+    [[nodiscard]] std::vector<const CardDef*> listCards(bool upgraded) const;
+    [[nodiscard]] std::vector<std::string> filterDeckIds(const std::vector<std::string>& ids) const;
     [[nodiscard]] std::size_t size() const { return defs_.size(); }
 
     [[nodiscard]] static CardRegistry createCoreRegistry();
-    [[nodiscard]] static CardRegistry createTestCatalogRegistry();
+    [[nodiscard]] static CardRegistry createOfficialRegistry();
+    [[nodiscard]] const CardDef* findUpgraded(const CardDef& def) const;
 
 private:
     std::unordered_map<std::string, CardDef> defs_;

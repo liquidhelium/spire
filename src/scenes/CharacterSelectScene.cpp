@@ -3,6 +3,7 @@
 #include "game/Adventure.hpp"
 #include "scenes/BattleDebugScene.hpp"
 #include "scenes/MapScene.hpp"
+#include "scenes/DeckBuilderScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
 
 #include "2d/CCDrawNode.h"
@@ -63,9 +64,24 @@ MenuItemSprite* makeRectButton(Size size, Color4F normalFill, Color4F selectedFi
 
 } // namespace
 
+Scene* createOpeningScene(const DebugBattleConfig& config) {
+    if (config.mode == BattleMode::Coop) return BattleDebugScene::create(config);
+    game::AdventureConfig adventure;
+    adventure.character = config.characters.front();
+    adventure.seed = config.seed;
+    if (config.hasCustomDeck(0)) adventure.customStarterDeckIds = config.customDecks.front();
+    return MapScene::create(std::make_shared<game::AdventureRun>(std::move(adventure)));
+}
+
 CharacterSelectScene* CharacterSelectScene::create(BattleMode mode) {
+    DebugBattleConfig config;
+    config.mode = mode;
+    return create(std::move(config));
+}
+
+CharacterSelectScene* CharacterSelectScene::create(DebugBattleConfig config) {
     auto* scene = new (std::nothrow) CharacterSelectScene();
-    if (scene && scene->initWithMode(mode)) {
+    if (scene && scene->initWithConfig(std::move(config))) {
         scene->autorelease();
         return scene;
     }
@@ -73,11 +89,12 @@ CharacterSelectScene* CharacterSelectScene::create(BattleMode mode) {
     return nullptr;
 }
 
-bool CharacterSelectScene::initWithMode(BattleMode mode) {
+bool CharacterSelectScene::initWithConfig(DebugBattleConfig config) {
     if (!Scene::init()) {
         return false;
     }
-    mode_ = mode;
+    config_ = std::move(config);
+    config_.normalizePlayerSlots();
 
     background_ = LayerColor::create({18, 22, 34, 255});
     root_ = Node::create();
@@ -112,137 +129,105 @@ void CharacterSelectScene::layout() {
     root_->setPosition({canvas.width * 0.5f, canvas.height * 0.5f});
 }
 
-void CharacterSelectScene::scheduleRefresh() {
-    scheduleOnce([this](float) { refresh(); }, 0.0f, "character_select_refresh");
+void CharacterSelectScene::scheduleRefresh(std::function<Scene*()> nextScene) {
+    if (refreshPending_) return;
+    refreshPending_ = true;
+    scheduleOnce([this, nextScene = std::move(nextScene)](float) {
+        if (nextScene) {
+            if (auto* next = nextScene()) { Director::getInstance()->replaceScene(next); return; }
+        }
+        refreshPending_ = false;
+        refresh();
+    }, 0.0f, "character_select_refresh");
 }
 
 void CharacterSelectScene::refresh() {
     content_->removeAllChildren();
 
-    const std::string modeLabel = mode_ == BattleMode::Solo ? "模式：单人冒险 (1P)" : "模式：本地双人调试 (2P)";
-    addLabel(*content_, "角色选择（占位）", 38.0f, {kLogicalWidth * 0.5f, 735.0f});
+    const std::string modeLabel = config_.mode == BattleMode::Solo ? "模式：单人冒险 (1P)" : "模式：本地双人调试 (2P)";
+    addLabel(*content_, "角色选择", 38.0f, {kLogicalWidth * 0.5f, 735.0f});
     addLabel(*content_, modeLabel, 20.0f, {kLogicalWidth * 0.5f, 688.0f}, {150, 214, 232});
 
     auto* menu = Menu::create();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu);
 
-    auto addHeroCard = [&](CharacterPreset preset, float x, float y, bool isSelected, const ccMenuCallback& cb) {
+    static const auto registry = game::CardRegistry::createOfficialRegistry();
+    auto addHeroCard = [&](CharacterId preset, float x, float y, bool isSelected, const ccMenuCallback& cb) {
         const Color4F fill = isSelected ? Color4F{0.20f, 0.34f, 0.54f, 1.0f} : Color4F{0.13f, 0.17f, 0.26f, 1.0f};
         const Color4F pressed = {0.26f, 0.42f, 0.65f, 1.0f};
         const Color4F border = isSelected ? Color4F{0.56f, 1.0f, 0.20f, 1.0f} : Color4F{0.38f, 0.45f, 0.60f, 1.0f};
-        std::string title = characterName(preset);
+        std::string title = toDisplayName(preset);
         if (isSelected) {
             title += " [已选]";
         }
+        const auto deckText = game::formatDeckSummary(registry, game::starterDeck(preset), 2);
+        std::string summary = preset == CharacterId::BigFatFish ? "叠加算力，护盾反击" : "施加幻觉，引爆敌群";
+        summary += "  |  生命 " + std::to_string(characterMaxHp(preset)) + " / 能量 3\n" + deckText;
         auto* btn = makeRectButton({340.0f, 170.0f}, fill, pressed, border,
-                                   title, characterSummary(preset, mode_, useExtendedDeck_), cb);
+                                   title, summary, cb);
         btn->setPosition({x, y});
         menu->addChild(btn);
     };
 
-    if (mode_ == BattleMode::Solo) {
-        addLabel(*content_, "选择玩家 1 占位角色", 22.0f, {kLogicalWidth * 0.5f, 615.0f});
-        addHeroCard(CharacterPreset::Vanguard, 366.0f, 495.0f, p1Preset_ == CharacterPreset::Vanguard,
-                    [this](Ref*) {
-                        p1Preset_ = CharacterPreset::Vanguard;
-                        scheduleRefresh();
-                    });
-        addHeroCard(CharacterPreset::Alchemist, 786.0f, 495.0f, p1Preset_ == CharacterPreset::Alchemist,
-                    [this](Ref*) {
-                        p1Preset_ = CharacterPreset::Alchemist;
-                        scheduleRefresh();
-                    });
-    } else {
-        addLabel(*content_, "玩家 1 角色", 20.0f, {330.0f, 628.0f}, {162, 224, 255});
-        addHeroCard(CharacterPreset::Vanguard, 330.0f, 520.0f, p1Preset_ == CharacterPreset::Vanguard,
-                    [this](Ref*) {
-                        p1Preset_ = CharacterPreset::Vanguard;
-                        scheduleRefresh();
-                    });
-        addHeroCard(CharacterPreset::Alchemist, 330.0f, 332.0f, p1Preset_ == CharacterPreset::Alchemist,
-                    [this](Ref*) {
-                        p1Preset_ = CharacterPreset::Alchemist;
-                        scheduleRefresh();
-                    });
-
-        addLabel(*content_, "玩家 2 角色", 20.0f, {822.0f, 628.0f}, {162, 255, 200});
-        addHeroCard(CharacterPreset::Vanguard, 822.0f, 520.0f, p2Preset_ == CharacterPreset::Vanguard,
-                    [this](Ref*) {
-                        p2Preset_ = CharacterPreset::Vanguard;
-                        scheduleRefresh();
-                    });
-        addHeroCard(CharacterPreset::Alchemist, 822.0f, 332.0f, p2Preset_ == CharacterPreset::Alchemist,
-                    [this](Ref*) {
-                        p2Preset_ = CharacterPreset::Alchemist;
-                        scheduleRefresh();
-                    });
-    }
-
-    const std::string deckText = useExtendedDeck_
-        ? (mode_ == BattleMode::Solo ? "切换牌组：共用状态牌组（11 张）" : "切换牌组：角色测试牌组（每人 12 张）")
-        : "切换牌组：基础牌组（10 张）";
-    auto* deckBtn = makeRectButton(
-        {740.0f, 54.0f},
-        {0.18f, 0.22f, 0.34f, 1.0f},
-        {0.26f, 0.32f, 0.48f, 1.0f},
-        {0.55f, 0.65f, 0.88f, 1.0f},
-        deckText,
-        "",
-        [this](Ref*) {
-            useExtendedDeck_ = !useExtendedDeck_;
+    const auto hero = [&](std::size_t player, CharacterId id, float x, float y) {
+        addHeroCard(id, x, y, config_.characters[player] == id, [this, player, id](Ref*) {
+            if (refreshPending_) return;
+            config_.characters[player] = id;
             scheduleRefresh();
         });
-    deckBtn->setPosition({kLogicalWidth * 0.5f, 198.0f});
-    menu->addChild(deckBtn);
+    };
+    const bool coop = config_.mode == BattleMode::Coop;
+    if (coop) {
+        for (std::size_t i = 0; i < 2; ++i) {
+            const float x = i == 0 ? 330.0f : 822.0f;
+            addLabel(*content_, i == 0 ? "玩家 1 角色" : "玩家 2 角色", 20, {x, 628});
+            hero(i, CharacterId::BigFatFish, x, 520);
+            hero(i, CharacterId::SmallFatFish, x, 332);
+        }
+    } else {
+        addLabel(*content_, "选择冒险角色", 22, {576, 615});
+        hero(0, CharacterId::BigFatFish, 366, 495);
+        hero(0, CharacterId::SmallFatFish, 786, 495);
+    }
 
-    auto* backBtn = makeRectButton(
-        {240.0f, 60.0f},
-        {0.22f, 0.23f, 0.30f, 1.0f},
-        {0.32f, 0.34f, 0.44f, 1.0f},
-        {0.55f, 0.58f, 0.70f, 1.0f},
-        "返回",
-        "",
-        [](Ref*) {
-            if (auto* next = ModeSelectScene::create()) {
-                Director::getInstance()->replaceScene(next);
-            }
+    std::string status = "开局牌组：";
+    for (std::size_t i = 0; i < config_.characters.size(); ++i) {
+        if (i) status += "　｜　";
+        status += "P" + std::to_string(i + 1) + " " + toDisplayName(config_.characters[i]);
+        status += config_.hasCustomDeck(i) ? " · 自选 " + std::to_string(config_.customDecks[i].size()) + " 张"
+                                          : config_.useTrialDeck ? " · 试玩 16 张" : " · 标准 10 张";
+    }
+    addLabel(*content_, status, 19, {576, coop ? 219.0f : 287.0f}, {168, 224, 238});
+    auto control = [&](const std::string& title, float x, float y, float width, Color4F fill, const ccMenuCallback& cb) {
+        auto* item = makeRectButton({width, 54}, fill, {0.27f, 0.40f, 0.53f, 1}, {0.54f, 0.70f, 0.79f, 1}, title, "", cb);
+        item->setPosition({x, y});
+        menu->addChild(item);
+    };
+    const auto neutral = Color4F{0.18f, 0.22f, 0.32f, 1};
+    const float editY = coop ? 158.0f : 220.0f;
+    control("自选开局卡牌", coop ? 227.0f : 412.0f, editY, 286, {0.10f, 0.39f, 0.39f, 1}, [this](Ref*) {
+        scheduleRefresh([this] { return DeckBuilderScene::create(config_); });
+    });
+    if (coop) {
+        control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", 580, editY, 350, neutral, [this](Ref*) {
+            if (refreshPending_) return;
+            config_.useTrialDeck = !config_.useTrialDeck;
+            scheduleRefresh();
         });
-    backBtn->setPosition({396.0f, 102.0f});
-    menu->addChild(backBtn);
-
-    auto* startBtn = makeRectButton(
-        {300.0f, 60.0f},
-        {0.18f, 0.44f, 0.28f, 1.0f},
-        {0.25f, 0.58f, 0.36f, 1.0f},
-        {0.56f, 1.0f, 0.20f, 1.0f},
-        mode_ == BattleMode::Solo ? "开始冒险" : "进入双人调试",
-        "",
-        [this](Ref*) {
-            if (mode_ == BattleMode::Solo) {
-                game::AdventureConfig advCfg;
-                advCfg.heroName = characterName(p1Preset_);
-                advCfg.maxHp = characterMaxHp(p1Preset_);
-                advCfg.starterDeckIds = useExtendedDeck_
-                    ? game::extendedStatusTestDeck()
-                    : game::defaultSoloStarterDeck();
-                auto run = std::make_shared<game::AdventureRun>(std::move(advCfg));
-                if (auto* next = MapScene::create(std::move(run))) {
-                    Director::getInstance()->replaceScene(next);
-                }
-                return;
-            }
-
-            DebugBattleConfig cfg;
-            cfg.mode = mode_;
-            cfg.useExtendedDeck = useExtendedDeck_;
-            cfg.characters = std::vector<CharacterPreset>{p1Preset_, p2Preset_};
-            if (auto* next = BattleDebugScene::create(cfg)) {
-                Director::getInstance()->replaceScene(next);
-            }
-        });
-    startBtn->setPosition({736.0f, 102.0f});
-    menu->addChild(startBtn);
+    }
+    control("重置为标准 10 张", coop ? 921.0f : 736.0f, editY, 260, neutral, [this](Ref*) {
+        if (refreshPending_) return;
+        for (auto& deck : config_.customDecks) deck.clear();
+        config_.useTrialDeck = false;
+        scheduleRefresh();
+    });
+    control("返回", 396, 73, 240, neutral, [this](Ref*) {
+        scheduleRefresh([] { return ModeSelectScene::create(); });
+    });
+    control(coop ? "进入双人调试" : "开始冒险", 736, 73, 300, {0.18f, 0.44f, 0.28f, 1}, [this](Ref*) {
+        scheduleRefresh([this] { return createOpeningScene(config_); });
+    });
 }
 
 } // namespace spire

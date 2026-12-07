@@ -3,6 +3,7 @@
 #include "game/Types.hpp"
 
 #include <string>
+#include <vector>
 
 namespace spire::game {
 
@@ -15,6 +16,12 @@ public:
 
 private:
     friend class BattleEngine;
+    friend class DamageAction;
+    bool started_ = false;
+    // Only the built-in damage series can request multiple, strictly bounded steps.
+    // Reactive actions still consume the runaway-hook budget.
+    std::uint64_t stepsLeft_ = 1;
+    [[nodiscard]] virtual bool resolvesAfterLethal() const { return false; }
     virtual void execute(BattleEngine& engine) = 0;
 };
 
@@ -32,16 +39,25 @@ private:
 
 class DamageAction final : public IAction {
 public:
-    DamageAction(ActorId sourceId, ActorId targetId, int amount, bool piercing = false);
+    DamageAction(ActorId sourceId, ActorId targetId, int amount, bool piercing = false, int strengthMultiplier = 1);
+    DamageAction(ActorId sourceId, ActorId targetId, int amount, DamageKind kind, int strengthMultiplier = 1);
+    DamageAction(ActorId sourceId, std::vector<ActorId> targets, int amount, DamageKind kind,
+                 int strengthMultiplier, int rounds, DamagePattern pattern);
     [[nodiscard]] std::string debugName() const override;
 
 private:
     void execute(BattleEngine& engine) override;
 
     ActorId sourceId_;
-    ActorId targetId_;
+    // WeightLeak blasts are mandatory death reactions, not additional attacks.
+    bool resolvesAfterLethal() const override { return kind_ == DamageKind::Effect; }
+    std::vector<ActorId> targets_;
+    std::size_t index_ = 0;
+    bool secondRound_ = false;
+    DamagePattern pattern_;
     int amount_;
-    bool piercing_;
+    DamageKind kind_;
+    int strengthMultiplier_;
 };
 
 class GainBlockAction final : public IAction {
@@ -50,6 +66,7 @@ public:
     [[nodiscard]] std::string debugName() const override;
 
 private:
+    friend class BattleEngine;
     void execute(BattleEngine& engine) override;
 
     ActorId sourceId_;

@@ -56,11 +56,33 @@ std::string DrawCardAction::debugName() const {
     return "DrawCardAction";
 }
 
-DamageAction::DamageAction(ActorId sourceId, ActorId targetId, int amount, bool piercing)
-    : sourceId_(sourceId), targetId_(targetId), amount_(amount), piercing_(piercing) {}
+DamageAction::DamageAction(ActorId sourceId, ActorId targetId, int amount, bool piercing, int strengthMultiplier)
+    : DamageAction(sourceId, targetId, amount, piercing ? DamageKind::Piercing : DamageKind::Attack, strengthMultiplier) {}
+
+DamageAction::DamageAction(ActorId sourceId, ActorId targetId, int amount, DamageKind kind, int strengthMultiplier)
+    : DamageAction(sourceId, std::vector<ActorId>{targetId}, amount, kind, strengthMultiplier, 1, DamagePattern::Fixed) {}
+
+DamageAction::DamageAction(ActorId sourceId, std::vector<ActorId> targets, int amount, DamageKind kind,
+                           int strengthMultiplier, int rounds, DamagePattern pattern)
+    : sourceId_(sourceId), targets_(std::move(targets)), pattern_(pattern), amount_(amount),
+      kind_(kind), strengthMultiplier_(strengthMultiplier) {
+    stepsLeft_ = static_cast<std::uint64_t>(std::max(0, rounds)) * targets_.size();
+}
 
 void DamageAction::execute(BattleEngine& engine) {
-    engine.applyDamage(sourceId_, targetId_, amount_, piercing_);
+    const auto* source = engine.findActor(sourceId_);
+    if (targets_.empty() || stepsLeft_ == 0 || (kind_ == DamageKind::Attack && source && !source->isAlive())) {
+        stepsLeft_ = 1;
+        return;
+    }
+    const auto target = targets_[index_];
+    if (pattern_ == DamagePattern::RepeatIfPoisoned && secondRound_) {
+        const auto* actor = engine.findActor(target);
+        if (!actor || !actor->isAlive() || actor->statusStacks(StatusType::Poison) <= 0) { stepsLeft_ = 1; return; }
+    }
+    const int base = pattern_ == DamagePattern::CurrentBlock && source ? source->block : amount_;
+    engine.applyDamage(sourceId_, target, base, kind_, strengthMultiplier_);
+    if (++index_ == targets_.size()) { index_ = 0; secondRound_ = true; }
 }
 
 std::string DamageAction::debugName() const {
@@ -78,14 +100,15 @@ void GainBlockAction::execute(BattleEngine& engine) {
     if (!target || !target->isAlive()) {
         return;
     }
-    target->block += amount_;
+    const int gained = std::min(amount_, std::numeric_limits<int>::max() - target->block);
+    target->block += gained;
 
     BattleEvent event;
     event.type = BattleEventType::BlockGained;
     event.round = engine.round();
     event.sourceId = sourceId_;
     event.targetId = targetId_;
-    event.value = amount_;
+    event.value = gained;
     event.secondaryValue = target->block;
     engine.emitEvent(event);
 
@@ -132,6 +155,7 @@ void ApplyStatusAction::execute(BattleEngine& engine) {
     if (!target || !target->isAlive()) {
         return;
     }
+    const int before = target->statusStacks(status_);
     target->addStatus(status_, stacks_);
 
     BattleEvent event;
@@ -140,8 +164,8 @@ void ApplyStatusAction::execute(BattleEngine& engine) {
     event.sourceId = sourceId_;
     event.targetId = targetId_;
     event.status = status_;
-    event.value = stacks_;
     event.secondaryValue = target->statusStacks(status_);
+    event.value = event.secondaryValue - before;
     engine.emitEvent(event);
 
     engine.dispatchTrigger(TriggerTiming::OnStatusApplied, event);
@@ -163,16 +187,9 @@ void TriggerPoisonAction::execute(BattleEngine& engine) {
         return;
     }
 
-    BattleEvent triggered;
-    triggered.type = BattleEventType::StatusTriggered;
-    triggered.round = engine.round();
-    triggered.sourceId = targetId_;
-    triggered.targetId = targetId_;
-    triggered.status = StatusType::Poison;
-    triggered.value = stacks;
-    engine.emitEvent(std::move(triggered));
+    engine.emitStatusTrigger(targetId_, StatusType::Poison, stacks);
 
-    engine.applyDamage(targetId_, targetId_, stacks, true);
+    engine.applyDamage(targetId_, targetId_, stacks, DamageKind::Piercing);
 
     target = engine.findActor(targetId_);
     if (target && target->isAlive()) {
@@ -230,7 +247,7 @@ void GainEnergyAction::execute(BattleEngine& engine) {
     if (!player || !player->isAlive() || amount_ == 0) {
         return;
     }
-    player->energy = std::max(0, player->energy + amount_);
+    player->energy = clampAmount(static_cast<std::int64_t>(player->energy) + amount_);
 
     BattleEvent event;
     event.type = BattleEventType::EnergyChanged;
@@ -289,6 +306,7 @@ void EnemyActAction::execute(BattleEngine& engine) {
     acted.sourceId = enemyId_;
     acted.targetId = intent.preferredTargetId;
     acted.value = intent.primaryValue;
+    acted.flag = intent.isAttack;
     acted.detail = intent.label;
     engine.emitEvent(std::move(acted));
 

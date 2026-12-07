@@ -2,9 +2,29 @@
 
 #include "game/BattleEngine.hpp"
 
+#include <algorithm>
 #include <sstream>
 
 namespace spire::game {
+
+namespace {
+// Keep the wire/debug text ASCII even when a display name is embedded in detail.
+std::string debugText(const std::string& text) {
+    constexpr char hex[] = "0123456789ABCDEF";
+    std::string out;
+    for (unsigned char c : text) {
+        if (c < 0x80) out += static_cast<char>(c);
+        else { out += "\\x"; out += hex[c >> 4]; out += hex[c & 15]; }
+    }
+    return out;
+}
+
+const char* intentDisplay(const BattleEvent& event) {
+    if (std::any_of(event.detail.begin(), event.detail.end(), [](unsigned char c) { return c >= 0x80; }))
+        return event.detail.c_str();
+    return event.flag || event.detail == "Attack" ? "攻击" : "行动";
+}
+} // namespace
 
 std::string formatEvent(const BattleEvent& event) {
     std::ostringstream oss;
@@ -19,14 +39,14 @@ std::string formatEvent(const BattleEvent& event) {
         oss << " cardUid=" << event.cardUid;
     }
     if (!event.cardDefId.empty()) {
-        oss << " card=" << event.cardDefId;
+        oss << " card=" << debugText(event.cardDefId);
     }
     switch (event.type) {
     case BattleEventType::DamageDealt:
         oss << " raw=" << event.value
             << " blocked=" << event.secondaryValue
             << " hpLost=" << event.tertiaryValue
-            << (event.flag ? " piercing" : "");
+            << (event.flag ? " piercing" : event.damageKind == DamageKind::Effect ? " effect" : "");
         break;
     case BattleEventType::CardMoved:
         oss << " " << toString(event.fromPile) << "->" << toString(event.toPile);
@@ -49,7 +69,7 @@ std::string formatEvent(const BattleEvent& event) {
         break;
     }
     if (!event.detail.empty()) {
-        oss << " (" << event.detail << ")";
+        oss << " (" << debugText(event.detail) << ")";
     }
     return oss.str();
 }
@@ -89,11 +109,14 @@ std::string formatEventDisplay(const BattleEvent& e, const BattleEngine& engine)
         out << actor(e.sourceId) << "打出「" << card() << "」";
         if (e.targetId != kInvalidActorId) out << "，目标：" << actor(e.targetId);
         break;
+    case PowerRemoved: out << actor(e.sourceId) << "的能力牌「" << card() << "」生效，移出本场战斗"; break;
+    case CardUpgraded: out << actor(e.sourceId) << "将手牌升级为「" << card() << "」"; break;
+    case CardCopied: out << actor(e.sourceId) << "将「" << card() << "」的复制放入弃牌堆"; break;
     case CardMoved:
         out << actor(e.targetId) << "：「" << card() << "」从" << toDisplayName(e.fromPile) << "移至" << toDisplayName(e.toPile);
         break;
     case DamageDealt:
-        out << actor(e.sourceId) << "对" << actor(e.targetId) << "造成 " << e.value << (e.flag ? " 点穿透伤害" : " 点伤害")
+        out << actor(e.sourceId) << "对" << actor(e.targetId) << "造成 " << e.value << (e.flag ? " 点穿透伤害" : e.damageKind == DamageKind::Effect ? " 点效果伤害" : " 点伤害")
             << "（格挡 " << e.secondaryValue << "，失去生命 " << e.tertiaryValue << "）";
         break;
     case BlockGained: out << actor(e.sourceId) << "使" << actor(e.targetId) << "获得 " << e.value << " 点护盾"; break;
@@ -106,7 +129,7 @@ std::string formatEventDisplay(const BattleEvent& e, const BattleEngine& engine)
     case EnemyIntentUpdated:
     case EnemyActed:
         out << actor(e.sourceId) << (e.type == EnemyActed ? "行动：" : "更新意图：")
-            << (e.detail.empty() || e.detail == "Attack" ? "攻击" : e.detail) << "（基础值 " << e.value << "）";
+            << intentDisplay(e) << "（基础值 " << e.value << "）";
         if (e.targetId != kInvalidActorId) out << "，目标：" << actor(e.targetId);
         break;
     case ActorDied: out << actor(e.targetId) << "已阵亡"; break;

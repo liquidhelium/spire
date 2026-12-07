@@ -34,6 +34,9 @@ public:
 
     [[nodiscard]] const CardInstance* findInHand(CardInstanceId uid) const;
     std::optional<CardInstance> removeFromHand(CardInstanceId uid);
+    std::optional<CardInstance> removeFromDiscard(CardInstanceId uid);
+    void addToDrawPileTop(CardInstance card) { addToDrawPile(card); }
+    bool upgradeInHand(CardInstanceId uid, const CardDef* upgradedDef);
     std::vector<CardInstance> discardHand();
 
     [[nodiscard]] const std::vector<CardInstance>& drawPile() const { return drawPile_; }

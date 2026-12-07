@@ -7,7 +7,7 @@
 #include "game/Types.hpp"
 
 #include <cstdint>
-#include <deque>
+#include <list>
 #include <memory>
 #include <optional>
 #include <random>
@@ -40,6 +40,28 @@ struct PlayCardCommand {
     std::optional<ActorId> targetId;
 };
 
+enum class SelectionKind { ExhaustHand, UpgradeHand, RecoverDiscard };
+
+struct PendingCardSelection {
+    ActorId playerId;
+    SelectionKind kind;
+    PileType sourcePile;
+    std::vector<CardInstanceId> candidates;
+    [[nodiscard]] const char* prompt() const {
+        switch (kind) {
+        case SelectionKind::ExhaustHand: return "选择一张手牌量化（消耗）";
+        case SelectionKind::UpgradeHand: return "选择一张手牌升级至本场战斗结束";
+        case SelectionKind::RecoverDiscard: return "选择一张弃牌放到抽牌堆顶";
+        }
+        return "请选择卡牌";
+    }
+};
+
+struct CardSelectionCommand {
+    ActorId playerId;
+    CardInstanceId cardUid;
+};
+
 struct EndTurnCommand {
     ActorId playerId = kInvalidActorId;
 };
@@ -65,6 +87,9 @@ public:
     CommandResult submitPlayCard(const PlayCardCommand& cmd);
     CommandResult submitEndTurn(const EndTurnCommand& cmd);
 
+    [[nodiscard]] const std::optional<PendingCardSelection>& pendingSelection() const { return pendingSelection_; }
+    CommandResult submitCardSelection(const CardSelectionCommand& cmd);
+
     void enqueueBottom(std::unique_ptr<IAction> action);
     void enqueueTop(std::unique_ptr<IAction> action);
     void emitEvent(BattleEvent event);
@@ -75,7 +100,7 @@ public:
     [[nodiscard]] int previewDamage(ActorId sourceId,
                                     std::optional<ActorId> targetId,
                                     int baseAmount,
-                                    bool piercing = false) const;
+                                    bool piercing = false, int strengthMultiplier = 1) const;
 
     [[nodiscard]] BattlePhase phase() const { return phase_; }
     [[nodiscard]] int round() const { return round_; }
@@ -94,13 +119,20 @@ public:
 
 private:
     friend class DamageAction;
+    friend class CardOperationAction;
     friend class TriggerPoisonAction;
 
     [[nodiscard]] int computeModifiedDamage(ActorId sourceId,
                                             const Actor* target,
                                             int baseAmount,
-                                            bool piercing) const;
-    void applyDamage(ActorId sourceId, ActorId targetId, int amount, bool piercing);
+                                            DamageKind kind, int strengthMultiplier) const;
+    void applyDamage(ActorId sourceId, ActorId targetId, int amount, DamageKind kind, int strengthMultiplier = 1);
+    void emitStatusTrigger(ActorId owner, StatusType status, int stacks);
+    void exhaustCard(PlayerState& player, CardInstance card);
+    void finishPlayedCard();
+    void requestCardSelection(ActorId owner, SelectionKind kind, bool upgradeAll = false);
+    void copyToDiscard(ActorId owner, const CardDef& def);
+    void emitCardEvent(BattleEventType type, const CardInstance& card, PileType from, PileType to);
     void beginPlayerTurn();
     void executeEnemyTurn();
     void tryAdvanceFromPlayerTurn();
@@ -128,8 +160,10 @@ private:
     CardInstanceId nextCardUid_ = 1;
     std::vector<PlayerState> players_;
     std::vector<EnemyState> enemies_;
-    std::deque<std::unique_ptr<IAction>> actionQueue_;
+    std::list<std::unique_ptr<IAction>> actionQueue_;
     std::vector<BattleEvent> eventLog_;
+    std::optional<PendingCardSelection> pendingSelection_;
+    std::optional<CardInstance> pendingPlayedCard_;
     bool resolvingCommand_ = false;
 };
 

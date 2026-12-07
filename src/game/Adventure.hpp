@@ -84,19 +84,19 @@ struct MapNode {
 };
 
 struct AdventureConfig {
-    std::string heroName = "测试角色·护盾";
-    int maxHp = 80;
-    int maxEnergy = 3;
-    int drawPerTurn = 5;
-    std::vector<std::string> starterDeckIds;
+    CharacterId character = CharacterId::BigFatFish;
     std::uint64_t seed = 2026ULL;
     std::optional<int> startingHp;
+    std::optional<std::vector<std::string>> customStarterDeckIds = std::nullopt;
 };
 
-[[nodiscard]] std::vector<std::string> defaultSoloStarterDeck();
-[[nodiscard]] std::vector<std::string> extendedStatusTestDeck();
+[[nodiscard]] constexpr int characterMaxHp(CharacterId id) { return id == CharacterId::BigFatFish ? 80 : 70; }
+[[nodiscard]] std::vector<std::string> starterDeck(CharacterId id);
+[[nodiscard]] const std::vector<std::string>& rewardPool(CharacterId id);
+[[nodiscard]] std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry, std::mt19937_64& rng);
 [[nodiscard]] std::string formatDeckSummary(const CardRegistry& registry,
-                                            const std::vector<std::string>& deckIds);
+                                            const std::vector<std::string>& deckIds,
+                                            std::size_t entriesPerLine = 0);
 
 class AdventureRun {
 public:
@@ -119,7 +119,7 @@ public:
     [[nodiscard]] RunPhase phase() const { return phase_; }
     [[nodiscard]] int hp() const { return hp_; }
     [[nodiscard]] int maxHp() const { return maxHp_; }
-    [[nodiscard]] const std::string& heroName() const { return config_.heroName; }
+    [[nodiscard]] const char* heroName() const { return toDisplayName(config_.character); }
     [[nodiscard]] const AdventureConfig& config() const { return config_; }
     [[nodiscard]] const CardRegistry& registry() const { return registry_; }
     [[nodiscard]] const std::vector<std::string>& masterDeck() const { return masterDeck_; }

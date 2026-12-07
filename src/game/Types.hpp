@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <limits>
 
 namespace spire::game {
 
@@ -49,6 +50,11 @@ enum class StatusType {
     Strength,
     Weak,
     Vulnerable,
+    StrengthPerTurn,
+    PoisonAllEnemiesPerTurn,
+    ThornsThisTurn,
+    WeightLeak,
+    BlockOnExhaust,
 };
 
 enum class BattlePhase {
@@ -67,6 +73,7 @@ enum class TriggerTiming {
     OnBlockGained,
     OnStatusApplied,
     OnTurnEnd,
+    OnCardExhausted,
 };
 
 enum class CommandError {
@@ -85,6 +92,9 @@ enum class CommandError {
     TargetDead,
     TargetWrongTeam,
     ReentrancyNotAllowed,
+    PendingSelectionRequired,
+    NoPendingSelection,
+    InvalidSelection,
 };
 
 [[nodiscard]] constexpr const char* toString(Team team) {
@@ -157,6 +167,11 @@ enum class CommandError {
         return "Weak";
     case StatusType::Vulnerable:
         return "Vulnerable";
+    case StatusType::StrengthPerTurn: return "StrengthPerTurn";
+    case StatusType::PoisonAllEnemiesPerTurn: return "PoisonAllEnemiesPerTurn";
+    case StatusType::ThornsThisTurn: return "ThornsThisTurn";
+    case StatusType::WeightLeak: return "WeightLeak";
+    case StatusType::BlockOnExhaust: return "BlockOnExhaust";
     }
     return "Unknown";
 }
@@ -193,6 +208,7 @@ enum class CommandError {
         return "OnStatusApplied";
     case TriggerTiming::OnTurnEnd:
         return "OnTurnEnd";
+    case TriggerTiming::OnCardExhausted: return "OnCardExhausted";
     }
     return "Unknown";
 }
@@ -229,6 +245,9 @@ enum class CommandError {
         return "TargetWrongTeam";
     case CommandError::ReentrancyNotAllowed:
         return "ReentrancyNotAllowed";
+    case CommandError::PendingSelectionRequired: return "PendingSelectionRequired";
+    case CommandError::NoPendingSelection: return "NoPendingSelection";
+    case CommandError::InvalidSelection: return "InvalidSelection";
     }
     return "Unknown";
 }
@@ -276,7 +295,7 @@ enum class CommandError {
     case PileType::Discard:
         return "弃牌堆";
     case PileType::Exhaust:
-        return "消耗堆";
+        return "量化堆";
     }
     return "未知";
 }
@@ -284,15 +303,20 @@ enum class CommandError {
 [[nodiscard]] constexpr const char* toDisplayName(StatusType status) {
     switch (status) {
     case StatusType::Poison:
-        return "中毒";
+        return "幻觉";
     case StatusType::RetainBlock:
         return "保留护盾";
     case StatusType::Strength:
-        return "力量";
+        return "算力";
     case StatusType::Weak:
         return "虚弱";
     case StatusType::Vulnerable:
         return "易伤";
+    case StatusType::StrengthPerTurn: return "每回合算力";
+    case StatusType::PoisonAllEnemiesPerTurn: return "每回合群体幻觉";
+    case StatusType::ThornsThisTurn: return "反向代理";
+    case StatusType::WeightLeak: return "权重泄露";
+    case StatusType::BlockOnExhaust: return "量化护盾";
     }
     return "未知";
 }
@@ -345,8 +369,93 @@ enum class CommandError {
         return "目标阵营不合法";
     case CommandError::ReentrancyNotAllowed:
         return "结算中，请稍后操作";
+    case CommandError::PendingSelectionRequired: return "请先完成选牌操作";
+    case CommandError::NoPendingSelection: return "当前没有待完成的选牌";
+    case CommandError::InvalidSelection: return "无效的选牌目标";
     }
     return "未知错误";
 }
+
+enum class CardRarity { Starter, Common, Uncommon, Rare };
+
+[[nodiscard]] constexpr const char* toString(CardRarity value) {
+    switch (value) {
+    case CardRarity::Starter: return "Starter";
+    case CardRarity::Common: return "Common";
+    case CardRarity::Uncommon: return "Uncommon";
+    case CardRarity::Rare: return "Rare";
+    }
+    return "Unknown";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(CardRarity value) {
+    switch (value) {
+    case CardRarity::Starter: return "初始";
+    case CardRarity::Common: return "普通";
+    case CardRarity::Uncommon: return "罕见";
+    case CardRarity::Rare: return "稀有";
+    }
+    return "未知";
+}
+
+enum class CardPool { BigFatFish, SmallFatFish, Shared };
+
+[[nodiscard]] constexpr const char* toString(CardPool value) {
+    switch (value) {
+    case CardPool::BigFatFish: return "BigFatFish";
+    case CardPool::SmallFatFish: return "SmallFatFish";
+    case CardPool::Shared: return "Shared";
+    }
+    return "Unknown";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(CardPool value) {
+    switch (value) {
+    case CardPool::BigFatFish: return "大肥鱼";
+    case CardPool::SmallFatFish: return "小肥鱼";
+    case CardPool::Shared: return "共用";
+    }
+    return "未知";
+}
+
+enum class CharacterId { BigFatFish, SmallFatFish };
+
+[[nodiscard]] constexpr const char* toString(CharacterId value) {
+    switch (value) {
+    case CharacterId::BigFatFish: return "BigFatFish";
+    case CharacterId::SmallFatFish: return "SmallFatFish";
+    }
+    return "Unknown";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(CharacterId value) {
+    switch (value) {
+    case CharacterId::BigFatFish: return "大肥鱼";
+    case CharacterId::SmallFatFish: return "小肥鱼";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr const char* toDisplayName(TriggerTiming value) {
+    switch (value) {
+    case TriggerTiming::OnBattleStart: return "战斗开始";
+    case TriggerTiming::OnTurnStart: return "回合开始";
+    case TriggerTiming::OnCardPlayed: return "打出卡牌";
+    case TriggerTiming::OnAfterDamageTaken: return "受到伤害";
+    case TriggerTiming::OnBlockGained: return "获得护盾";
+    case TriggerTiming::OnStatusApplied: return "施加状态";
+    case TriggerTiming::OnTurnEnd: return "回合结束";
+    case TriggerTiming::OnCardExhausted: return "量化卡牌";
+    }
+    return "未知";
+}
+
+[[nodiscard]] constexpr int clampAmount(std::int64_t n) {
+    constexpr auto limit = std::numeric_limits<int>::max();
+    return n < 0 ? 0 : n > limit ? limit : static_cast<int>(n);
+}
+
+enum class DamagePattern { Fixed, CurrentBlock, RepeatIfPoisoned, EnergyRounds };
+enum class DamageKind { Attack, Effect, Piercing };
 
 } // namespace spire::game

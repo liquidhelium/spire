@@ -64,15 +64,30 @@ const CardInstance* Deck::findInHand(CardInstanceId uid) const {
     return nullptr;
 }
 
-std::optional<CardInstance> Deck::removeFromHand(CardInstanceId uid) {
-    for (auto it = hand_.begin(); it != hand_.end(); ++it) {
+namespace {
+std::optional<CardInstance> removeByUid(std::vector<CardInstance>& pile, CardInstanceId uid) {
+    for (auto it = pile.begin(); it != pile.end(); ++it) {
         if (it->uid == uid) {
             CardInstance removed = std::move(*it);
-            hand_.erase(it);
+            pile.erase(it);
             return removed;
         }
     }
     return std::nullopt;
+}
+} // namespace
+
+std::optional<CardInstance> Deck::removeFromHand(CardInstanceId uid) { return removeByUid(hand_, uid); }
+std::optional<CardInstance> Deck::removeFromDiscard(CardInstanceId uid) { return removeByUid(discardPile_, uid); }
+
+bool Deck::upgradeInHand(CardInstanceId uid, const CardDef* upgradedDef) {
+    for (auto& card : hand_) {
+        if (card.uid == uid && upgradedDef && card.def && card.def->upgradedId == upgradedDef->id) {
+            card.def = upgradedDef;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::vector<CardInstance> Deck::discardHand() {
