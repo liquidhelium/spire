@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/Types.hpp"
+#include "spire/game/battle/Types.hpp"
 
 #include <string>
 #include <vector>

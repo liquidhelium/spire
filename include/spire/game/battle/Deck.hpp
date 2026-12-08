@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/Card.hpp"
+#include "spire/game/battle/Card.hpp"
 
 #include <cstddef>
 #include <optional>

@@ -53,9 +53,9 @@ std::string playerName(const DebugBattleConfig& cfg, std::size_t slot) {
 }
 } // namespace
 
-DeckBuilderScene* DeckBuilderScene::create(DebugBattleConfig config) {
+DeckBuilderScene* DeckBuilderScene::create(DebugBattleConfig config, session::SessionFactory sessions) {
     auto* scene = new (std::nothrow) DeckBuilderScene();
-    if (scene && scene->initWithConfig(std::move(config))) {
+    if (scene && scene->initWithConfig(std::move(config), std::move(sessions))) {
         scene->autorelease();
         return scene;
     }
@@ -63,9 +63,10 @@ DeckBuilderScene* DeckBuilderScene::create(DebugBattleConfig config) {
     return nullptr;
 }
 
-bool DeckBuilderScene::initWithConfig(DebugBattleConfig config) {
-    if (!Scene::init()) return false;
+bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::SessionFactory sessions) {
+    if (!Scene::init() || !sessions) return false;
     config_ = std::move(config);
+    sessions_ = std::move(sessions);
     config_.normalizePlayerSlots();
     registry_ = CardRegistry::createOfficialRegistry();
     for (std::size_t i = 0; i < config_.characters.size(); ++i) {
@@ -132,7 +133,7 @@ void DeckBuilderScene::confirm() {
         feedback_ = playerName(config_, i) + " 的牌组为空，请至少加入 1 张牌再开局。";
         return;
     }
-    scheduleRefresh([this] { return createOpeningScene(exportConfig()); });
+    scheduleRefresh([this] { return createOpeningScene(exportConfig(), sessions_); });
 }
 
 void DeckBuilderScene::refresh() {
@@ -217,7 +218,7 @@ void DeckBuilderScene::refresh() {
     });
     button({408, 47}, {216, 52}, "清空牌组", normal, [this] { drafts_[player_] = {{}, true}; summaryPage_ = 0; });
     button({696, 47}, {238, 52}, "返回选角", normal, [this] {
-        scheduleRefresh([this] { return CharacterSelectScene::create(exportConfig()); });
+        scheduleRefresh([this] { return CharacterSelectScene::create(exportConfig(), sessions_); });
     });
     button({992, 47}, {262, 52}, "确认并开局", accent, [this] { confirm(); });
 }

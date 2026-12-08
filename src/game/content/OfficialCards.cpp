@@ -1,4 +1,4 @@
-#include "game/BattleEngine.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
 
 namespace spire::game {
 

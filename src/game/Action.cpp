@@ -1,8 +1,8 @@
-#include "game/Action.hpp"
+#include "spire/game/battle/Action.hpp"
 
-#include "game/BattleEngine.hpp"
-#include "game/BattleEvent.hpp"
-#include "game/Combatant.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
+#include "spire/game/battle/BattleEvent.hpp"
+#include "spire/game/battle/Combatant.hpp"
 
 #include <algorithm>
 #include <utility>

@@ -1,8 +1,8 @@
 #pragma once
 
-#include "game/BattleEvent.hpp"
-#include "game/Deck.hpp"
-#include "game/Types.hpp"
+#include "spire/game/battle/BattleEvent.hpp"
+#include "spire/game/battle/Deck.hpp"
+#include "spire/game/battle/Types.hpp"
 
 #include <memory>
 #include <string>

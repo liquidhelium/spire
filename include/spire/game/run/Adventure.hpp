@@ -1,8 +1,8 @@
 #pragma once
 
-#include "game/BattleEngine.hpp"
-#include "game/Card.hpp"
-#include "game/Combatant.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
+#include "spire/game/battle/Card.hpp"
+#include "spire/game/battle/Combatant.hpp"
 
 #include <cstdint>
 #include <memory>

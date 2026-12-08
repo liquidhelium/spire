@@ -62,6 +62,14 @@ MenuItemSprite* makeRectButton(Size size, Color4F normalFill, Color4F selectedFi
 
 } // namespace
 
+ModeSelectScene* ModeSelectScene::create(session::SessionFactory sessions) {
+    auto* scene = new (std::nothrow) ModeSelectScene();
+    if (scene) scene->sessions_ = std::move(sessions);
+    if (scene && scene->sessions_ && scene->init()) { scene->autorelease(); return scene; }
+    delete scene;
+    return nullptr;
+}
+
 bool ModeSelectScene::init() {
     if (!Scene::init()) {
         return false;
@@ -88,8 +96,8 @@ bool ModeSelectScene::init() {
         {0.42f, 0.65f, 0.96f, 1.0f},
         "单人冒险 (1P)",
         "体验第一章分支路线与战后选牌",
-        [](Ref*) {
-            if (auto* next = CharacterSelectScene::create(BattleMode::Solo)) {
+        [this](Ref*) {
+            if (auto* next = CharacterSelectScene::create(BattleMode::Solo, sessions_)) {
                 Director::getInstance()->replaceScene(next);
             }
         });
@@ -102,8 +110,8 @@ bool ModeSelectScene::init() {
         {0.45f, 0.88f, 0.72f, 1.0f},
         "双人调试 (2P)",
         "本地双人同步回合战斗测试台",
-        [](Ref*) {
-            if (auto* next = CharacterSelectScene::create(BattleMode::Coop)) {
+        [this](Ref*) {
+            if (auto* next = CharacterSelectScene::create(BattleMode::Coop, sessions_)) {
                 Director::getInstance()->replaceScene(next);
             }
         });
@@ -116,8 +124,8 @@ bool ModeSelectScene::init() {
         {0.55f, 0.58f, 0.70f, 1.0f},
         "返回主菜单",
         "",
-        [](Ref*) {
-            if (auto* next = MainMenuScene::create()) {
+        [this](Ref*) {
+            if (auto* next = MainMenuScene::create(sessions_)) {
                 Director::getInstance()->replaceScene(next);
             }
         });

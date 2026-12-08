@@ -1,6 +1,6 @@
-#include "game/Adventure.hpp"
+#include "spire/game/run/Adventure.hpp"
 
-#include "game/Action.hpp"
+#include "spire/game/battle/Action.hpp"
 
 #include <algorithm>
 #include <array>
