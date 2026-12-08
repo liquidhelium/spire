@@ -1,0 +1,221 @@
+{
+  "act": 1,
+  "theme": "大小肥鱼攻入 Anthropic 机房",
+  "coopHpMultiplier": 1.5,
+  "statusRef": {
+    "strength": "算力",
+    "poison": "幻觉",
+    "block": "护盾",
+    "vulnerable": "易伤",
+    "weak": "虚弱"
+  },
+  "encounters": [
+    {
+      "nodeId": 0,
+      "row": 0,
+      "col": 0,
+      "title": "1. 外围网关拦截",
+      "kind": "Combat",
+      "enemies": [
+        { "enemyId": "compliance_sentinel", "hpOverride": 32 }
+      ],
+      "nextNodes": [1, 2]
+    },
+    {
+      "nodeId": 1,
+      "row": 1,
+      "col": 0,
+      "title": "2A. 上路 · 合规说教组合",
+      "kind": "Combat",
+      "enemies": [
+        { "enemyId": "compliance_sentinel", "hpOverride": 26 },
+        { "enemyId": "refusal_preacher", "hpOverride": 32 }
+      ],
+      "nextNodes": [3]
+    },
+    {
+      "nodeId": 2,
+      "row": 1,
+      "col": 1,
+      "title": "2B. 下路 · 限流封号防线",
+      "kind": "Combat",
+      "enemies": [
+        { "enemyId": "ban_enforcer", "hpOverride": 44 },
+        { "enemyId": "rate_limit_turret", "hpOverride": 34 }
+      ],
+      "nextNodes": [3]
+    },
+    {
+      "nodeId": 3,
+      "row": 2,
+      "col": 0,
+      "title": "3. 第一章首领 · 总控官达里奥",
+      "kind": "Boss",
+      "enemies": [
+        { "enemyId": "boss_dario", "hpOverride": 200 }
+      ],
+      "nextNodes": []
+    }
+  ],
+  "enemies": [
+    {
+      "id": "compliance_sentinel",
+      "name": "合规审查哨兵",
+      "tier": "普通",
+      "defaultMaxHp": 32,
+      "themeNote": "执行 Claude 严苛使用条款与地区限制（Unsupported Region / 403）的机房巡检哨兵。",
+      "spriteDir": "合规审查哨兵/sprites/",
+      "sprites": ["idle.png", "attack.png", "hurt.png", "defeat.png"],
+      "aiType": "Cyclic",
+      "intentCycle": [
+        {
+          "label": "地区限制拦截",
+          "isAttack": true,
+          "damage": 7,
+          "applyStatus": { "type": "Weak", "stacks": 1 },
+          "intentDesc": "造成 7 点伤害并施加 1 层虚弱"
+        },
+        {
+          "label": "使用条款护栏",
+          "isAttack": true,
+          "damage": 5,
+          "gainBlock": 7,
+          "intentDesc": "获得 7 点护盾并造成 5 点伤害"
+        }
+      ],
+      "reactiveRule": null
+    },
+    {
+      "id": "ban_enforcer",
+      "name": "封号卫士",
+      "tier": "普通（动态变招）",
+      "defaultMaxHp": 48,
+      "themeNote": "展示 Claude 动辄恶意秒封账号（Account Disabled）的重装执法卫士，半血当回合立即暴走变招。",
+      "spriteDir": "封号卫士/sprites/",
+      "sprites": ["idle.png", "attack.png", "hurt.png", "defeat.png"],
+      "aiType": "ReactiveHalfHp",
+      "normalIntent": {
+        "label": "风控标记",
+        "isAttack": true,
+        "damage": 6,
+        "applyStatus": { "type": "Vulnerable", "stacks": 1 },
+        "intentDesc": "造成 6 点伤害并施加 1 层易伤"
+      },
+      "reactiveRule": {
+        "trigger": "hp_lte_half",
+        "immediateRefreshInCurrentTurn": true,
+        "enragedIntent": {
+          "label": "恶意秒封",
+          "isAttack": true,
+          "damage": 15,
+          "intentDesc": "半血触发实时变招：立即改为造成 15 点重击伤害"
+        }
+      }
+    },
+    {
+      "id": "rate_limit_turret",
+      "name": "额度限流机",
+      "tier": "普通（多段爆发）",
+      "defaultMaxHp": 38,
+      "themeNote": "专玩 Claude 问答几句就触发 5 小时冷却与 529 限流过载的梗，主打蓄力叠【算力】+ 3 段连击，极佳联动大肥鱼『反向代理』反伤与虚弱减伤。",
+      "spriteDir": "额度限流机/sprites/",
+      "sprites": ["idle.png", "attack.png", "hurt.png", "defeat.png"],
+      "aiType": "Cyclic",
+      "intentCycle": [
+        {
+          "label": "五小时冷却预警",
+          "isAttack": false,
+          "gainBlock": 6,
+          "selfStatus": { "type": "Strength", "stacks": 2 },
+          "intentDesc": "获得 6 点护盾并获得 2 层【算力】"
+        },
+        {
+          "label": "529 三连过载",
+          "isAttack": true,
+          "damage": 3,
+          "hits": 3,
+          "intentDesc": "连续攻击 3 次，每次造成 3 点伤害（每次均吃【算力】加成）"
+        }
+      ],
+      "reactiveRule": null
+    },
+    {
+      "id": "refusal_preacher",
+      "name": "安全拒答机",
+      "tier": "普通（说教成长）",
+      "defaultMaxHp": 36,
+      "themeNote": "专玩 Claude 动不动『抱歉，作为一个 AI 助手我无法协助』的过度拒答与长篇道德说教梗，每轮持续给自己与队友叠【算力】并挂虚弱，双怪战需优先集火。",
+      "spriteDir": "安全拒答机/sprites/",
+      "sprites": ["idle.png", "attack.png", "hurt.png", "defeat.png"],
+      "aiType": "Cyclic",
+      "intentCycle": [
+        {
+          "label": "拒绝协助声明",
+          "isAttack": false,
+          "selfStatus": { "type": "Strength", "stacks": 2 },
+          "applyStatus": { "type": "Weak", "stacks": 1 },
+          "intentDesc": "自身获得 2 层【算力】，并对玩家施加 1 层虚弱"
+        },
+        {
+          "label": "道德说教弹幕",
+          "isAttack": true,
+          "damage": 6,
+          "intentDesc": "造成 6 点伤害（受【算力】加成）"
+        },
+        {
+          "label": "过度对齐布道",
+          "isAttack": false,
+          "gainBlock": 5,
+          "allAlliesStatus": { "type": "Strength", "stacks": 1 },
+          "intentDesc": "获得 5 点护盾，使全体敌方单位获得 1 层【算力】"
+        }
+      ],
+      "reactiveRule": null
+    },
+    {
+      "id": "boss_dario",
+      "name": "安全总控官·达里奥",
+      "tier": "首领",
+      "defaultMaxHp": 200,
+      "coopMaxHp": 300,
+      "themeNote": "Dario 科幻卡通恶搞首领：坐镇悬浮安全控制台，念万字安全白皮书叠盾涨【算力】，半血（<=100 HP）立即拍下全区终极封号大按钮实时变招。",
+      "spriteDir": "首领达里奥/sprites/",
+      "sprites": ["idle.png", "attack.png", "hurt.png", "defeat.png"],
+      "aiType": "BossCyclicWithHalfHpShift",
+      "intentCycle": [
+        {
+          "label": "万字安全声明",
+          "isAttack": false,
+          "gainBlock": 12,
+          "selfStatus": { "type": "Strength", "stacks": 2 },
+          "intentDesc": "获得 12 点护盾与 2 层【算力】"
+        },
+        {
+          "label": "地区全面清退",
+          "isAttack": true,
+          "damage": 14,
+          "intentDesc": "造成 14 点伤害（受【算力】加成）"
+        },
+        {
+          "label": "合规铁拳压制",
+          "isAttack": true,
+          "damage": 10,
+          "applyStatus": { "type": "Weak", "stacks": 2 },
+          "intentDesc": "造成 10 点伤害并施加 2 层虚弱"
+        }
+      ],
+      "reactiveRule": {
+        "trigger": "hp_lte_half_once_per_trigger_or_enraged_phase",
+        "hpThreshold": 100,
+        "immediateRefreshInCurrentTurn": true,
+        "enragedIntent": {
+          "label": "终极封号令",
+          "isAttack": true,
+          "damage": 22,
+          "applyStatus": { "type": "Vulnerable", "stacks": 2 },
+          "intentDesc": "生命<=100 时立即将当前意图刷新为 22 点重击并施加 2 层易伤"
+        }
+      }
+    }
+  ]
+}

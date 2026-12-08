@@ -1,0 +1,453 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小肥鱼 · 战斗动作预览</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    color: #e6f4ff;
+    background: #080f20;
+    --quiet: #9cb2d0;
+    --stroke: #263a59;
+    --accent: #68efe8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(ellipse at 40% 2%, #182c4a 0%, #080f20 59%);
+    min-height: 100vh;
+  }
+  main { width: min(1168px, calc(100% - 48px)); margin: auto; padding: 34px 0; }
+  header { display:flex; align-items: end; justify-content:space-between; gap:18px; margin-bottom:18px; }
+  h1 { margin: 0; font-size: clamp(24px, 4vw, 35px); letter-spacing: .04em; }
+  header p { margin: 0 0 2px; color: var(--quiet); font-size: .86rem; }
+  .screen {
+    overflow: hidden;
+    border: 1px solid #344968;
+    border-radius: 14px;
+    background: #101b33;
+    box-shadow: 0 18px 54px #02071388;
+  }
+  canvas { width: 100%; height: auto; display: block; }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-height: 62px;
+    padding: 12px 20px;
+    background: #10192d;
+    border-top: 1px solid #2c4466;
+  }
+  .settings, .readout { display:flex; align-items:center; flex-wrap:wrap; gap: 12px; }
+  .readout { min-width: 0; }
+  #status { font-weight: 700; color: var(--accent); }
+  #timing { font-variant-numeric: tabular-nums; }
+  #timing, .settings { color: var(--quiet); font-size: .83rem; }
+  .settings label { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; cursor:pointer; }
+  input { accent-color: #68efe8; }
+  progress {
+    display:block; width:100%; height:3px; border:0; border-radius:0; background:#1c2a44;
+    appearance:none;
+  }
+  progress::-webkit-progress-bar { background:#1c2a44; }
+  progress::-webkit-progress-value { background:#68efe8; }
+  progress::-moz-progress-bar { background:#68efe8; }
+  .moves { display:grid; grid-template-columns:repeat(6, minmax(0, 1fr)); gap:9px; margin-top:16px; }
+  button {
+    display:flex; flex-direction:column; align-items:flex-start; gap:4px;
+    min-width:0; padding:11px 13px; min-height:62px;
+    border:1px solid var(--stroke); border-radius:8px;
+    background:#111c33; color:inherit; font:inherit; text-align:left; cursor:pointer;
+  }
+  button strong { font-weight:700; font-size:.97rem; }
+  button span { color:var(--quiet); font-size:.78rem; }
+  button:hover { background:#192a47; border-color:#537097; }
+  button[aria-pressed="true"] { background:#162f47; border-color:#57dadd; box-shadow:inset 0 2px #57dadd; }
+  button:focus-visible, input:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+  .error { color:#ffb9a9; margin:14px 0 0; }
+  @media (max-width: 750px) {
+    main { width:calc(100% - 24px); padding-top:20px; }
+    header { align-items:start; flex-direction:column; gap:5px; }
+    .moves { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+    .toolbar { align-items:start; flex-direction:column; gap:8px; padding:10px 12px; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>小肥鱼 · 战斗动作预览</h1>
+    <p>点击任一动作播放</p>
+  </header>
+  <section class="screen" aria-label="战斗动作舞台">
+    <canvas id="stage" width="960" height="434" aria-label="小肥鱼和训练靶"></canvas>
+    <div class="toolbar">
+      <div class="readout"><output id="status" aria-live="polite">加载素材</output><span id="timing"></span></div>
+      <div class="settings">
+        <label><input id="effects" type="checkbox" checked> 战斗特效</label>
+        <label><input id="slow" type="checkbox"> 0.5× 慢放</label>
+      </div>
+    </div>
+    <progress id="progress" aria-label="动作播放进度" max="1" value="0"></progress>
+  </section>
+  <div id="moves" class="moves" role="group" aria-label="选择战斗动作"></div>
+  <p id="error" class="error" hidden></p>
+</main>
+<script>
+"use strict";
+
+const poseFiles = {
+  idle: "idle.png", attack: "attack.png", guard: "guard.png",
+  skill: "skill.png", hurt: "hurt.png", defeat: "defeat.png"
+};
+// Milliseconds, pose, horizontal and vertical offsets, rotation and scale.
+const clips = {
+  idle:   { title: "待机", detail: "轻微呼吸", duration: 2400, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [1200, "idle", 0, -2, -0.012, 1.012, 1.02],
+    [2400, "idle", 0, 0, 0, 1, 1]
+  ]},
+  attack: { title: "攻击", detail: "挥手甩尾", duration: 530, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [80, "idle", -10, 0, -0.042, 1.02, 0.97],
+    [138, "attack", 44, -4, 0.025, 1.03, 1.02],
+    [260, "attack", 25, 0, 0, 1, 1], [373, "idle", 9, 0, 0, 1, 1],
+    [530, "idle", 0, 0, 0, 1, 1]
+  ]},
+  guard:  { title: "防御", detail: "缩身交叉护臂", duration: 870, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [112, "guard", -3, 1, -0.022, 1.015, 0.98],
+    [304, "guard", -7, 1, -0.035, 1.026, 0.99],
+    [660, "guard", 0, 0, 0, 1, 1], [782, "idle", 0, 0, 0, 1, 1],
+    [870, "idle", 0, 0, 0, 1, 1]
+  ]},
+  skill:  { title: "技能", detail: "抬掌调度", duration: 940, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [140, "skill", 5, -1, 0.015, 1, 1.01],
+    [390, "skill", 10, -2, 0.024, 1.01, 1.015],
+    [685, "skill", 4, 0, 0.01, 1, 1], [790, "idle", 0, 0, 0, 1, 1],
+    [940, "idle", 0, 0, 0, 1, 1]
+  ]},
+  hurt:   { title: "受击", detail: "后仰跳退", duration: 485, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [76, "hurt", -30, -3, -0.085, 1.015, 0.99],
+    [194, "hurt", -16, 0, -0.035, 1, 1], [332, "idle", -6, 0, 0, 1, 1],
+    [485, "idle", 0, 0, 0, 1, 1]
+  ]},
+  defeat: { title: "战败", detail: "跪坐停留", duration: 1060, keys: [
+    [0, "idle", 0, 0, 0, 1, 1], [130, "hurt", -8, 0, -0.046, 1, 1],
+    [330, "defeat", -15, -4, -0.032, 1.01, 1.08],
+    [640, "defeat", -19, 1, 0.008, 1.015, 0.985],
+    [1060, "defeat", -19, 0, 0, 1, 1]
+  ]}
+};
+
+const canvas = document.getElementById("stage");
+const context = canvas.getContext("2d");
+const status = document.getElementById("status");
+const timing = document.getElementById("timing");
+const progress = document.getElementById("progress");
+const slow = document.getElementById("slow");
+const effects = document.getElementById("effects");
+const buttons = new Map();
+const sprites = {};
+const floor = 373;
+const actorX = 319;
+const targetX = 720;
+const spriteScale = 322 / 640;
+const spriteWidth = 768 * spriteScale;
+const spriteHeight = 640 * spriteScale;
+const spriteOriginX = 398 * spriteScale;
+const spriteOriginY = 588 * spriteScale;
+let active = "idle";
+let elapsed = 0;
+let previousTick = null;
+let ready = false;
+
+for (const [name, clip] of Object.entries(clips)) {
+  const button = document.createElement("button");
+  const title = document.createElement("strong");
+  const detail = document.createElement("span");
+  button.type = "button";
+  button.dataset.action = name;
+  title.textContent = clip.title;
+  detail.textContent = clip.detail;
+  button.append(title, detail);
+  button.addEventListener("click", () => play(name));
+  buttons.set(name, button);
+  document.getElementById("moves").append(button);
+}
+
+function play(name) {
+  if (!ready) return;
+  active = name;
+  elapsed = 0;
+  status.textContent = clips[name].title;
+  document.body.dataset.action = name;
+  for (const [key, button] of buttons) {
+    button.setAttribute("aria-pressed", String(key === name));
+  }
+}
+
+const mix = (start, end, amount) => start + (end - start) * amount;
+const unit = (value) => Math.min(1, Math.max(0, value));
+const smooth = (value) => value * value * (3 - 2 * value);
+
+function polygon(points, fill, stroke) {
+  context.beginPath();
+  context.moveTo(points[0][0], points[0][1]);
+  for (const [x, y] of points.slice(1)) context.lineTo(x, y);
+  context.closePath();
+  if (fill) { context.fillStyle = fill; context.fill(); }
+  if (stroke) { context.strokeStyle = stroke; context.stroke(); }
+}
+
+function line(x, y, endX, endY, color, width = 1) {
+  context.beginPath();
+  context.moveTo(x, y);
+  context.lineTo(endX, endY);
+  context.strokeStyle = color;
+  context.lineWidth = width;
+  context.stroke();
+  context.lineWidth = 1;
+}
+
+function ellipse(x, y, width, height, color) {
+  context.beginPath();
+  context.ellipse(x, y, width, height, 0, 0, Math.PI * 2);
+  context.fillStyle = color;
+  context.fill();
+}
+
+function hexagon(x, y, radius, scaleY) {
+  return Array.from({ length: 6 }, (_, i) => {
+    const angle = Math.PI * (i / 3 + 1 / 6);
+    return [x + Math.cos(angle) * radius, y + Math.sin(angle) * radius * scaleY];
+  });
+}
+
+function makeBackdrop() {
+  const background = document.createElement("canvas");
+  background.width = canvas.width;
+  background.height = canvas.height;
+  const g = background.getContext("2d");
+  const horizon = 292;
+  const wall = g.createLinearGradient(0, 0, 0, horizon);
+  wall.addColorStop(0, "#101b35");
+  wall.addColorStop(1, "#1a2e4d");
+  g.fillStyle = wall;
+  g.fillRect(0, 0, 960, horizon);
+  const windowGlow = g.createLinearGradient(0, 45, 0, 229);
+  windowGlow.addColorStop(0, "#193757");
+  windowGlow.addColorStop(.52, "#225778");
+  windowGlow.addColorStop(1, "#17304e");
+  g.fillStyle = windowGlow;
+  g.fillRect(0, 41, 960, 181);
+  g.fillStyle = "#142340";
+  for (const x of [66, 300, 558, 805]) {
+    g.beginPath();
+    g.moveTo(x + 22, 29);
+    g.lineTo(x + 36, 29);
+    g.lineTo(x, 226);
+    g.lineTo(x - 14, 226);
+    g.fill();
+  }
+  g.fillStyle = "#122039";
+  g.fillRect(0, 221, 960, 23);
+  g.fillRect(0, 31, 960, 12);
+  g.fillStyle = "#4994ac";
+  g.fillRect(0, 221, 960, 2);
+  g.fillStyle = "#243d56";
+  g.fillRect(0, 280, 960, 12);
+  g.fillStyle = "#111d35";
+  g.fillRect(0, horizon, 960, 142);
+  g.strokeStyle = "#304763";
+  for (const y of [292, 303, 321, 348, 386, 430]) {
+    g.beginPath();
+    g.moveTo(0, y);
+    g.lineTo(960, y);
+    g.stroke();
+  }
+  for (let i = -5; i <= 5; i++) {
+    g.beginPath();
+    g.moveTo(480 + i * 81, horizon);
+    g.lineTo(480 + i * 174, 434);
+    g.stroke();
+  }
+  const light = g.createRadialGradient(463, 188, 68, 463, 188, 562);
+  light.addColorStop(0, "#0000");
+  light.addColorStop(1, "#060a19b0");
+  g.fillStyle = light;
+  g.fillRect(0, 0, 960, 434);
+  return background;
+}
+
+const backdrop = makeBackdrop();
+
+function renderTarget(flash) {
+  ellipse(targetX, floor + 3, 58, 11, "#060c19a0");
+  context.save();
+  context.translate(targetX + flash * 12, floor);
+  context.rotate(flash * 0.032);
+  polygon([[-42, 0], [40, 0], [55, -11], [34, -20], [-35, -20], [-51, -11]], "#263957", "#577992");
+  polygon([[-7, -18], [7, -18], [7, -99], [-7, -99]], "#4c6584", "#718eab");
+  polygon([[-45, -93], [45, -93], [61, -109], [61, -185], [43, -201], [-43, -201],
+    [-61, -184], [-61, -109]], flash ? "#47697e" : "#263c59", "#739ab6");
+  polygon(hexagon(0, -147, 36, 0.96), "#101d35", flash ? "#ffddad" : "#4e7c97");
+  polygon(hexagon(0, -147, 22, 0.96), "#243c59", flash ? "#ffe2ac" : "#6ea1b9");
+  polygon(hexagon(0, -147, 10, 0.96), flash ? "#fff0c2" : "#ca8e5b");
+  context.restore();
+  context.fillStyle = "#a8c7d9";
+  context.font = '14px "Microsoft YaHei UI", sans-serif';
+  context.textAlign = "center";
+  context.fillText("训练靶", targetX, 406);
+}
+
+function drawPose(pose, alpha) {
+  context.globalAlpha = alpha;
+  context.drawImage(sprites[pose], -spriteOriginX, -spriteOriginY, spriteWidth, spriteHeight);
+}
+
+function renderActor(clip, time) {
+  const right = clip.keys.findIndex(([at]) => at > time);
+  const index = right === -1 ? clip.keys.length - 1 : right - 1;
+  const a = clip.keys[index];
+  const b = clip.keys[Math.min(index + 1, clip.keys.length - 1)];
+  const amount = a === b ? 0 : smooth(unit((time - a[0]) / (b[0] - a[0])));
+  const x = actorX + mix(a[2], b[2], amount);
+  const y = floor + mix(a[3], b[3], amount);
+  ellipse(x, floor + 4, 58, 10, "#070f20bf");
+  context.save();
+  context.translate(x, y);
+  context.rotate(mix(a[4], b[4], amount));
+  context.scale(mix(a[5], b[5], amount), mix(a[6], b[6], amount));
+  const priorPose = clip.keys[Math.max(0, index - 1)][1];
+  const blendDuration = active === "attack" ? 18 : 32;
+  const blend = priorPose === a[1] ? 1 : unit((time - a[0]) / blendDuration);
+  if (blend < 1) drawPose(priorPose, 1 - blend);
+  drawPose(a[1], blend);
+  context.restore();
+}
+
+function sparks(x, y, amount, color) {
+  context.save();
+  context.globalAlpha = 1 - amount;
+  for (let i = 0; i < 10; i++) {
+    const angle = i * 2.399;
+    const distance = (14 + i * 4) * amount;
+    const startX = x + Math.cos(angle) * distance;
+    const startY = y + Math.sin(angle) * distance;
+    line(startX, startY, startX + Math.cos(angle) * 7, startY + Math.sin(angle) * 7, color, 2);
+  }
+  context.restore();
+}
+
+function renderEffects(time) {
+  if (active === "attack" && time >= 145 && time <= 358) {
+    const amount = unit((time - 145) / 213);
+    const x = mix(438, targetX + 27, smooth(amount));
+    const y = mix(273, 226, amount);
+    context.save();
+    context.globalAlpha = (1 - amount) * .87;
+    polygon([[x - 95, y + 27], [x - 22, y - 22], [x + 25, y - 12], [x - 15, y + 5],
+      [x - 72, y + 43], [x - 113, y + 39]], "#58f4f0");
+    line(x - 85, y + 28, x + 11, y - 13, "#d7ffff", 3);
+    context.restore();
+  }
+  if (active === "attack" && time > 268 && time <= 403) {
+    sparks(targetX, 225, unit((time - 268) / 135), "#fff2c5");
+  }
+  if (active === "guard" && time >= 133 && time <= 725) {
+    const fade = Math.min(unit((time - 133) / 100), unit((725 - time) / 160));
+    context.save();
+    context.globalAlpha = fade;
+    context.lineWidth = 2;
+    polygon(hexagon(376, 274, 48, 1.13), "#188eac44", "#63e9ff");
+    context.lineWidth = 1;
+    for (const x of [357, 378, 399]) {
+      polygon(hexagon(x, 272, 10, 1), null, "#80efff87");
+    }
+    context.restore();
+  }
+  if (active === "skill" && time >= 186 && time <= 810) {
+    const t = time - 186;
+    for (let i = 0; i < 5; i++) {
+      const p = (t - i * 42) / 350;
+      if (p < 0 || p >= 1) continue;
+      const x = mix(410, targetX, p);
+      const y = 255 + Math.sin(p * Math.PI * 2 + i * .58) * (14 + i * 4);
+      context.save();
+      context.translate(x, y);
+      context.rotate(p + i * .4);
+      context.globalAlpha = .9 - .45 * p;
+      polygon([[0, -7], [7, 0], [0, 7], [-7, 0]], i % 2 ? "#aaf481" : "#64f3ef");
+      context.restore();
+    }
+    if (t > 70 && t < 412) {
+      const p = (t - 70) / 342;
+      context.save();
+      context.globalAlpha = (1 - p) * .78;
+      polygon(hexagon(413, 255, 15 + p * 23, 0.83), null, "#aaf481");
+      context.restore();
+    }
+  }
+  if (active === "hurt" && time >= 35 && time <= 232) {
+    sparks(371, 245, unit((time - 35) / 197), "#ffae9c");
+  }
+}
+
+function render(time) {
+  const clip = clips[active];
+  context.drawImage(backdrop, 0, 0);
+  const targetHit = effects.checked && active === "attack" && time >= 268 && time <= 403;
+  renderTarget(targetHit ? 1 - (time - 268) / 135 : 0);
+  renderActor(clip, time);
+  if (effects.checked) renderEffects(time);
+  progress.value = time / clip.duration;
+  const readout = active === "idle" ? "2.40 秒循环"
+    : active === "defeat" && time >= clip.duration ? "保持战败姿势"
+    : (clip.duration / 1000).toFixed(2) + " 秒";
+  if (timing.textContent !== readout) timing.textContent = readout;
+}
+
+function tick(timestamp) {
+  if (previousTick === null) previousTick = timestamp;
+  elapsed += Math.min(50, timestamp - previousTick) * (slow.checked ? .5 : 1);
+  previousTick = timestamp;
+  const { duration } = clips[active];
+  if (active === "idle") {
+    elapsed %= duration;
+  } else if (active === "defeat") {
+    elapsed = Math.min(duration, elapsed);
+  } else if (elapsed >= duration) {
+    play("idle");
+  }
+  render(elapsed);
+  requestAnimationFrame(tick);
+}
+
+function loadPose([name, file]) {
+  return new Promise((resolve, reject) => {
+    const sprite = new Image();
+    sprite.onload = () => { sprites[name] = sprite; resolve(); };
+    sprite.onerror = () => reject(new Error("找不到动作贴图 sprites/" + file));
+    sprite.src = "sprites/" + file;
+  });
+}
+
+Promise.all(Object.entries(poseFiles).map(loadPose))
+  .then(() => {
+    ready = true;
+    document.body.dataset.ready = "true";
+    play("idle");
+    requestAnimationFrame(tick);
+  })
+  .catch((error) => {
+    status.textContent = "素材加载失败";
+    const message = document.getElementById("error");
+    message.textContent = error.message;
+    message.hidden = false;
+  });
+</script>
+</body>
+</html>

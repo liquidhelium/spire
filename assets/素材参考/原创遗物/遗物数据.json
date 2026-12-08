@@ -1,0 +1,123 @@
+{
+  "statusRef": {
+    "strength": "算力",
+    "poison": "幻觉",
+    "block": "护盾",
+    "exhaust": "量化（消耗）"
+  },
+  "starterRelics": {
+    "大肥鱼": "auto_backup",
+    "小肥鱼": "preload_cache"
+  },
+  "rewardPool": [
+    "bastion_host",
+    "turbo_fan",
+    "malicious_payload_chip",
+    "ups_backup_power"
+  ],
+  "settlementRules": {
+    "sameTimingOrder": "同一触发时机存在多个遗物时，严格按遗物栏从左到右（装备先后顺序）依次结算，并逐条写入战斗日志。",
+    "onBattleStart": "先初始化战斗状态，再依次触发战斗开始遗物（如前置堡垒机加盾、预加载缓存增加首回合抽牌数），最后执行首回合抽牌。",
+    "onTurnStart": "1) 护盾清零判定（若已激活能力『本地私有化』则跳过）；2) 触发回合开始类能力（『深度思考』加【算力】、『持续微调』加【幻觉】并联动『恶意载荷芯片』）；3) 恢复能量与抽牌；4) 重置『涡轮散热扇』本回合攻击牌计数为 0。",
+    "onCardPlayed": "1) 校验合法性并扣能量；2) 执行卡牌效果（施加【幻觉】时即时触发『恶意载荷芯片』；发生量化时即时触发『KV 缓存复用』）；3) 卡牌主体结算完毕后，触发出牌类遗物（『涡轮散热扇』攻击计数 +1，达 3 时获得 4 护盾并清零）。",
+    "onTurnEnd": "1) 按装备顺序触发回合结束类遗物（『UPS备用电源』仅在此时当前护盾为 0 时触发 +6 护盾）；2) 弃置剩余手牌；3) 进入敌方回合（敌方回合开始先结算【幻觉】穿盾扣血并层数 -1，再执行意图）。",
+    "onBattleEnd": "确认全部敌人阵亡且己方存活后，按装备顺序触发战斗结束类遗物（『自动备份』回复 6 点生命，不超过最大生命值），随后进入战后选牌奖励。"
+  },
+  "relics": [
+    {
+      "id": "auto_backup",
+      "name": "自动备份",
+      "pool": "大肥鱼",
+      "rarity": "初始",
+      "icon": "自动备份.png",
+      "trigger": "on_battle_end",
+      "triggerLabel": "战斗结束",
+      "hasCounter": false,
+      "effect": "每场战斗结束时，回复 6 点生命",
+      "params": {
+        "heal": 6
+      },
+      "synergyNotes": "大肥鱼初始遗物，提供单机整章冒险多场连战的稳定续航，支持大肥鱼前期硬吃少量伤害换取『深度思考』启动或高费『物理拔线』爆发。"
+    },
+    {
+      "id": "preload_cache",
+      "name": "预加载缓存",
+      "pool": "小肥鱼",
+      "rarity": "初始",
+      "icon": "预加载缓存.png",
+      "trigger": "on_battle_start",
+      "triggerLabel": "战斗开始",
+      "hasCounter": false,
+      "effect": "每场战斗第 1 回合开始时，额外抽 2 张牌",
+      "params": {
+        "extraDrawTurn1": 2
+      },
+      "synergyNotes": "小肥鱼初始遗物，首回合 7 张起手牌，大幅提高第 1 回合摸到『数据投毒』『开源盛世』『持续微调』『浅层思考』的概率，迅速铺开【幻觉】节奏。"
+    },
+    {
+      "id": "bastion_host",
+      "name": "前置堡垒机",
+      "pool": "共用",
+      "rarity": "普通",
+      "icon": "前置堡垒机.png",
+      "trigger": "on_battle_start",
+      "triggerLabel": "战斗开始",
+      "hasCounter": false,
+      "effect": "每场战斗开始时，获得 7 点护盾",
+      "params": {
+        "block": 7
+      },
+      "synergyNotes": "开局自带 7 盾，第 1 回合即可直接联动大肥鱼的『算力反冲』（直接打出 7 点伤害）、『多机冗余』（护盾翻倍至 14）以及『本地私有化』。"
+    },
+    {
+      "id": "turbo_fan",
+      "name": "涡轮散热扇",
+      "pool": "共用",
+      "rarity": "罕见",
+      "icon": "涡轮散热扇.png",
+      "trigger": "on_card_played",
+      "triggerLabel": "出牌时",
+      "hasCounter": true,
+      "counterReset": "on_turn_start",
+      "effect": "每回合每打出 3 张攻击牌，获得 4 点护盾",
+      "params": {
+        "cardType": "攻击",
+        "threshold": 3,
+        "block": 4
+      },
+      "synergyNotes": "与 0 费攻击牌『零元蒸馏』『幻觉诱导』以及低费攻击『Token 冲击』『MoE 稀疏激活』『注意力检索』『数据投毒』高度联动，攻防一体；HUD 角标实时显示 0/1/2。"
+    },
+    {
+      "id": "malicious_payload_chip",
+      "name": "恶意载荷芯片",
+      "pool": "共用",
+      "rarity": "罕见",
+      "icon": "恶意载荷芯片.png",
+      "trigger": "on_apply_poison",
+      "triggerLabel": "施加【幻觉】时",
+      "hasCounter": false,
+      "effect": "每当你通过卡牌或能力施加【幻觉】时，额外多施加 1 层【幻觉】（倍增效果不额外触发）",
+      "params": {
+        "bonusPoison": 1,
+        "excludeMultiply": true
+      },
+      "synergyNotes": "小肥鱼毒流核心联动遗物：『数据投毒』3→4 层、『开源盛世』全体 4→5 层、『持续微调』每回合全体 2→3 层、『权重泄露』6→7 层；配合『开源裂变』翻倍收益极高。"
+    },
+    {
+      "id": "ups_backup_power",
+      "name": "UPS备用电源",
+      "pool": "共用",
+      "rarity": "普通",
+      "icon": "UPS备用电源.png",
+      "trigger": "on_turn_end",
+      "triggerLabel": "回合结束",
+      "hasCounter": false,
+      "effect": "回合结束时，如果你没有任何护盾，获得 6 点护盾",
+      "params": {
+        "requiredBlock": 0,
+        "block": 6
+      },
+      "synergyNotes": "鼓励全攻爆发回合（如 3 费砸『物理拔线』、X 费砸『并发洪流』或首回合全力铺【幻觉】）以 0 盾收尾白嫖 6 盾；注意若本回合触发了『涡轮散热扇』『KV 缓存复用』或打出『浅层思考』已拥有护盾，则不会触发。"
+    }
+  ]
+}
