@@ -1,0 +1,535 @@
+{
+  "statusNames": {
+    "strength": "算力",
+    "poison": "幻觉",
+    "block": "护盾",
+    "vulnerable": "易伤",
+    "weak": "虚弱",
+    "exhaust": "量化（消耗）"
+  },
+  "starterDecks": {
+    "大肥鱼": [
+      {
+        "id": "token_strike",
+        "count": 4
+      },
+      {
+        "id": "firewall",
+        "count": 4
+      },
+      {
+        "id": "shallow_thinking",
+        "count": 1
+      },
+      {
+        "id": "prompt_jailbreak",
+        "count": 1
+      }
+    ],
+    "小肥鱼": [
+      {
+        "id": "token_strike",
+        "count": 4
+      },
+      {
+        "id": "firewall",
+        "count": 4
+      },
+      {
+        "id": "shallow_thinking",
+        "count": 1
+      },
+      {
+        "id": "data_poisoning",
+        "count": 1
+      }
+    ]
+  },
+  "rewardPools": {
+    "大肥鱼": [
+      "moe_sparse_activation",
+      "zero_cost_distillation",
+      "compute_recoil",
+      "deep_thinking",
+      "reasoning_burst",
+      "reverse_proxy",
+      "machine_redundancy",
+      "physical_disconnect",
+      "on_premise",
+      "hallucination_induction",
+      "elastic_scaling",
+      "quantized_compression",
+      "hot_patch",
+      "concurrency_flood",
+      "kv_cache_reuse",
+      "api_limit_break"
+    ],
+    "小肥鱼": [
+      "attention_retrieval",
+      "context_rollback",
+      "data_poisoning",
+      "closed_source_collapse",
+      "open_source_prosperity",
+      "open_source_fission",
+      "continuous_finetuning",
+      "weight_leak",
+      "hallucination_induction",
+      "elastic_scaling",
+      "quantized_compression",
+      "hot_patch",
+      "concurrency_flood",
+      "kv_cache_reuse",
+      "api_limit_break"
+    ]
+  },
+  "cards": [
+    {
+      "id": "prompt_jailbreak",
+      "name": "提示词越狱",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "初始",
+      "art": "插画/提示词越狱.png",
+      "basic": {
+        "cost": 2,
+        "text": "造成 8 点伤害，施加 2 层易伤"
+      },
+      "upgrade": {
+        "cost": 2,
+        "text": "造成 10 点伤害，施加 3 层易伤"
+      }
+    },
+    {
+      "id": "moe_sparse_activation",
+      "name": "MoE 稀疏激活",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "普通",
+      "art": "插画/MoE 稀疏激活.png",
+      "basic": {
+        "cost": 1,
+        "text": "连续攻击 2 次，每次造成 4 点伤害"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "连续攻击 3 次，每次造成 4 点伤害"
+      }
+    },
+    {
+      "id": "zero_cost_distillation",
+      "name": "零元蒸馏",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "普通",
+      "art": "插画/零元蒸馏.png",
+      "basic": {
+        "cost": 0,
+        "text": "造成 5 点伤害，将本牌的复制加入弃牌堆"
+      },
+      "upgrade": {
+        "cost": 0,
+        "text": "造成 7 点伤害，将本牌的复制加入弃牌堆"
+      }
+    },
+    {
+      "id": "compute_recoil",
+      "name": "算力反冲",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "普通",
+      "art": "插画/算力反冲.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成等同于当前护盾值的伤害"
+      },
+      "upgrade": {
+        "cost": 0,
+        "text": "造成等同于当前护盾值的伤害"
+      }
+    },
+    {
+      "id": "deep_thinking",
+      "name": "深度思考",
+      "type": "能力",
+      "pool": "大肥鱼",
+      "rarity": "罕见",
+      "art": "插画/深度思考.png",
+      "basic": {
+        "cost": 1,
+        "text": "每回合开始时，获得 1 点【算力】"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "立即获得 1 点【算力】；每回合开始时，获得 1 点【算力】"
+      }
+    },
+    {
+      "id": "reasoning_burst",
+      "name": "思维链爆发",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "罕见",
+      "art": "插画/思维链爆发.png",
+      "basic": {
+        "cost": 2,
+        "text": "造成 10 点伤害，本牌受 3 倍【算力】加成"
+      },
+      "upgrade": {
+        "cost": 2,
+        "text": "造成 12 点伤害，本牌受 5 倍【算力】加成"
+      }
+    },
+    {
+      "id": "reverse_proxy",
+      "name": "反向代理",
+      "type": "技能",
+      "pool": "大肥鱼",
+      "rarity": "罕见",
+      "art": "插画/反向代理.png",
+      "basic": {
+        "cost": 2,
+        "text": "获得 12 点护盾，本回合每次受到攻击反弹 4 点伤害"
+      },
+      "upgrade": {
+        "cost": 2,
+        "text": "获得 16 点护盾，本回合每次受到攻击反弹 6 点伤害"
+      }
+    },
+    {
+      "id": "machine_redundancy",
+      "name": "多机冗余",
+      "type": "技能",
+      "pool": "大肥鱼",
+      "rarity": "罕见",
+      "art": "插画/多机冗余.png",
+      "basic": {
+        "cost": 2,
+        "text": "使你当前的护盾值翻倍"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "使你当前的护盾值翻倍"
+      }
+    },
+    {
+      "id": "physical_disconnect",
+      "name": "物理拔线",
+      "type": "攻击",
+      "pool": "大肥鱼",
+      "rarity": "稀有",
+      "art": "插画/物理拔线.png",
+      "basic": {
+        "cost": 3,
+        "text": "造成 36 点伤害，施加 2 层虚弱，量化这张牌"
+      },
+      "upgrade": {
+        "cost": 3,
+        "text": "造成 45 点伤害，施加 3 层虚弱，量化这张牌"
+      }
+    },
+    {
+      "id": "on_premise",
+      "name": "本地私有化",
+      "type": "能力",
+      "pool": "大肥鱼",
+      "rarity": "稀有",
+      "art": "插画/本地私有化.png",
+      "basic": {
+        "cost": 3,
+        "text": "回合开始时，你的护盾不再清零"
+      },
+      "upgrade": {
+        "cost": 2,
+        "text": "回合开始时，你的护盾不再清零"
+      }
+    },
+    {
+      "id": "attention_retrieval",
+      "name": "注意力检索",
+      "type": "攻击",
+      "pool": "小肥鱼",
+      "rarity": "普通",
+      "art": "插画/注意力检索.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成 8 点伤害，抽 1 张牌"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "造成 10 点伤害，抽 1 张牌"
+      }
+    },
+    {
+      "id": "context_rollback",
+      "name": "上下文回溯",
+      "type": "攻击",
+      "pool": "小肥鱼",
+      "rarity": "普通",
+      "art": "插画/上下文回溯.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成 9 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "造成 12 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶"
+      }
+    },
+    {
+      "id": "data_poisoning",
+      "name": "数据投毒",
+      "type": "攻击",
+      "pool": "小肥鱼",
+      "rarity": "普通",
+      "art": "插画/数据投毒.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成 5 点伤害，施加 3 层【幻觉】"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "造成 7 点伤害，施加 4 层【幻觉】"
+      }
+    },
+    {
+      "id": "closed_source_collapse",
+      "name": "闭源崩塌",
+      "type": "攻击",
+      "pool": "小肥鱼",
+      "rarity": "普通",
+      "art": "插画/闭源崩塌.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成 7 点伤害；若目标带有【幻觉】，再造成 7 点伤害"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "造成 10 点伤害；若目标带有【幻觉】，再造成 10 点伤害"
+      }
+    },
+    {
+      "id": "open_source_prosperity",
+      "name": "开源盛世",
+      "type": "技能",
+      "pool": "小肥鱼",
+      "rarity": "普通",
+      "art": "插画/开源盛世.png",
+      "basic": {
+        "cost": 1,
+        "text": "对所有敌人施加 4 层【幻觉】"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "对所有敌人施加 6 层【幻觉】"
+      }
+    },
+    {
+      "id": "open_source_fission",
+      "name": "开源裂变",
+      "type": "技能",
+      "pool": "小肥鱼",
+      "rarity": "罕见",
+      "art": "插画/开源裂变.png",
+      "basic": {
+        "cost": 1,
+        "text": "使目标【幻觉】层数翻倍，量化这张牌"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "使目标【幻觉】层数变为 3 倍，量化这张牌"
+      }
+    },
+    {
+      "id": "continuous_finetuning",
+      "name": "持续微调",
+      "type": "能力",
+      "pool": "小肥鱼",
+      "rarity": "罕见",
+      "art": "插画/持续微调.png",
+      "basic": {
+        "cost": 1,
+        "text": "每回合开始时，对所有敌人施加 2 层【幻觉】"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "每回合开始时，对所有敌人施加 3 层【幻觉】"
+      }
+    },
+    {
+      "id": "weight_leak",
+      "name": "权重泄露",
+      "type": "技能",
+      "pool": "小肥鱼",
+      "rarity": "稀有",
+      "art": "插画/权重泄露.png",
+      "basic": {
+        "cost": 2,
+        "text": "施加 6 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害"
+      },
+      "upgrade": {
+        "cost": 2,
+        "text": "施加 9 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害"
+      }
+    },
+    {
+      "id": "token_strike",
+      "name": "Token 冲击",
+      "type": "攻击",
+      "pool": "共用",
+      "rarity": "初始",
+      "art": "插画/Token 冲击.png",
+      "basic": {
+        "cost": 1,
+        "text": "造成 6 点伤害"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "造成 9 点伤害"
+      }
+    },
+    {
+      "id": "firewall",
+      "name": "防火墙",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "初始",
+      "art": "插画/防火墙.png",
+      "basic": {
+        "cost": 1,
+        "text": "获得 5 点护盾"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "获得 8 点护盾"
+      }
+    },
+    {
+      "id": "shallow_thinking",
+      "name": "浅层思考",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "初始",
+      "art": "插画/浅层思考.png",
+      "basic": {
+        "cost": 0,
+        "text": "获得 3 点护盾，抽 1 张牌"
+      },
+      "upgrade": {
+        "cost": 0,
+        "text": "获得 5 点护盾，抽 1 张牌"
+      }
+    },
+    {
+      "id": "hallucination_induction",
+      "name": "幻觉诱导",
+      "type": "攻击",
+      "pool": "共用",
+      "rarity": "普通",
+      "art": "插画/幻觉诱导.png",
+      "basic": {
+        "cost": 0,
+        "text": "造成 4 点伤害，施加 1 层虚弱"
+      },
+      "upgrade": {
+        "cost": 0,
+        "text": "造成 5 点伤害，施加 2 层虚弱"
+      }
+    },
+    {
+      "id": "elastic_scaling",
+      "name": "弹性扩容",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "普通",
+      "art": "插画/弹性扩容.png",
+      "basic": {
+        "cost": 1,
+        "text": "获得 6 点护盾，抽 1 张牌"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "获得 9 点护盾，抽 1 张牌"
+      }
+    },
+    {
+      "id": "quantized_compression",
+      "name": "量化压缩",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "普通",
+      "art": "插画/量化压缩.png",
+      "basic": {
+        "cost": 1,
+        "text": "获得 7 点护盾，自选量化 1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "获得 10 点护盾，自选量化 1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌"
+      }
+    },
+    {
+      "id": "hot_patch",
+      "name": "热补丁",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "普通",
+      "art": "插画/热补丁.png",
+      "basic": {
+        "cost": 1,
+        "text": "获得 5 点护盾，选 1 张手牌升级（持续至本场战斗结束）"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "获得 5 点护盾，使全部手牌升级（持续至本场战斗结束）"
+      }
+    },
+    {
+      "id": "concurrency_flood",
+      "name": "并发洪流",
+      "type": "攻击",
+      "pool": "共用",
+      "rarity": "罕见",
+      "art": "插画/并发洪流.png",
+      "basic": {
+        "cost": "X",
+        "text": "消耗全部能量，对所有敌人造成 5×X 点伤害"
+      },
+      "upgrade": {
+        "cost": "X",
+        "text": "消耗全部能量，对所有敌人造成 8×X 点伤害"
+      }
+    },
+    {
+      "id": "kv_cache_reuse",
+      "name": "KV 缓存复用",
+      "type": "能力",
+      "pool": "共用",
+      "rarity": "罕见",
+      "art": "插画/KV 缓存复用.png",
+      "basic": {
+        "cost": 1,
+        "text": "每当你量化 1 张牌时，获得 4 点护盾"
+      },
+      "upgrade": {
+        "cost": 1,
+        "text": "每当你量化 1 张牌时，获得 6 点护盾"
+      }
+    },
+    {
+      "id": "api_limit_break",
+      "name": "API 破限",
+      "type": "技能",
+      "pool": "共用",
+      "rarity": "稀有",
+      "art": "插画/API 破限.png",
+      "basic": {
+        "cost": 0,
+        "text": "获得 1 点能量，抽 2 张牌，量化这张牌"
+      },
+      "upgrade": {
+        "cost": 0,
+        "text": "获得 2 点能量，抽 2 张牌，量化这张牌"
+      }
+    }
+  ]
+}
