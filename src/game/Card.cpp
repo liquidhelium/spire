@@ -1,7 +1,7 @@
-#include "game/Card.hpp"
+#include "spire/game/battle/Card.hpp"
 
-#include "game/Action.hpp"
-#include "game/BattleEngine.hpp"
+#include "spire/game/battle/Action.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
 
 #include <sstream>
 #include <algorithm>

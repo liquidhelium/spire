@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/DemoBattle.hpp"
+#include "spire/game/battle/DemoBattle.hpp"
 
 #include "2d/CCScene.h"
 

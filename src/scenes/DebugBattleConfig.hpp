@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/Adventure.hpp"
+#include "spire/game/run/Adventure.hpp"
 
 #include <algorithm>
 

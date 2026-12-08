@@ -1,8 +1,6 @@
 #include "scenes/CharacterSelectScene.hpp"
 
-#include "game/Adventure.hpp"
-#include "scenes/BattleDebugScene.hpp"
-#include "scenes/MapScene.hpp"
+#include "scenes/GameSessionScene.hpp"
 #include "scenes/DeckBuilderScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
 
@@ -64,24 +62,38 @@ MenuItemSprite* makeRectButton(Size size, Color4F normalFill, Color4F selectedFi
 
 } // namespace
 
-Scene* createOpeningScene(const DebugBattleConfig& config) {
-    if (config.mode == BattleMode::Coop) return BattleDebugScene::create(config);
-    game::AdventureConfig adventure;
-    adventure.character = config.characters.front();
-    adventure.seed = config.seed;
-    if (config.hasCustomDeck(0)) adventure.customStarterDeckIds = config.customDecks.front();
-    return MapScene::create(std::make_shared<game::AdventureRun>(std::move(adventure)));
+Scene* createOpeningScene(const DebugBattleConfig& config, const session::SessionFactory& sessions) {
+    if (!sessions) return nullptr;
+    auto session=sessions();
+    if (!session) return nullptr;
+    if(config.mode==BattleMode::Coop){
+        std::array<session::PlayerSetupView,2> players;
+        game::CardRegistry registry=game::CardRegistry::createOfficialRegistry();
+        for(std::size_t i=0;i<players.size();++i){
+            players[i].id=static_cast<game::ActorId>(i+1);
+            players[i].name="P"+std::to_string(i+1)+" "+std::string(game::toDisplayName(config.characters[i]));
+            players[i].character=config.characters[i];
+            players[i].maxHp=game::characterMaxHp(config.characters[i]);
+            players[i].deckIds=config.startingDeck(i,registry);
+        }
+        session->submit({1,0,"setup",1},session::StartCoopBattle{players,config.seed});
+    }else{
+        std::optional<std::vector<std::string>> deck;
+        if(config.hasCustomDeck(0))deck=config.customDecks.front();
+        session->submit({1,0,"setup",1},session::StartAdventure{config.characters.front(),config.seed,std::move(deck)});
+    }
+    return GameSessionScene::create(std::move(session), sessions);
 }
 
-CharacterSelectScene* CharacterSelectScene::create(BattleMode mode) {
+CharacterSelectScene* CharacterSelectScene::create(BattleMode mode, session::SessionFactory sessions) {
     DebugBattleConfig config;
     config.mode = mode;
-    return create(std::move(config));
+    return create(std::move(config), std::move(sessions));
 }
 
-CharacterSelectScene* CharacterSelectScene::create(DebugBattleConfig config) {
+CharacterSelectScene* CharacterSelectScene::create(DebugBattleConfig config, session::SessionFactory sessions) {
     auto* scene = new (std::nothrow) CharacterSelectScene();
-    if (scene && scene->initWithConfig(std::move(config))) {
+    if (scene && scene->initWithConfig(std::move(config), std::move(sessions))) {
         scene->autorelease();
         return scene;
     }
@@ -89,11 +101,12 @@ CharacterSelectScene* CharacterSelectScene::create(DebugBattleConfig config) {
     return nullptr;
 }
 
-bool CharacterSelectScene::initWithConfig(DebugBattleConfig config) {
-    if (!Scene::init()) {
+bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::SessionFactory sessions) {
+    if (!Scene::init() || !sessions) {
         return false;
     }
     config_ = std::move(config);
+    sessions_ = std::move(sessions);
     config_.normalizePlayerSlots();
 
     background_ = LayerColor::create({18, 22, 34, 255});
@@ -207,7 +220,7 @@ void CharacterSelectScene::refresh() {
     const auto neutral = Color4F{0.18f, 0.22f, 0.32f, 1};
     const float editY = coop ? 158.0f : 220.0f;
     control("自选开局卡牌", coop ? 227.0f : 412.0f, editY, 286, {0.10f, 0.39f, 0.39f, 1}, [this](Ref*) {
-        scheduleRefresh([this] { return DeckBuilderScene::create(config_); });
+        scheduleRefresh([this] { return DeckBuilderScene::create(config_, sessions_); });
     });
     if (coop) {
         control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", 580, editY, 350, neutral, [this](Ref*) {
@@ -223,10 +236,10 @@ void CharacterSelectScene::refresh() {
         scheduleRefresh();
     });
     control("返回", 396, 73, 240, neutral, [this](Ref*) {
-        scheduleRefresh([] { return ModeSelectScene::create(); });
+        scheduleRefresh([this] { return ModeSelectScene::create(sessions_); });
     });
     control(coop ? "进入双人调试" : "开始冒险", 736, 73, 300, {0.18f, 0.44f, 0.28f, 1}, [this](Ref*) {
-        scheduleRefresh([this] { return createOpeningScene(config_); });
+        scheduleRefresh([this] { return createOpeningScene(config_, sessions_); });
     });
 }
 

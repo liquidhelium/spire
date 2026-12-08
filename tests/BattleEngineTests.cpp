@@ -1,10 +1,10 @@
-#include "game/Action.hpp"
-#include "game/Adventure.hpp"
+#include "spire/game/battle/Action.hpp"
+#include "spire/game/run/Adventure.hpp"
 #include "scenes/DebugBattleConfig.hpp"
-#include "game/BattleEngine.hpp"
-#include "game/BattleEvent.hpp"
-#include "game/Card.hpp"
-#include "game/Combatant.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
+#include "spire/game/battle/BattleEvent.hpp"
+#include "spire/game/battle/Card.hpp"
+#include "spire/game/battle/Combatant.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -2403,6 +2403,8 @@ void testCustomDeckFallbacksAndCoopSlots() {
 
 } // namespace
 
+void runSessionTests();
+
 int main() {
     struct TestCase {
         const char* name;
@@ -2452,7 +2454,7 @@ int main() {
     };
 
     int passed = 0;
-    const int total = static_cast<int>(sizeof(cases) / sizeof(cases[0]));
+    const int total = static_cast<int>(sizeof(cases) / sizeof(cases[0])) + 3;
     for (const auto& test : cases) {
         try {
             test.fn();
@@ -2461,6 +2463,13 @@ int main() {
         } catch (const std::exception& ex) {
             std::cerr << "[FAIL] " << test.name << ": " << ex.what() << std::endl;
         }
+    }
+
+    try {
+        runSessionTests();
+        passed += 3;
+    } catch (const std::exception& ex) {
+        std::cerr << "[FAIL] session integration: " << ex.what() << std::endl;
     }
 
     std::cout << "Summary: " << passed << "/" << total << " tests passed.\n";

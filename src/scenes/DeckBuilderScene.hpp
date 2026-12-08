@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scenes/DebugBattleConfig.hpp"
+#include "spire/session/SessionFactory.hpp"
 #include "2d/CCScene.h"
 
 #include <functional>
@@ -11,10 +12,10 @@ namespace spire {
 
 class DeckBuilderScene final : public cocos2d::Scene {
 public:
-    static DeckBuilderScene* create(DebugBattleConfig config);
+    static DeckBuilderScene* create(DebugBattleConfig config, session::SessionFactory sessions);
 
 private:
-    bool initWithConfig(DebugBattleConfig config);
+    bool initWithConfig(DebugBattleConfig config, session::SessionFactory sessions);
     void onEnter() override;
     void layout();
     void refresh();
@@ -24,6 +25,7 @@ private:
     [[nodiscard]] DebugBattleConfig exportConfig() const;
 
     DebugBattleConfig config_;
+    session::SessionFactory sessions_;
     game::CardRegistry registry_;
     struct Draft {
         std::vector<std::string> cards;

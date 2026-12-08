@@ -51,6 +51,14 @@ Vec2 cursorPosition(Event* event) {
 
 } // namespace
 
+MainMenuScene* MainMenuScene::create(session::SessionFactory sessions) {
+    auto* scene = new (std::nothrow) MainMenuScene();
+    if (scene) scene->sessions_ = std::move(sessions);
+    if (scene && scene->sessions_ && scene->init()) { scene->autorelease(); return scene; }
+    delete scene;
+    return nullptr;
+}
+
 bool MainMenuScene::init() {
     using namespace cocos2d;
     if (!Scene::init()) {
@@ -103,7 +111,7 @@ bool MainMenuScene::init() {
             if (pressed_ >= 0 && pressed_ == hovered_) {
                 clicked_ = pressed_;
                 if (clicked_ == 0) {
-                    if (auto* next = ModeSelectScene::create()) {
+                    if (auto* next = ModeSelectScene::create(sessions_)) {
                         Director::getInstance()->replaceScene(next);
                         return;
                     }

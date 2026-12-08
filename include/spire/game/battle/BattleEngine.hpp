@@ -1,10 +1,10 @@
 #pragma once
 
-#include "game/Action.hpp"
-#include "game/BattleEvent.hpp"
-#include "game/Card.hpp"
-#include "game/Combatant.hpp"
-#include "game/Types.hpp"
+#include "spire/game/battle/Action.hpp"
+#include "spire/game/battle/BattleEvent.hpp"
+#include "spire/game/battle/Card.hpp"
+#include "spire/game/battle/Combatant.hpp"
+#include "spire/game/battle/Types.hpp"
 
 #include <cstdint>
 #include <list>

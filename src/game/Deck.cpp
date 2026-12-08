@@ -1,4 +1,4 @@
-#include "game/Deck.hpp"
+#include "spire/game/battle/Deck.hpp"
 
 #include <cstdint>
 #include <utility>

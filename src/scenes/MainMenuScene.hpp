@@ -1,5 +1,6 @@
 #pragma once
 
+#include "spire/session/SessionFactory.hpp"
 #include "2d/CCScene.h"
 
 #include <array>
@@ -15,7 +16,7 @@ class MainMenuDecorations;
 
 class MainMenuScene final : public cocos2d::Scene {
 public:
-    CREATE_FUNC(MainMenuScene);
+    static MainMenuScene* create(session::SessionFactory);
     bool init() override;
 
     static constexpr const char* cursorLeftWindow = "spire.cursorLeftWindow";
@@ -29,6 +30,7 @@ private:
     void updateMenuColors();
     [[nodiscard]] int itemAt(cocos2d::Vec2 position) const;
 
+    session::SessionFactory sessions_;
     cocos2d::LayerGradient* background_ = nullptr;
     MainMenuDecorations* decor_ = nullptr;
     cocos2d::Sprite* title_ = nullptr;

@@ -1,6 +1,6 @@
-#include "game/BattleEvent.hpp"
+#include "spire/game/battle/BattleEvent.hpp"
 
-#include "game/BattleEngine.hpp"
+#include "spire/game/battle/BattleEngine.hpp"
 
 #include <algorithm>
 #include <sstream>
