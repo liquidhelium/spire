@@ -193,7 +193,12 @@ void HandView::updateTargetLine() {
     targetLine_->drawSegment(start, vertical, lineRadius, blue);
     targetLine_->drawSegment(vertical, diagonal, lineRadius, blue);
     targetLine_->drawSegment(diagonal, end, lineRadius, blue);
-    targetLine_->drawCircle(center, circleRadius, 0, 32, false, blue);
+    for (int segment = 0; segment < 32; ++segment) {
+        const float from = static_cast<float>(segment) * 6.2831853f / 32.0f;
+        const float to = static_cast<float>(segment + 1) * 6.2831853f / 32.0f;
+        targetLine_->drawSegment(center + Vec2{std::cos(from), std::sin(from)} * circleRadius,
+            center + Vec2{std::cos(to), std::sin(to)} * circleRadius, lineRadius, blue);
+    }
 }
 void HandView::toggleCard(game::CardInstanceId uid) {
     if (selectedCardId_ == uid) { selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; }
