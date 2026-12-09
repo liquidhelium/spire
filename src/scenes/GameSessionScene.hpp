@@ -36,6 +36,7 @@ private:
     void animateCardEffect(const session::CardView&, const std::unordered_map<game::ActorId, int>& previousHp);
     [[nodiscard]] std::optional<game::ActorId> resolveDropTarget(cocos2d::Vec2, game::TargetType) const;
     [[nodiscard]] cocos2d::Vec2 targetPosition(std::optional<game::ActorId>) const;
+    void updateTargetGlow();
 
     std::shared_ptr<session::IGameSession> session_;
     session::SessionFactory sessions_;
@@ -49,6 +50,8 @@ private:
     cocos2d::Node* root_ = nullptr;
     cocos2d::Node* content_ = nullptr;
     HandView* hand_ = nullptr;
+    cocos2d::Node* targetGlow_ = nullptr;
+    game::ActorId glowTargetId_ = game::kInvalidActorId;
     std::unordered_map<game::ActorId, cocos2d::MenuItem*> enemyItems_;
     std::unordered_map<game::ActorId, cocos2d::Sprite*> actorSprites_;
 };

@@ -110,6 +110,7 @@ void GameSessionScene::update(float) {
     bool changed = false;
     for (const auto& update : session_->drainUpdates()) { snapshot_ = update.snapshot; changed = true; }
     if (changed) refresh();
+    updateTargetGlow();
 }
 void GameSessionScene::submit(session::Request request) {
     if (submitting_) return;
@@ -144,6 +145,32 @@ Vec2 GameSessionScene::targetPosition(std::optional<game::ActorId> target) const
     return {kWidth / 2, 470};
 }
 
+void GameSessionScene::updateTargetGlow() {
+    const auto selected = hand_->selectedTarget();
+    const auto id = selected.value_or(game::kInvalidActorId);
+    if (id == glowTargetId_ && (id == game::kInvalidActorId || targetGlow_)) {
+        if (targetGlow_) { const auto actor = actorSprites_.find(id); if (actor != actorSprites_.end()) targetGlow_->setPosition(actor->second->getPosition()); }
+        return;
+    }
+    if (targetGlow_) targetGlow_->removeFromParent();
+    targetGlow_ = nullptr; glowTargetId_ = id;
+    if (id == game::kInvalidActorId) return;
+    const auto actor = actorSprites_.find(id);
+    if (actor == actorSprites_.end()) return;
+    auto* glow = Node::create(); glow->setPosition(actor->second->getPosition()); content_->addChild(glow, 0); targetGlow_ = glow;
+    actor->second->setLocalZOrder(1);
+    for (const auto& [distance, opacity] : {std::pair<float, int>{3.0f, 150}, {6.0f, 60}}) {
+        for (int direction = 0; direction < 8; ++direction) {
+            const float angle = static_cast<float>(direction) * 3.14159265f / 4.0f;
+            auto* halo = Sprite::createWithTexture(actor->second->getTexture());
+            halo->setTextureRect(actor->second->getTextureRect()); halo->setColor({255, 215, 70});
+            halo->setPosition({std::cos(angle) * distance, std::sin(angle) * distance});
+            halo->setOpacity(static_cast<GLubyte>(opacity)); halo->setBlendFunc(BlendFunc::ALPHA_PREMULTIPLIED);
+            halo->setScale(actor->second->getScale()); glow->addChild(halo);
+        }
+    }
+}
+
 void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game::ActorId> target) {
     std::unordered_map<game::ActorId, int> previousHp;
     for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) previousHp[snapshot_.battlePlayers[i].id] = snapshot_.hp[i];
@@ -175,6 +202,7 @@ void GameSessionScene::animateCardEffect(const CardView& card, const std::unorde
 
 void GameSessionScene::refresh() {
     snapshot_ = session_->snapshot(); content_->removeAllChildren(); enemyItems_.clear(); actorSprites_.clear();
+    targetGlow_ = nullptr; glowTargetId_ = game::kInvalidActorId;
     root_->removeChildByName("screen-art"); root_->removeChildByName("screen-shade");
     std::string background = "backgrounds/bg_ui_command.png";
     if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";

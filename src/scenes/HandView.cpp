@@ -178,11 +178,17 @@ void HandView::updateTargetLine() {
         else { selectedTargetId_ = game::kInvalidActorId; return; }
     }
     if (selectedTargetId_ == game::kInvalidActorId || !targetPosition_) return;
-    const Vec2 start = card->node->getPosition() + Vec2{0, 90};
+    const Vec2 start = pointer_;
     const Vec2 end = targetPosition_(selectedTargetId_);
-    const bool friendly = card->card.target != game::TargetType::SingleEnemy;
-    targetLine_->drawLine(start, end, friendly ? Color4F{0.25f, 0.85f, 0.72f, 0.9f} : Color4F{0.95f, 0.35f, 0.22f, 0.9f});
-    targetLine_->drawCircle(end, 14, 0, 24, false, friendly ? Color4F{0.4f, 1.0f, 0.82f, 1} : Color4F{1.0f, 0.58f, 0.28f, 1});
+    const float deltaX = end.x - start.x, deltaY = end.y - start.y;
+    const float diagonalRun = std::min(std::abs(deltaX) * 0.55f, std::abs(deltaY) * 0.45f);
+    const Vec2 vertical{start.x, end.y - (deltaY >= 0 ? diagonalRun : -diagonalRun)};
+    const Vec2 diagonal{start.x + (deltaX >= 0 ? diagonalRun : -diagonalRun), end.y};
+    const Color4F blue{0.10f, 0.72f, 1.0f, 0.96f};
+    targetLine_->drawSegment(start, vertical, 2.2f, blue);
+    targetLine_->drawSegment(vertical, diagonal, 2.2f, blue);
+    targetLine_->drawSegment(diagonal, end, 2.2f, blue);
+    targetLine_->drawCircle(end, 14, 0, 32, false, blue);
 }
 void HandView::toggleCard(game::CardInstanceId uid) {
     if (selectedCardId_ == uid) { selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; }

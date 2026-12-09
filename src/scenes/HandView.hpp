@@ -24,6 +24,10 @@ public:
     void setCards(std::vector<session::CardView>, bool interactive);
     void reset();
     [[nodiscard]] bool hasSelectedCard() const { return selectedCardId_ != 0; }
+    [[nodiscard]] std::optional<game::ActorId> selectedTarget() const {
+        if (!selectedCardId_ || selectedTargetId_ == game::kInvalidActorId) return std::nullopt;
+        return selectedTargetId_;
+    }
     bool playSelected(game::ActorId);
 
 private:
