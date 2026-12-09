@@ -180,7 +180,7 @@ void HandView::updateTargetLine() {
     if (selectedTargetId_ == game::kInvalidActorId || !targetPosition_) return;
     const Vec2 start = pointer_;
     const Vec2 center = targetPosition_(selectedTargetId_);
-    constexpr float lineRadius = 3.0f;
+    constexpr float lineRadius = 2.2f;
     constexpr float circleRadius = 7.0f;
     const float direction = center.x >= start.x ? 1.0f : -1.0f;
     const Vec2 end{center.x - direction * circleRadius, center.y};
