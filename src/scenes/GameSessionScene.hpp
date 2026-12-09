@@ -10,7 +10,6 @@
 
 namespace cocos2d {
 class LayerColor;
-class MenuItem;
 class Node;
 class Sprite;
 }
@@ -52,7 +51,7 @@ private:
     HandView* hand_ = nullptr;
     cocos2d::Node* targetGlow_ = nullptr;
     game::ActorId glowTargetId_ = game::kInvalidActorId;
-    std::unordered_map<game::ActorId, cocos2d::MenuItem*> enemyItems_;
+    std::unordered_map<game::ActorId, cocos2d::Vec2> enemyPositions_;
     std::unordered_map<game::ActorId, cocos2d::Sprite*> actorSprites_;
 };
 } // namespace spire

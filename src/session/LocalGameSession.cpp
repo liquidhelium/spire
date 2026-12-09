@@ -106,7 +106,7 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
         for(const auto& p:e->players()) r.battlePlayers.push_back({p.id,p.name,game::CharacterId::BigFatFish,p.maxHp,p.maxEnergy,p.drawPerTurn,{}});
         r.round=e->round();r.battlePhase=e->phase();
         for(const auto& p:e->players()){
-            r.hp.push_back(p.hp);r.maxHp.push_back(p.maxHp);r.energy.push_back(p.energy);r.maxEnergy.push_back(p.maxEnergy);r.endedTurn.push_back(p.endedTurn);
+            r.hp.push_back(p.hp);r.maxHp.push_back(p.maxHp);r.energy.push_back(p.energy);r.maxEnergy.push_back(p.maxEnergy);r.playerBlocks.push_back(p.block);r.endedTurn.push_back(p.endedTurn);
             r.drawCounts.push_back(p.deck.drawPile().size());r.exhaustCounts.push_back(p.deck.exhaustPile().size());
         }
         for(const auto& en:e->enemies())r.enemies.push_back({en.id,en.name,en.hp,en.maxHp,en.block,en.statuses,{en.intent.label,e->previewDamage(en.id,en.intent.preferredTargetId,en.intent.primaryValue,false),en.intent.isAttack,en.intent.preferredTargetId}});

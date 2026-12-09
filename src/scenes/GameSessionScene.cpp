@@ -72,6 +72,23 @@ float actorX(std::size_t index, std::size_t count, bool enemy) {
         : 135.0f + static_cast<float>(index) * (270.0f / static_cast<float>(count - 1));
     return enemy ? kWidth - left : left;
 }
+void healthBar(Node& parent, Vec2 position, int hp, int maxHp) {
+    constexpr float width = 210.0f, height = 20.0f;
+    auto* bar = DrawNode::create(); bar->setPosition(position); parent.addChild(bar);
+    bar->drawSolidRect({-width / 2, -height / 2}, {width / 2, height / 2}, {0.08f, 0.09f, 0.12f, 0.95f});
+    const float ratio = maxHp > 0 ? std::clamp(static_cast<float>(hp) / maxHp, 0.0f, 1.0f) : 0.0f;
+    bar->drawSolidRect({-width / 2 + 2, -height / 2 + 2}, {-width / 2 + 2 + (width - 4) * ratio, height / 2 - 2}, {0.82f, 0.16f, 0.19f, 1});
+    bar->drawRect({-width / 2, -height / 2}, {width / 2, height / 2}, {0.92f, 0.52f, 0.48f, 1});
+    label(*bar, std::to_string(hp) + " / " + std::to_string(maxHp), 15, Vec2::ZERO);
+}
+void leftEnergy(Node& parent, int energy, int maxEnergy) {
+    auto* orb = DrawNode::create(); orb->setPosition({65, 410}); parent.addChild(orb);
+    orb->drawSolidCircle(Vec2::ZERO, 48, 0, 48, {0.18f, 0.55f, 0.82f, 1});
+    orb->drawSolidCircle(Vec2::ZERO, 42, 0, 48, {0.06f, 0.12f, 0.22f, 1});
+    label(*orb, std::to_string(energy), 34, {0, 8});
+    label(*orb, "/ " + std::to_string(maxEnergy), 16, {0, -19});
+    label(parent, "能量", 18, {65, 480});
+}
 std::string characterPath(game::CharacterId character) {
     return character == game::CharacterId::BigFatFish ? "characters/big_fat_fish/" : "characters/small_fat_fish/";
 }
@@ -127,9 +144,9 @@ std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, gam
     if (type == game::TargetType::Self) return activePlayerId_;
     game::ActorId result = game::kInvalidActorId; float nearest = kWidth + 1.0f;
     if (type == game::TargetType::SingleEnemy) {
-        for (const auto& [id, item] : enemyItems_) {
+        for (const auto& [id, position] : enemyPositions_) {
             const auto* enemy = session::findEnemy(snapshot_, id); if (!enemy || !enemy->alive()) continue;
-            const float distance = std::abs(point.x - item->getPositionX());
+            const float distance = std::abs(point.x - position.x);
             if (distance < nearest) { nearest = distance; result = id; }
         }
     } else if (type == game::TargetType::SingleAlly) {
@@ -202,7 +219,7 @@ void GameSessionScene::animateCardEffect(const CardView& card, const std::unorde
 }
 
 void GameSessionScene::refresh() {
-    snapshot_ = session_->snapshot(); content_->removeAllChildren(); enemyItems_.clear(); actorSprites_.clear();
+    snapshot_ = session_->snapshot(); content_->removeAllChildren(); enemyPositions_.clear(); actorSprites_.clear();
     targetGlow_ = nullptr; glowTargetId_ = game::kInvalidActorId;
     root_->removeChildByName("screen-art"); root_->removeChildByName("screen-shade");
     std::string background = "backgrounds/bg_ui_command.png";
@@ -259,13 +276,14 @@ void GameSessionScene::renderBattle() {
             sprite->runAction(RepeatForever::create(Sequence::create(
                 EaseSineInOut::create(MoveBy::create(0.9f, {0, 5})), EaseSineInOut::create(MoveBy::create(0.9f, {0, -5})), nullptr)));
         }
-        const std::string text = player.name + "\nHP " + std::to_string(snapshot_.hp[i]) + "/" + std::to_string(snapshot_.maxHp[i])
-            + "\n能量 " + std::to_string(snapshot_.energy[i]) + "/" + std::to_string(snapshot_.maxEnergy[i]);
-        auto* item = button({230, 100}, text, 19, [this, id = player.id](Ref*) { selectPlayer(id); }, true, player.id == activePlayerId_ ? Color4F{0.12f, 0.38f, 0.23f, 0.94f} : Color4F{0.10f, 0.16f, 0.27f, 0.94f});
-        item->setPosition({x, 650}); menu->addChild(item);
+        auto* name = Label::createWithSystemFont(player.name, "Microsoft YaHei", 22);
+        name->setTextColor(player.id == activePlayerId_ ? Color4B{135, 240, 190, 255} : Color4B{235, 239, 248, 255});
+        auto* nameItem = MenuItemLabel::create(name, [this, id = player.id](Ref*) { selectPlayer(id); });
+        nameItem->setPosition({x, 610}); menu->addChild(nameItem);
+        healthBar(*content_, {x, 345}, snapshot_.hp[i], snapshot_.maxHp[i]);
+        label(*content_, "护盾 " + std::to_string(i < snapshot_.playerBlocks.size() ? snapshot_.playerBlocks[i] : 0), 18, {x, 315});
     }
-    if (snapshot_.enemies.empty()) return;
-    if (targetId_ == game::kInvalidActorId || !session::findEnemy(snapshot_, targetId_)) targetId_ = snapshot_.enemies.front().id;
+    if (!snapshot_.enemies.empty() && (targetId_ == game::kInvalidActorId || !session::findEnemy(snapshot_, targetId_))) targetId_ = snapshot_.enemies.front().id;
     for (std::size_t i = 0; i < snapshot_.enemies.size(); ++i) {
         const auto& enemy = snapshot_.enemies[i]; const float x = actorX(i, snapshot_.enemies.size(), true);
         std::string path = "enemies/compliance_sentinel/sprites/";
@@ -273,12 +291,15 @@ void GameSessionScene::renderBattle() {
         else if (enemy.name == "守关首领") path = "enemies/boss_dario/sprites/";
         if (auto* sprite = artwork(*content_, path + (enemy.alive() ? "idle.png" : "defeat.png"), {x, 475}, {210, 230}))
             actorSprites_[enemy.id] = sprite;
-        const std::string text = enemy.name + "\nHP " + std::to_string(enemy.hp) + "/" + std::to_string(enemy.maxHp)
-            + "  护盾 " + std::to_string(enemy.block) + "\n" + enemy.intent.label
-            + (enemy.intent.isAttack ? " " + std::to_string(enemy.intent.damage) : "");
-        auto* item = button({210, 130}, text, 18, [this, id = enemy.id](Ref*) { targetId_ = id; refresh(); }, enemy.alive(), enemy.id == targetId_ ? Color4F{0.48f, 0.15f, 0.13f, 0.96f} : Color4F{0.25f, 0.13f, 0.17f, 0.94f});
-        item->setPosition({x, 650}); menu->addChild(item); enemyItems_[enemy.id] = item;
+        label(*content_, enemy.name, 22, {x, 610});
+        auto* intent = label(*content_, enemy.intent.label + (enemy.intent.isAttack ? " " + std::to_string(enemy.intent.damage) : ""), 20, {x, 645});
+        intent->setTextColor({255, 185, 105, 255});
+        healthBar(*content_, {x, 345}, enemy.hp, enemy.maxHp);
+        label(*content_, "护盾 " + std::to_string(enemy.block), 18, {x, 315});
+        enemyPositions_[enemy.id] = {x, 475};
     }
+    for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i)
+        if (snapshot_.battlePlayers[i].id == activePlayerId_) { leftEnergy(*content_, snapshot_.energy[i], snapshot_.maxEnergy[i]); break; }
     if (snapshot_.selection) {
         label(*content_, "请选择一张卡牌", 25, {576, 540});
         std::size_t shown = 0;
@@ -293,7 +314,7 @@ void GameSessionScene::renderBattle() {
         it != snapshot_.controlledPlayers.end()) {
         const auto index = static_cast<std::size_t>(std::distance(snapshot_.controlledPlayers.begin(), it));
         if (index < snapshot_.drawCounts.size())
-            label(*content_, "抽牌 " + std::to_string(snapshot_.drawCounts[index]) + "  ·  量化 " + std::to_string(snapshot_.exhaustCounts[index]), 17, {150, 335});
+            label(*content_, "抽牌 " + std::to_string(snapshot_.drawCounts[index]) + "  ·  量化 " + std::to_string(snapshot_.exhaustCounts[index]), 17, {65, 285});
     }
     auto* end = button({180, 58}, "结束回合", 20, [this](Ref*) { submit(session::EndTurn{}); },
         snapshot_.battlePhase == game::BattlePhase::PlayerTurn, {0.48f, 0.22f, 0.16f, 0.96f});

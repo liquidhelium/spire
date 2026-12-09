@@ -62,7 +62,7 @@ struct GameSnapshot {
     std::vector<EnemyView> enemies;
     std::vector<CardView> hand,discard;
     std::vector<std::size_t> drawCounts,exhaustCounts;
-    std::vector<int> hp,maxHp,energy,maxEnergy;
+    std::vector<int> hp,maxHp,energy,maxEnergy,playerBlocks;
     std::vector<bool> endedTurn;
     int round=0;
     game::BattlePhase battlePhase=game::BattlePhase::NotStarted;
