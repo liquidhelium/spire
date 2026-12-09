@@ -119,7 +119,11 @@ void GameSessionScene::setupInput() {
     auto* mouse = EventListenerMouse::create();
     mouse->onMouseMove = [this](Event* event) {
         pointer_ = pointerPosition(event);
-        if (pointerHeld_ && pressedCardId_ && !dragging_ && pointer_.distanceSquared(pointerDown_) > 100.0f) dragging_ = true;
+        if (pointerHeld_ && pressedCardId_ && !dragging_ && pointer_.distanceSquared(pointerDown_) > 100.0f) {
+            dragging_ = true;
+            const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == pressedCardId_; });
+            if (it != handCards_.end() && it->card.target == game::TargetType::SingleEnemy) selectCard(pressedCardId_);
+        }
         auto* hovered = cardAt(pointer_);
         for (auto& card : handCards_) card.hovered = &card == hovered;
         updateTargetLine();
@@ -131,7 +135,6 @@ void GameSessionScene::setupInput() {
         pressedCardId_ = 0;
         if (auto* card = cardAt(pointer_); card && card->card.affordable && snapshot_.battlePhase == game::BattlePhase::PlayerTurn) {
             pressedCardId_ = card->card.uid;
-            if (card->card.target == game::TargetType::SingleEnemy) selectCard(pressedCardId_);
         }
     };
     mouse->onMouseUp = [this](Event* event) {
@@ -151,7 +154,6 @@ void GameSessionScene::setupInput() {
             }
             if (wasDragging) {
                 selectedCardId_ = 0;
-                if (feedbackLabel_) feedbackLabel_->setString("已取消拖拽出牌");
             } else if (click) playCard(card);
         }
         pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0; updateTargetLine();
@@ -185,7 +187,6 @@ void GameSessionScene::update(float dt) {
     bool changed = false;
     for (const auto& update : session_->drainUpdates()) {
         snapshot_ = update.snapshot;
-        feedback_ = update.accepted ? "操作成功" : update.message;
         changed = true;
     }
     if (changed) refresh();
@@ -228,7 +229,6 @@ void GameSessionScene::selectCard(game::CardInstanceId uid) {
     const auto it = std::find_if(snapshot_.hand.begin(), snapshot_.hand.end(), [uid](const auto& card) { return card.uid == uid; });
     if (it == snapshot_.hand.end() || !it->affordable) return;
     selectedCardId_ = uid; targetId_ = snapshot_.enemies.empty() ? game::kInvalidActorId : snapshot_.enemies.front().id;
-    if (feedbackLabel_) feedbackLabel_->setString("选择敌人确认出牌，或拖拽卡牌到敌人身上");
     updateTargetLine();
 }
 
@@ -241,7 +241,11 @@ void GameSessionScene::submit(session::Request request) {
 }
 void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; selectedCardId_ = 0; refresh(); }
 void GameSessionScene::playCard(const CardView& card) {
-    if (card.target == game::TargetType::SingleEnemy) { selectCard(card.uid); return; }
+    if (card.target == game::TargetType::SingleEnemy) {
+        if (selectedCardId_ == card.uid) selectedCardId_ = 0;
+        else selectCard(card.uid);
+        updateTargetLine(); return;
+    }
     std::optional<game::ActorId> target;
     if (card.target == game::TargetType::SingleAlly) target = activePlayerId_;
     selectedCardId_ = 0; submit(session::PlayCard{card.uid, target}); animateCardPlayed(activePlayerId_);
@@ -254,7 +258,7 @@ void GameSessionScene::animateCardPlayed(game::ActorId target) {
 
 void GameSessionScene::refresh() {
     snapshot_ = session_->snapshot(); content_->removeAllChildren();
-    handCards_.clear(); enemyItems_.clear(); actorSprites_.clear(); feedbackLabel_ = nullptr; targetLine_ = nullptr;
+    handCards_.clear(); enemyItems_.clear(); actorSprites_.clear(); targetLine_ = nullptr;
     root_->removeChildByName("screen-art"); root_->removeChildByName("screen-shade");
     std::string background = "backgrounds/bg_ui_command.png";
     if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";
@@ -266,7 +270,6 @@ void GameSessionScene::refresh() {
     root_->addChild(LayerColor::create({5, 8, 16, 85}, kWidth, kHeight), -1);
     auto* menu = Menu::create(); menu->setPosition(Vec2::ZERO); content_->addChild(menu);
     label(*content_, "SPIRE · " + std::to_string(snapshot_.seed), 20, {576, 790});
-    feedbackLabel_ = label(*content_, feedback_, 17, {576, 70});
     auto* home = button({130, 42}, "主菜单", 16, [this](Ref*) {
         session_->disconnect(); if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
     });
@@ -295,7 +298,6 @@ void GameSessionScene::renderMap() {
 }
 
 void GameSessionScene::renderBattle() {
-    if (feedbackLabel_) feedbackLabel_->setPosition({576, 735});
     auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
     for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) {
         const auto& player = snapshot_.battlePlayers[i];
@@ -356,7 +358,7 @@ void GameSessionScene::renderBattle() {
         auto* item = handCardNode(card, {cardWidth, cardWidth * 1.5f});
         const float offset = static_cast<float>(i) - static_cast<float>(count - 1) * 0.5f;
         const float normalized = count > 1 ? offset / (static_cast<float>(count - 1) * 0.5f) : 0.0f;
-        const Vec2 rest{500.0f + offset * spacing, 110.0f + (1.0f - normalized * normalized) * 34.0f};
+        const Vec2 rest{kWidth / 2 + offset * spacing, 110.0f + (1.0f - normalized * normalized) * 34.0f};
         item->setPosition(rest); item->setRotation(normalized * 11.0f); item->setLocalZOrder(static_cast<int>(i)); content_->addChild(item);
         handCards_.push_back({item, card, rest, normalized * 11.0f, false});
     }

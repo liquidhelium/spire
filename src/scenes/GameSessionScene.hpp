@@ -10,7 +10,6 @@
 
 namespace cocos2d {
 class DrawNode;
-class Label;
 class LayerColor;
 class MenuItem;
 class Node;
@@ -60,7 +59,6 @@ private:
     game::ActorId targetId_ = game::kInvalidActorId;
     game::CardInstanceId selectedCardId_ = 0;
     game::CardInstanceId pressedCardId_ = 0;
-    std::string feedback_ = "点击可用节点开始冒险。";
     cocos2d::Vec2 pointer_;
     cocos2d::Vec2 pointerDown_;
     bool pointerHeld_ = false;
@@ -69,7 +67,6 @@ private:
     cocos2d::LayerColor* background_ = nullptr;
     cocos2d::Node* root_ = nullptr;
     cocos2d::Node* content_ = nullptr;
-    cocos2d::Label* feedbackLabel_ = nullptr;
     cocos2d::DrawNode* targetLine_ = nullptr;
     std::vector<HandCard> handCards_;
     std::unordered_map<game::ActorId, cocos2d::MenuItem*> enemyItems_;
