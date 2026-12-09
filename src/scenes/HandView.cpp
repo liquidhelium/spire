@@ -40,7 +40,7 @@ HandView* HandView::create() {
 }
 bool HandView::init() {
     if (!Node::init()) return false;
-    targetLine_ = DrawNode::create(); addChild(targetLine_, 2000);
+    targetLine_ = DrawNode::create(); addChild(targetLine_, -100);
     setupInput(); scheduleUpdate(); return true;
 }
 void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayCard play) {
@@ -178,7 +178,7 @@ void HandView::updateTargetLine() {
         else { selectedTargetId_ = game::kInvalidActorId; return; }
     }
     if (selectedTargetId_ == game::kInvalidActorId || !targetPosition_) return;
-    const Vec2 start = pointer_;
+    const Vec2 start = card->node->getPosition();
     const Vec2 center = targetPosition_(selectedTargetId_);
     constexpr float lineRadius = 2.2f;
     constexpr float circleRadius = 7.0f;
