@@ -179,16 +179,21 @@ void HandView::updateTargetLine() {
     }
     if (selectedTargetId_ == game::kInvalidActorId || !targetPosition_) return;
     const Vec2 start = pointer_;
-    const Vec2 end = targetPosition_(selectedTargetId_);
-    const float deltaX = end.x - start.x, deltaY = end.y - start.y;
-    const float diagonalRun = std::min(std::abs(deltaX) * 0.55f, std::abs(deltaY) * 0.45f);
+    const Vec2 center = targetPosition_(selectedTargetId_);
+    constexpr float lineRadius = 3.0f;
+    constexpr float circleRadius = 7.0f;
+    const float direction = center.x >= start.x ? 1.0f : -1.0f;
+    const Vec2 end{center.x - direction * circleRadius, center.y};
+    const float deltaY = end.y - start.y;
+    // DrawNode takes a radius; this 45° diagonal is four times the visible line width.
+    const float diagonalRun = lineRadius * 8.0f / std::sqrt(2.0f);
     const Vec2 vertical{start.x, end.y - (deltaY >= 0 ? diagonalRun : -diagonalRun)};
-    const Vec2 diagonal{start.x + (deltaX >= 0 ? diagonalRun : -diagonalRun), end.y};
+    const Vec2 diagonal{start.x + direction * diagonalRun, end.y};
     const Color4F blue{0.10f, 0.72f, 1.0f, 0.96f};
-    targetLine_->drawSegment(start, vertical, 2.2f, blue);
-    targetLine_->drawSegment(vertical, diagonal, 2.2f, blue);
-    targetLine_->drawSegment(diagonal, end, 2.2f, blue);
-    targetLine_->drawCircle(end, 14, 0, 32, false, blue);
+    targetLine_->drawSegment(start, vertical, lineRadius, blue);
+    targetLine_->drawSegment(vertical, diagonal, lineRadius, blue);
+    targetLine_->drawSegment(diagonal, end, lineRadius, blue);
+    targetLine_->drawCircle(center, circleRadius, 0, 32, false, blue);
 }
 void HandView::toggleCard(game::CardInstanceId uid) {
     if (selectedCardId_ == uid) { selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; }
