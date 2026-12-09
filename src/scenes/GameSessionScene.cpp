@@ -61,11 +61,12 @@ Sprite* artwork(Node& parent, const std::string& path, Vec2 position, Size size)
 Node* handCardNode(const CardView& card, Size size) {
     auto* item = Node::create(); item->setContentSize(size);
     if (auto* sprite = Sprite::create(card.artPath)) {
-        fit(sprite, size); sprite->setPosition({size.width / 2, size.height / 2});
+        fit(sprite, size); sprite->setPosition(Vec2::ZERO);
         if (!card.affordable) sprite->setOpacity(110);
         item->addChild(sprite);
     } else {
-        item->addChild(face(size, {0.10f, 0.16f, 0.27f, 1}, {0.42f, 0.65f, 0.96f, 1}, cardText(card), 16));
+        auto* fallback = face(size, {0.10f, 0.16f, 0.27f, 1}, {0.42f, 0.65f, 0.96f, 1}, cardText(card), 16);
+        fallback->setPosition({-size.width / 2, -size.height / 2}); item->addChild(fallback);
     }
     return item;
 }
@@ -76,6 +77,11 @@ MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& call
     fit(sprite, size); sprite->setPosition({size.width / 2, size.height / 2});
     if (!enabled) sprite->setOpacity(110);
     item->addChild(sprite); return item;
+}
+float actorX(std::size_t index, std::size_t count, bool enemy) {
+    const float left = count <= 1 ? 250.0f
+        : 135.0f + static_cast<float>(index) * (270.0f / static_cast<float>(count - 1));
+    return enemy ? kWidth - left : left;
 }
 std::string characterPath(game::CharacterId character) {
     return character == game::CharacterId::BigFatFish ? "characters/big_fat_fish/" : "characters/small_fat_fish/";
@@ -114,7 +120,8 @@ void GameSessionScene::setupInput() {
     mouse->onMouseMove = [this](Event* event) {
         pointer_ = pointerPosition(event);
         if (pointerHeld_ && pressedCardId_ && !dragging_ && pointer_.distanceSquared(pointerDown_) > 100.0f) dragging_ = true;
-        for (auto& card : handCards_) card.hovered = card.item->getBoundingBox().containsPoint(pointer_);
+        auto* hovered = cardAt(pointer_);
+        for (auto& card : handCards_) card.hovered = &card == hovered;
         updateTargetLine();
     };
     mouse->onMouseDown = [this](Event* event) {
@@ -142,7 +149,10 @@ void GameSessionScene::setupInput() {
             if (wasDragging && card.target == game::TargetType::SingleEnemy && enemy != game::kInvalidActorId) {
                 selectedCardId_ = 0; submit(session::PlayCard{card.uid, enemy}); animateCardPlayed(enemy); return;
             }
-            if (click) playCard(card);
+            if (wasDragging) {
+                selectedCardId_ = 0;
+                if (feedbackLabel_) feedbackLabel_->setString("已取消拖拽出牌");
+            } else if (click) playCard(card);
         }
         pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0; updateTargetLine();
     };
@@ -154,11 +164,11 @@ Vec2 GameSessionScene::pointerPosition(Event* event) const {
     return root_->convertToNodeSpace({mouse->getCursorX(), mouse->getCursorY()});
 }
 GameSessionScene::HandCard* GameSessionScene::cardAt(Vec2 point) {
-    HandCard* result = nullptr; int z = -1;
+    HandCard* result = nullptr;
     for (auto& card : handCards_) {
-        if (card.item->getBoundingBox().containsPoint(point) && card.item->getLocalZOrder() >= z) {
-            result = &card; z = card.item->getLocalZOrder();
-        }
+        const auto size = card.item->getContentSize();
+        const Rect restBounds(card.restPosition.x - size.width / 2, card.restPosition.y - size.height / 2, size.width, size.height);
+        if (restBounds.containsPoint(point)) result = &card;
     }
     return result;
 }
@@ -190,9 +200,9 @@ void GameSessionScene::updateCards(float dt) {
         float rotation = card.restRotation, scale = 1.0f;
         const bool selected = card.card.uid == selectedCardId_;
         if (dragging_ && card.card.uid == pressedCardId_) {
-            target = pointer_; rotation = 0; scale = 1.12f;
+            target = pointer_; rotation = 0; scale = 1.06f;
         } else if (card.hovered || selected) {
-            target.y += card.hovered ? 105.0f : 48.0f; rotation = 0; scale = card.hovered ? 1.30f : 1.15f;
+            target.y += card.hovered ? 32.0f : 20.0f; rotation = 0; scale = card.hovered ? 1.12f : 1.06f;
         }
         card.item->setPosition(card.item->getPosition() + (target - card.item->getPosition()) * blend);
         card.item->setRotation(card.item->getRotation() + (rotation - card.item->getRotation()) * blend);
@@ -289,7 +299,7 @@ void GameSessionScene::renderBattle() {
     auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
     for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) {
         const auto& player = snapshot_.battlePlayers[i];
-        const float x = 175.0f + static_cast<float>(i) * 260.0f;
+        const float x = actorX(i, snapshot_.battlePlayers.size(), false);
         const auto character = snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.players.empty()
             ? snapshot_.players.front().character : (i == 0 ? game::CharacterId::BigFatFish : game::CharacterId::SmallFatFish);
         if (auto* sprite = artwork(*content_, characterPath(character) + "idle.png", {x, 475}, {210, 240})) {
@@ -306,11 +316,11 @@ void GameSessionScene::renderBattle() {
     if (snapshot_.enemies.empty()) return;
     if (targetId_ == game::kInvalidActorId || !session::findEnemy(snapshot_, targetId_)) targetId_ = snapshot_.enemies.front().id;
     for (std::size_t i = 0; i < snapshot_.enemies.size(); ++i) {
-        const auto& enemy = snapshot_.enemies[i]; const float x = 740.0f + static_cast<float>(i) * 230.0f;
+        const auto& enemy = snapshot_.enemies[i]; const float x = actorX(i, snapshot_.enemies.size(), true);
         std::string path = "enemies/compliance_sentinel/sprites/";
         if (enemy.name == "狂暴怪") path = "enemies/ban_enforcer/sprites/";
         else if (enemy.name == "守关首领") path = "enemies/boss_dario/sprites/";
-        if (auto* sprite = artwork(*content_, path + (enemy.alive() ? "idle.png" : "defeat.png"), {x, 465}, {210, 230}))
+        if (auto* sprite = artwork(*content_, path + (enemy.alive() ? "idle.png" : "defeat.png"), {x, 475}, {210, 230}))
             actorSprites_[enemy.id] = sprite;
         const std::string text = enemy.name + "\nHP " + std::to_string(enemy.hp) + "/" + std::to_string(enemy.maxHp)
             + "  护盾 " + std::to_string(enemy.block) + "\n" + enemy.intent.label
@@ -320,7 +330,7 @@ void GameSessionScene::renderBattle() {
             if (selectedCardId_) { submit(session::PlayCard{selectedCardId_, id}); selectedCardId_ = 0; animateCardPlayed(id); }
             else refresh();
         }, enemy.alive(), enemy.id == targetId_ ? Color4F{0.48f, 0.15f, 0.13f, 0.96f} : Color4F{0.25f, 0.13f, 0.17f, 0.94f});
-        item->setPosition({x, 640}); menu->addChild(item); enemyItems_[enemy.id] = item;
+        item->setPosition({x, 650}); menu->addChild(item); enemyItems_[enemy.id] = item;
     }
     targetLine_ = DrawNode::create(); content_->addChild(targetLine_, 900);
 
@@ -346,9 +356,9 @@ void GameSessionScene::renderBattle() {
         auto* item = handCardNode(card, {cardWidth, cardWidth * 1.5f});
         const float offset = static_cast<float>(i) - static_cast<float>(count - 1) * 0.5f;
         const float normalized = count > 1 ? offset / (static_cast<float>(count - 1) * 0.5f) : 0.0f;
-        const Vec2 rest{500.0f + offset * spacing, 128.0f + normalized * normalized * 18.0f};
-        item->setPosition(rest); item->setRotation(-normalized * 11.0f); item->setLocalZOrder(static_cast<int>(i)); content_->addChild(item);
-        handCards_.push_back({item, card, rest, -normalized * 11.0f, false});
+        const Vec2 rest{500.0f + offset * spacing, 110.0f + (1.0f - normalized * normalized) * 34.0f};
+        item->setPosition(rest); item->setRotation(normalized * 11.0f); item->setLocalZOrder(static_cast<int>(i)); content_->addChild(item);
+        handCards_.push_back({item, card, rest, normalized * 11.0f, false});
     }
     if (const auto it = std::find(snapshot_.controlledPlayers.begin(), snapshot_.controlledPlayers.end(), activePlayerId_);
         it != snapshot_.controlledPlayers.end()) {
