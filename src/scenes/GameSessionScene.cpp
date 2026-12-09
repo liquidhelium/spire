@@ -6,6 +6,7 @@
 #include "2d/CCLayer.h"
 #include "2d/CCMenu.h"
 #include "2d/CCMenuItem.h"
+#include "2d/CCSprite.h"
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
@@ -38,6 +39,23 @@ MenuItemSprite* button(Size size,const std::string& text,float fontSize,const cc
 }
 std::string cardText(const CardView& card){
     return card.name+"\n"+(card.isXCost?"X":std::to_string(card.cost))+" 费\n"+card.description;
+}
+void fit(Sprite* sprite,Size size){
+    if(!sprite)return;
+    const auto original=sprite->getContentSize();
+    if(original.width>0&&original.height>0)sprite->setScale(std::min(size.width/original.width,size.height/original.height));
+}
+Sprite* artwork(Node& parent,const std::string& path,Vec2 position,Size size){
+    auto* sprite=Sprite::create(path);if(!sprite)return nullptr;
+    fit(sprite,size);sprite->setPosition(position);parent.addChild(sprite);return sprite;
+}
+MenuItem* cardButton(const CardView& card,Size size,const ccMenuCallback& callback,bool enabled=true){
+    auto* sprite=Sprite::create(card.artPath);
+    if(!sprite)return button(size,cardText(card),16,callback,enabled);
+    auto* item=MenuItem::create(callback);item->setContentSize(size);item->setEnabled(enabled);
+    fit(sprite,size);sprite->setPosition({size.width/2,size.height/2});
+    if(!enabled)sprite->setOpacity(110);
+    item->addChild(sprite);return item;
 }
 }
 
@@ -79,6 +97,15 @@ void GameSessionScene::selectPlayer(game::ActorId id){activePlayerId_=id;refresh
 
 void GameSessionScene::refresh(){
     snapshot_=session_->snapshot();content_->removeAllChildren();
+    root_->removeChildByName("screen-art");root_->removeChildByName("screen-shade");
+    std::string background="backgrounds/bg_ui_command.png";
+    if(snapshot_.phase==game::RunPhase::ChoosingNode)background="backgrounds/bg_map_act1.png";
+    else if(snapshot_.phase==game::RunPhase::InBattle)background="backgrounds/bg_battle_normal.png";
+    if(auto* sprite=Sprite::create(background)){
+        const auto size=sprite->getContentSize();sprite->setScale(std::max(kWidth/size.width,kHeight/size.height));
+        sprite->setPosition({kWidth/2,kHeight/2});sprite->setName("screen-art");root_->addChild(sprite,-2);
+    }
+    auto* shade=LayerColor::create({5,8,16,100},kWidth,kHeight);shade->setName("screen-shade");root_->addChild(shade,-1);
     auto* menu=Menu::create();menu->setPosition(Vec2::ZERO);content_->addChild(menu);
     label(*content_,"SPIRE · "+std::to_string(snapshot_.seed),22,{576,790});
     label(*content_,feedback_,18,{576,62});
@@ -107,6 +134,8 @@ void GameSessionScene::renderBattle(){
     for(std::size_t i=0;i<snapshot_.battlePlayers.size();++i){
         const auto& p=snapshot_.battlePlayers[i];
         const float x=175.0f+static_cast<float>(i)*260.0f;
+        const auto character=snapshot_.mode==session::GameMode::SoloAdventure&&!snapshot_.players.empty()?snapshot_.players.front().character:(i==0?game::CharacterId::BigFatFish:game::CharacterId::SmallFatFish);
+        artwork(*content_,character==game::CharacterId::BigFatFish?"characters/big_fat_fish/idle.png":"characters/small_fat_fish/idle.png",{x,485},{210,240});
         const std::string text=p.name+"\nHP "+std::to_string(snapshot_.hp[i])+"/"+std::to_string(snapshot_.maxHp[i])+"\n能量 "+std::to_string(snapshot_.energy[i])+"/"+std::to_string(snapshot_.maxEnergy[i]);
         auto* item=button({230,100},text,19,[this,id=p.id](Ref*){selectPlayer(id);},true,p.id==activePlayerId_?Color4F{0.16f,0.46f,0.26f,1}:Color4F{0.16f,0.25f,0.42f,1});
         item->setPosition({x,650});menu->addChild(item);
@@ -115,6 +144,10 @@ void GameSessionScene::renderBattle(){
     if(targetId_==game::kInvalidActorId||!session::findEnemy(snapshot_,targetId_))targetId_=snapshot_.enemies.front().id;
     for(std::size_t i=0;i<snapshot_.enemies.size();++i){
         const auto& enemy=snapshot_.enemies[i];const float x=740.0f+static_cast<float>(i)*230.0f;
+        std::string enemyArt="enemies/compliance_sentinel/sprites/idle.png";
+        if(enemy.name=="狂暴怪")enemyArt="enemies/ban_enforcer/sprites/idle.png";
+        else if(enemy.name=="守关首领")enemyArt="enemies/boss_dario/sprites/idle.png";
+        artwork(*content_,enemyArt,{x,470},{210,230});
         const std::string text=enemy.name+"\nHP "+std::to_string(enemy.hp)+"/"+std::to_string(enemy.maxHp)+"  护盾 "+std::to_string(enemy.block)+"\n"+enemy.intent.label+(enemy.intent.isAttack?" "+std::to_string(enemy.intent.damage):"");
         auto* item=button({210,130},text,18,[this,id=enemy.id](Ref*){targetId_=id;refresh();},enemy.alive(),enemy.id==targetId_?Color4F{0.55f,0.20f,0.18f,1}:Color4F{0.32f,0.18f,0.22f,1});
         item->setPosition({x,640});menu->addChild(item);
@@ -123,8 +156,8 @@ void GameSessionScene::renderBattle(){
         label(*content_,"请选择一张卡牌",25,{576,510});
         std::size_t shown=0;
         for(const auto& card:snapshot_.selection->candidates){
-            auto* item=button({190,140},cardText(card),17,[this,uid=card.uid](Ref*){submit(session::SelectCard{uid});});
-            item->setPosition({120.0f+static_cast<float>(shown%5)*225.0f,340.0f-static_cast<float>(shown/5)*170.0f});menu->addChild(item);++shown;
+            auto* item=cardButton(card,{180,270},[this,uid=card.uid](Ref*){submit(session::SelectCard{uid});});
+            item->setPosition({120.0f+static_cast<float>(shown%5)*225.0f,360.0f-static_cast<float>(shown/5)*290.0f});menu->addChild(item);++shown;
         }
         return;
     }
@@ -132,13 +165,13 @@ void GameSessionScene::renderBattle(){
     std::copy_if(snapshot_.hand.begin(),snapshot_.hand.end(),std::back_inserter(hand),[this](const auto& card){return card.ownerId==activePlayerId_;});
     for(std::size_t i=0;i<hand.size();++i){
         const auto& card=hand[i];
-        auto* item=button({170,145},cardText(card),16,[this,uid=card.uid,target=card.target](Ref*){
+        auto* item=cardButton(card,{142,213},[this,uid=card.uid,target=card.target](Ref*){
             std::optional<game::ActorId> targetId;
             if(target==game::TargetType::SingleEnemy)targetId=targetId_;
             else if(target==game::TargetType::SingleAlly)targetId=activePlayerId_;
             submit(session::PlayCard{uid,targetId});
         },card.affordable&&snapshot_.battlePhase==game::BattlePhase::PlayerTurn);
-        item->setPosition({105.0f+static_cast<float>(i%6)*188.0f,290.0f-static_cast<float>(i/6)*165.0f});menu->addChild(item);
+        item->setPosition({100.0f+static_cast<float>(i%6)*180.0f,180.0f+static_cast<float>(i/6)*230.0f});menu->addChild(item);
     }
     auto* end=button({180,54},"结束回合",20,[this](Ref*){submit(session::EndTurn{});},snapshot_.battlePhase==game::BattlePhase::PlayerTurn,{0.48f,0.22f,0.16f,1});
     end->setPosition({1040,95});menu->addChild(end);
@@ -150,8 +183,8 @@ void GameSessionScene::renderReward(){
     label(*content_,"选择一张奖励卡，或跳过",28,{576,690});
     auto* menu=static_cast<Menu*>(content_->getChildren().at(0));
     for(std::size_t i=0;i<snapshot_.rewards.size();++i){
-        const auto& card=snapshot_.rewards[i];auto* item=button({280,260},cardText(card),20,[this,i](Ref*){submit(session::SelectReward{i});});
-        item->setPosition({276.0f+static_cast<float>(i)*300.0f,410});menu->addChild(item);
+        const auto& card=snapshot_.rewards[i];auto* item=cardButton(card,{240,360},[this,i](Ref*){submit(session::SelectReward{i});});
+        item->setPosition({276.0f+static_cast<float>(i)*300.0f,420});menu->addChild(item);
     }
     auto* skip=button({180,54},"跳过奖励",20,[this](Ref*){submit(session::SkipReward{});});skip->setPosition({576,170});menu->addChild(skip);
 }

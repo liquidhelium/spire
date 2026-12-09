@@ -1854,7 +1854,7 @@ void testOfficialCatalogAndCharacters() {
         TEST_CHECK(plus && plus == registry.find(base->upgradedId) && plus->upgraded && !registry.findUpgraded(*plus));
         for (const auto* def : {base, plus}) {
             TEST_CHECK(def->name == std::string(e.name) + (def->upgraded ? "+" : ""));
-            TEST_CHECK(def->artPath == std::string("插画/") + e.name + ".png");
+            TEST_CHECK(def->artPath == std::string("cards/") + e.id + (def->upgraded ? "+" : "") + ".png");
             TEST_CHECK(def->pool == e.pool && def->rarity == e.rarity && def->type == e.type);
             TEST_CHECK((def->isXCost ? -1 : def->cost) == (def->upgraded ? e.plusCost : e.cost));
             TEST_CHECK(!def->effects.empty() && !def->description.empty());

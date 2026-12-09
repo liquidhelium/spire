@@ -9,6 +9,7 @@
 #include "2d/CCLayer.h"
 #include "2d/CCMenu.h"
 #include "2d/CCMenuItem.h"
+#include "2d/CCSprite.h"
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
@@ -119,6 +120,13 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
     root_->setAnchorPoint({0.5f, 0.5f});
     addChild(background_);
     addChild(root_);
+    if (auto* art = Sprite::create("backgrounds/bg_char_select.png")) {
+        const auto size = art->getContentSize();
+        art->setScale(std::max(kLogicalWidth / size.width, kLogicalHeight / size.height));
+        art->setPosition({kLogicalWidth / 2, kLogicalHeight / 2});
+        root_->addChild(art, -2);
+    }
+    root_->addChild(LayerColor::create({5, 8, 16, 110}, kLogicalWidth, kLogicalHeight), -1);
     root_->addChild(content_);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(

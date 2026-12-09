@@ -48,7 +48,7 @@ xmake build -y spire_tests
 xmake run spire_tests
 ```
 
-首次构建会从 GitHub 下载、校验并编译 Cocos2d-x，依赖存入 xmake 用户缓存；无需手工安装引擎或复制 DLL。`packages/cocos2d-x/` 仅包含包定义与构建适配。资源从 `assets/` 复制到可执行文件旁的 `Resources/`。
+首次构建会从 GitHub 下载、校验并编译 Cocos2d-x，依赖存入 xmake 用户缓存；无需手工安装引擎或复制 DLL。`packages/cocos2d-x/` 仅包含包定义与构建适配。运行时美术按 `assets/cards/`、`characters/`、`enemies/`、`backgrounds/`、`relics/` 分类，并复制到可执行文件旁的 `Resources/`；原始参考、生成规范和旧版本保留在 `assets/素材参考/`，不会复制进游戏包。
 
 Release：
 

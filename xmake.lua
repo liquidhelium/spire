@@ -58,7 +58,9 @@ target("spire")
         local resources=path.join(target:targetdir(),"Resources")
         os.rm(resources);os.mkdir(resources)
         local assets=path.join(os.projectdir(),"assets")
-        for _,asset in ipairs(os.filedirs(path.join(assets,"*|designs|.gitkeep"))) do os.cp(asset,resources.."/") end
+        for _,directory in ipairs({"main-menu","cards","characters","enemies","backgrounds","relics"}) do
+            os.cp(path.join(assets,directory),resources.."/")
+        end
     end)
 
 target("spire_tests")
