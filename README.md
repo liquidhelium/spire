@@ -36,6 +36,10 @@ flowchart TD
 
 场景只提交 `session::Request`，读取 `session::GameSnapshot`，不持有或修改 `BattleEngine` / `AdventureRun`。本地与远端会话使用同一接口；请求包含玩家、作用域、编号和单调序列，快照按 revision 更新。
 
+## 卡牌操作
+
+手牌按数量自适应间距，以扇形排列。悬停会抬升、放大并转正；攻击牌可点击后选择敌人，也可直接拖到敌人身上。技能牌点击即结算，目标连线、角色待机浮动和受击变色提供即时反馈。窗口保持等比缩放，卡牌布局不因窗口比例改变而拉伸。
+
 ## 构建与运行
 
 要求：Windows、xmake 3.0.8+、Visual Studio「使用 C++ 的桌面开发」工作负载（含 Windows SDK、CMake 3.18+ 和 Ninja）。官方 Cocos2d-x 4.0 Windows 预编译依赖为 32 位，因此工程默认使用 Windows x86。
