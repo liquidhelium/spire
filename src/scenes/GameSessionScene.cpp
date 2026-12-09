@@ -144,7 +144,7 @@ void GameSessionScene::setupInput() {
         const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == pressedCardId_; });
         if (it != handCards_.end()) {
             const auto card = it->card;
-            const auto enemy = enemyAt(pointer_);
+            const auto enemy = enemyForDrop(pointer_);
             auto* releasedCard = cardAt(pointer_);
             const bool wasDragging = dragging_;
             const bool click = !wasDragging && releasedCard && releasedCard->card.uid == card.uid;
@@ -174,14 +174,6 @@ GameSessionScene::HandCard* GameSessionScene::cardAt(Vec2 point) {
     }
     return result;
 }
-game::ActorId GameSessionScene::enemyAt(Vec2 point) const {
-    for (const auto& [id, item] : enemyItems_) {
-        if (item->getBoundingBox().containsPoint(point)) return id;
-        if (const auto sprite = actorSprites_.find(id); sprite != actorSprites_.end()
-            && sprite->second->getBoundingBox().containsPoint(point)) return id;
-    }
-    return game::kInvalidActorId;
-}
 
 void GameSessionScene::update(float dt) {
     bool changed = false;
@@ -191,6 +183,19 @@ void GameSessionScene::update(float dt) {
     }
     if (changed) refresh();
     updateCards(dt); updateTargetLine();
+}
+
+game::ActorId GameSessionScene::enemyForDrop(Vec2 point) const {
+    if (point.y < 310.0f) return game::kInvalidActorId;
+    game::ActorId result = game::kInvalidActorId;
+    float nearest = kWidth + 1.0f;
+    for (const auto& [id, item] : enemyItems_) {
+        const auto* enemy = session::findEnemy(snapshot_, id);
+        if (!enemy || !enemy->alive()) continue;
+        const float distance = std::abs(point.x - item->getPositionX());
+        if (distance < nearest) { nearest = distance; result = id; }
+    }
+    return result;
 }
 
 void GameSessionScene::updateCards(float dt) {
@@ -217,10 +222,13 @@ void GameSessionScene::updateTargetLine() {
     targetLine_->clear();
     const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == selectedCardId_; });
     if (it == handCards_.end()) { selectedCardId_ = 0; return; }
-    Vec2 end = pointer_;
-    if (!dragging_) {
-        if (const auto enemy = enemyItems_.find(targetId_); enemy != enemyItems_.end()) end = enemy->second->getPosition();
+    if (dragging_) {
+        targetId_ = enemyForDrop(pointer_);
+        if (targetId_ == game::kInvalidActorId) return;
     }
+    const auto enemy = enemyItems_.find(targetId_);
+    if (enemy == enemyItems_.end()) return;
+    const Vec2 end = enemy->second->getPosition();
     const Vec2 start = it->item->getPosition() + Vec2{0, 90};
     targetLine_->drawLine(start, end, {0.95f, 0.35f, 0.22f, 0.9f});
     targetLine_->drawCircle(end, 14, 0, 24, false, {1.0f, 0.58f, 0.28f, 1});

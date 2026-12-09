@@ -48,7 +48,7 @@ private:
     void animateCardPlayed(game::ActorId target);
     [[nodiscard]] cocos2d::Vec2 pointerPosition(cocos2d::Event*) const;
     [[nodiscard]] HandCard* cardAt(cocos2d::Vec2);
-    [[nodiscard]] game::ActorId enemyAt(cocos2d::Vec2) const;
+    [[nodiscard]] game::ActorId enemyForDrop(cocos2d::Vec2) const;
 
     std::shared_ptr<session::IGameSession> session_;
     session::SessionFactory sessions_;
