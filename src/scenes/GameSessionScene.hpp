@@ -4,31 +4,23 @@
 #include "spire/session/SessionFactory.hpp"
 #include "2d/CCScene.h"
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 namespace cocos2d {
-class DrawNode;
 class LayerColor;
 class MenuItem;
 class Node;
 class Sprite;
 }
 namespace spire {
+class HandView;
 
 class GameSessionScene final : public cocos2d::Scene {
 public:
     static GameSessionScene* create(std::shared_ptr<session::IGameSession>, session::SessionFactory);
 private:
-    struct HandCard {
-        cocos2d::Node* item = nullptr;
-        session::CardView card;
-        cocos2d::Vec2 restPosition;
-        float restRotation = 0.0f;
-        bool hovered = false;
-    };
-
     bool initWithSession(std::shared_ptr<session::IGameSession>);
     void onEnter() override;
     void update(float) override;
@@ -38,17 +30,12 @@ private:
     void renderBattle();
     void renderReward();
     void renderResult();
-    void setupInput();
-    void updateCards(float dt);
-    void updateTargetLine();
-    void selectCard(game::CardInstanceId);
     void submit(session::Request);
     void selectPlayer(game::ActorId);
-    void playCard(const session::CardView&);
-    void animateCardPlayed(game::ActorId target);
-    [[nodiscard]] cocos2d::Vec2 pointerPosition(cocos2d::Event*) const;
-    [[nodiscard]] HandCard* cardAt(cocos2d::Vec2);
-    [[nodiscard]] game::ActorId enemyForDrop(cocos2d::Vec2) const;
+    void completeCardPlay(const session::CardView&, std::optional<game::ActorId>);
+    void animateCardEffect(const session::CardView&, const std::unordered_map<game::ActorId, int>& previousHp);
+    [[nodiscard]] std::optional<game::ActorId> resolveDropTarget(cocos2d::Vec2, game::TargetType) const;
+    [[nodiscard]] cocos2d::Vec2 targetPosition(std::optional<game::ActorId>) const;
 
     std::shared_ptr<session::IGameSession> session_;
     session::SessionFactory sessions_;
@@ -57,18 +44,11 @@ private:
     std::uint64_t nextSequence_ = 1;
     game::ActorId activePlayerId_ = game::kInvalidActorId;
     game::ActorId targetId_ = game::kInvalidActorId;
-    game::CardInstanceId selectedCardId_ = 0;
-    game::CardInstanceId pressedCardId_ = 0;
-    cocos2d::Vec2 pointer_;
-    cocos2d::Vec2 pointerDown_;
-    bool pointerHeld_ = false;
-    bool dragging_ = false;
     bool submitting_ = false;
     cocos2d::LayerColor* background_ = nullptr;
     cocos2d::Node* root_ = nullptr;
     cocos2d::Node* content_ = nullptr;
-    cocos2d::DrawNode* targetLine_ = nullptr;
-    std::vector<HandCard> handCards_;
+    HandView* hand_ = nullptr;
     std::unordered_map<game::ActorId, cocos2d::MenuItem*> enemyItems_;
     std::unordered_map<game::ActorId, cocos2d::Sprite*> actorSprites_;
 };

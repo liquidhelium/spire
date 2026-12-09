@@ -1,4 +1,5 @@
 #include "scenes/GameSessionScene.hpp"
+#include "scenes/HandView.hpp"
 #include "scenes/MainMenuScene.hpp"
 
 #include "2d/CCAction.h"
@@ -14,7 +15,6 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
-#include "base/CCEventListenerMouse.h"
 #include "platform/desktop/CCGLViewImpl-desktop.h"
 
 #include <algorithm>
@@ -58,18 +58,6 @@ Sprite* artwork(Node& parent, const std::string& path, Vec2 position, Size size)
     auto* sprite = Sprite::create(path); if (!sprite) return nullptr;
     fit(sprite, size); sprite->setPosition(position); parent.addChild(sprite); return sprite;
 }
-Node* handCardNode(const CardView& card, Size size) {
-    auto* item = Node::create(); item->setContentSize(size);
-    if (auto* sprite = Sprite::create(card.artPath)) {
-        fit(sprite, size); sprite->setPosition(Vec2::ZERO);
-        if (!card.affordable) sprite->setOpacity(110);
-        item->addChild(sprite);
-    } else {
-        auto* fallback = face(size, {0.10f, 0.16f, 0.27f, 1}, {0.42f, 0.65f, 0.96f, 1}, cardText(card), 16);
-        fallback->setPosition({-size.width / 2, -size.height / 2}); item->addChild(fallback);
-    }
-    return item;
-}
 MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& callback, bool enabled = true) {
     auto* sprite = Sprite::create(card.artPath);
     if (!sprite) return button(size, cardText(card), 16, callback, enabled);
@@ -98,14 +86,18 @@ GameSessionScene* GameSessionScene::create(std::shared_ptr<session::IGameSession
 bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> session) {
     if (!Scene::init() || !session) return false;
     session_ = std::move(session); snapshot_ = session_->snapshot();
-    background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create();
-    if (!background_ || !root_ || !content_) return false;
-    root_->addChild(content_); root_->setAnchorPoint({0.5f, 0.5f}); root_->setContentSize({kWidth, kHeight});
+    background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create();
+    if (!background_ || !root_ || !content_ || !hand_) return false;
+    root_->addChild(content_); root_->addChild(hand_, 10);
+    root_->setAnchorPoint({0.5f, 0.5f}); root_->setContentSize({kWidth, kHeight});
     addChild(background_); addChild(root_);
+    hand_->setHandlers([this](Vec2 point, game::TargetType type) { return resolveDropTarget(point, type); },
+        [this](std::optional<game::ActorId> target) { return targetPosition(target); },
+        [this](const CardView& card, std::optional<game::ActorId> target) { completeCardPlay(card, target); });
     if (!snapshot_.controlledPlayers.empty()) activePlayerId_ = snapshot_.controlledPlayers.front();
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
         EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }), this);
-    setupInput(); scheduleUpdate(); refresh(); return true;
+    scheduleUpdate(); refresh(); return true;
 }
 
 void GameSessionScene::onEnter() { Scene::onEnter(); layout(); }
@@ -114,132 +106,11 @@ void GameSessionScene::layout() {
     const float scale = std::min(frame.width / kWidth, frame.height / kHeight);
     background_->setContentSize(frame); root_->setScale(scale); root_->setPosition(frame / 2);
 }
-
-void GameSessionScene::setupInput() {
-    auto* mouse = EventListenerMouse::create();
-    mouse->onMouseMove = [this](Event* event) {
-        pointer_ = pointerPosition(event);
-        if (pointerHeld_ && pressedCardId_ && !dragging_ && pointer_.distanceSquared(pointerDown_) > 100.0f) {
-            dragging_ = true;
-            const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == pressedCardId_; });
-            if (it != handCards_.end() && it->card.target == game::TargetType::SingleEnemy) selectCard(pressedCardId_);
-        }
-        auto* hovered = cardAt(pointer_);
-        for (auto& card : handCards_) card.hovered = &card == hovered;
-        updateTargetLine();
-    };
-    mouse->onMouseDown = [this](Event* event) {
-        auto* mouseEvent = static_cast<EventMouse*>(event);
-        if (mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
-        pointer_ = pointerDown_ = pointerPosition(event); pointerHeld_ = true; dragging_ = false;
-        pressedCardId_ = 0;
-        if (auto* card = cardAt(pointer_); card && card->card.affordable && snapshot_.battlePhase == game::BattlePhase::PlayerTurn) {
-            pressedCardId_ = card->card.uid;
-        }
-    };
-    mouse->onMouseUp = [this](Event* event) {
-        auto* mouseEvent = static_cast<EventMouse*>(event);
-        if (mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
-        pointer_ = pointerPosition(event);
-        const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == pressedCardId_; });
-        if (it != handCards_.end()) {
-            const auto card = it->card;
-            const auto enemy = enemyForDrop(pointer_);
-            auto* releasedCard = cardAt(pointer_);
-            const bool wasDragging = dragging_;
-            const bool click = !wasDragging && releasedCard && releasedCard->card.uid == card.uid;
-            pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0;
-            if (wasDragging && card.target == game::TargetType::SingleEnemy && enemy != game::kInvalidActorId) {
-                selectedCardId_ = 0; submit(session::PlayCard{card.uid, enemy}); animateCardPlayed(enemy); return;
-            }
-            if (wasDragging) {
-                selectedCardId_ = 0;
-            } else if (click) playCard(card);
-        }
-        pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0; updateTargetLine();
-    };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
-}
-
-Vec2 GameSessionScene::pointerPosition(Event* event) const {
-    const auto* mouse = static_cast<EventMouse*>(event);
-    return root_->convertToNodeSpace({mouse->getCursorX(), mouse->getCursorY()});
-}
-GameSessionScene::HandCard* GameSessionScene::cardAt(Vec2 point) {
-    HandCard* result = nullptr;
-    for (auto& card : handCards_) {
-        const auto size = card.item->getContentSize();
-        const Rect restBounds(card.restPosition.x - size.width / 2, card.restPosition.y - size.height / 2, size.width, size.height);
-        if (restBounds.containsPoint(point)) result = &card;
-    }
-    return result;
-}
-
-void GameSessionScene::update(float dt) {
+void GameSessionScene::update(float) {
     bool changed = false;
-    for (const auto& update : session_->drainUpdates()) {
-        snapshot_ = update.snapshot;
-        changed = true;
-    }
+    for (const auto& update : session_->drainUpdates()) { snapshot_ = update.snapshot; changed = true; }
     if (changed) refresh();
-    updateCards(dt); updateTargetLine();
 }
-
-game::ActorId GameSessionScene::enemyForDrop(Vec2 point) const {
-    if (point.y < 310.0f) return game::kInvalidActorId;
-    game::ActorId result = game::kInvalidActorId;
-    float nearest = kWidth + 1.0f;
-    for (const auto& [id, item] : enemyItems_) {
-        const auto* enemy = session::findEnemy(snapshot_, id);
-        if (!enemy || !enemy->alive()) continue;
-        const float distance = std::abs(point.x - item->getPositionX());
-        if (distance < nearest) { nearest = distance; result = id; }
-    }
-    return result;
-}
-
-void GameSessionScene::updateCards(float dt) {
-    const float blend = std::min(1.0f, dt * 16.0f);
-    for (std::size_t i = 0; i < handCards_.size(); ++i) {
-        auto& card = handCards_[i];
-        Vec2 target = card.restPosition;
-        float rotation = card.restRotation, scale = 1.0f;
-        const bool selected = card.card.uid == selectedCardId_;
-        if (dragging_ && card.card.uid == pressedCardId_) {
-            target = pointer_; rotation = 0; scale = 1.06f;
-        } else if (card.hovered || selected) {
-            target.y += card.hovered ? 32.0f : 20.0f; rotation = 0; scale = card.hovered ? 1.12f : 1.06f;
-        }
-        card.item->setPosition(card.item->getPosition() + (target - card.item->getPosition()) * blend);
-        card.item->setRotation(card.item->getRotation() + (rotation - card.item->getRotation()) * blend);
-        card.item->setScale(card.item->getScale() + (scale - card.item->getScale()) * blend);
-        card.item->setLocalZOrder(card.hovered || selected || (dragging_ && card.card.uid == pressedCardId_)
-            ? 1000 : static_cast<int>(i));
-    }
-}
-void GameSessionScene::updateTargetLine() {
-    if (!targetLine_) return;
-    targetLine_->clear();
-    const auto it = std::find_if(handCards_.begin(), handCards_.end(), [this](const auto& card) { return card.card.uid == selectedCardId_; });
-    if (it == handCards_.end()) { selectedCardId_ = 0; return; }
-    if (dragging_) {
-        targetId_ = enemyForDrop(pointer_);
-        if (targetId_ == game::kInvalidActorId) return;
-    }
-    const auto enemy = enemyItems_.find(targetId_);
-    if (enemy == enemyItems_.end()) return;
-    const Vec2 end = enemy->second->getPosition();
-    const Vec2 start = it->item->getPosition() + Vec2{0, 90};
-    targetLine_->drawLine(start, end, {0.95f, 0.35f, 0.22f, 0.9f});
-    targetLine_->drawCircle(end, 14, 0, 24, false, {1.0f, 0.58f, 0.28f, 1});
-}
-void GameSessionScene::selectCard(game::CardInstanceId uid) {
-    const auto it = std::find_if(snapshot_.hand.begin(), snapshot_.hand.end(), [uid](const auto& card) { return card.uid == uid; });
-    if (it == snapshot_.hand.end() || !it->affordable) return;
-    selectedCardId_ = uid; targetId_ = snapshot_.enemies.empty() ? game::kInvalidActorId : snapshot_.enemies.front().id;
-    updateTargetLine();
-}
-
 void GameSessionScene::submit(session::Request request) {
     if (submitting_) return;
     submitting_ = true;
@@ -247,26 +118,63 @@ void GameSessionScene::submit(session::Request request) {
     session_->submit({nextRequestId_++, nextSequence_++, snapshot_.scopeId, player}, std::move(request));
     submitting_ = false; update(0);
 }
-void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; selectedCardId_ = 0; refresh(); }
-void GameSessionScene::playCard(const CardView& card) {
-    if (card.target == game::TargetType::SingleEnemy) {
-        if (selectedCardId_ == card.uid) selectedCardId_ = 0;
-        else selectCard(card.uid);
-        updateTargetLine(); return;
+void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; refresh(); }
+
+std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, game::TargetType type) const {
+    if (point.y < 310.0f) return std::nullopt;
+    if (type == game::TargetType::Self) return activePlayerId_;
+    game::ActorId result = game::kInvalidActorId; float nearest = kWidth + 1.0f;
+    if (type == game::TargetType::SingleEnemy) {
+        for (const auto& [id, item] : enemyItems_) {
+            const auto* enemy = session::findEnemy(snapshot_, id); if (!enemy || !enemy->alive()) continue;
+            const float distance = std::abs(point.x - item->getPositionX());
+            if (distance < nearest) { nearest = distance; result = id; }
+        }
+    } else if (type == game::TargetType::SingleAlly) {
+        for (const auto id : snapshot_.controlledPlayers) {
+            const auto actor = actorSprites_.find(id); if (actor == actorSprites_.end()) continue;
+            const float distance = std::abs(point.x - actor->second->getPositionX());
+            if (distance < nearest) { nearest = distance; result = id; }
+        }
     }
-    std::optional<game::ActorId> target;
-    if (card.target == game::TargetType::SingleAlly) target = activePlayerId_;
-    selectedCardId_ = 0; submit(session::PlayCard{card.uid, target}); animateCardPlayed(activePlayerId_);
+    return result == game::kInvalidActorId ? std::nullopt : std::optional<game::ActorId>(result);
 }
-void GameSessionScene::animateCardPlayed(game::ActorId target) {
-    if (const auto it = actorSprites_.find(target); it != actorSprites_.end()) {
-        it->second->runAction(Sequence::create(TintTo::create(0.07f, 255, 110, 100), TintTo::create(0.18f, 255, 255, 255), nullptr));
+Vec2 GameSessionScene::targetPosition(std::optional<game::ActorId> target) const {
+    if (target) if (const auto actor = actorSprites_.find(*target); actor != actorSprites_.end()) return actor->second->getPosition();
+    return {kWidth / 2, 470};
+}
+
+void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game::ActorId> target) {
+    std::unordered_map<game::ActorId, int> previousHp;
+    for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) previousHp[snapshot_.battlePlayers[i].id] = snapshot_.hp[i];
+    for (const auto& enemy : snapshot_.enemies) previousHp[enemy.id] = enemy.hp;
+    const auto requestTarget = card.target == game::TargetType::Self ? std::nullopt : target;
+    submit(session::PlayCard{card.uid, requestTarget}); animateCardEffect(card, previousHp);
+}
+void GameSessionScene::animateCardEffect(const CardView& card, const std::unordered_map<game::ActorId, int>& previousHp) {
+    for (const auto& [id, sprite] : actorSprites_) {
+        int hp = 0; bool enemy = false;
+        if (const auto* view = session::findEnemy(snapshot_, id)) { hp = view->hp; enemy = true; }
+        else {
+            for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i)
+                if (snapshot_.battlePlayers[i].id == id) { hp = snapshot_.hp[i]; break; }
+        }
+        const auto before = previousHp.find(id);
+        const bool damaged = before != previousHp.end() && hp < before->second;
+        const bool addressed = (card.target == game::TargetType::Self && id == activePlayerId_)
+            || (enemy && card.target == game::TargetType::AllEnemies)
+            || (!enemy && card.target == game::TargetType::AllAllies);
+        if (!damaged && !addressed) continue;
+        Color3B color = damaged ? Color3B{255, 100, 95}
+            : card.type == game::CardType::Power ? Color3B{255, 215, 110}
+            : card.type == game::CardType::Attack ? Color3B{255, 255, 255}
+            : enemy ? Color3B{205, 155, 255} : Color3B{110, 235, 205};
+        sprite->runAction(Sequence::create(TintTo::create(0.07f, color.r, color.g, color.b), TintTo::create(0.18f, 255, 255, 255), nullptr));
     }
 }
 
 void GameSessionScene::refresh() {
-    snapshot_ = session_->snapshot(); content_->removeAllChildren();
-    handCards_.clear(); enemyItems_.clear(); actorSprites_.clear(); targetLine_ = nullptr;
+    snapshot_ = session_->snapshot(); content_->removeAllChildren(); enemyItems_.clear(); actorSprites_.clear();
     root_->removeChildByName("screen-art"); root_->removeChildByName("screen-shade");
     std::string background = "backgrounds/bg_ui_command.png";
     if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";
@@ -288,6 +196,12 @@ void GameSessionScene::refresh() {
     case game::RunPhase::ChoosingReward: renderReward(); break;
     case game::RunPhase::Victory: case game::RunPhase::Defeat: renderResult(); break;
     }
+    if (snapshot_.phase != game::RunPhase::InBattle) { hand_->reset(); hand_->setVisible(false); return; }
+    hand_->setVisible(!snapshot_.selection.has_value()); hand_->setDefaults(targetId_, activePlayerId_);
+    std::vector<CardView> hand;
+    if (!snapshot_.selection) std::copy_if(snapshot_.hand.begin(), snapshot_.hand.end(), std::back_inserter(hand),
+        [this](const auto& card) { return card.ownerId == activePlayerId_; });
+    hand_->setCards(std::move(hand), snapshot_.battlePhase == game::BattlePhase::PlayerTurn);
 }
 
 void GameSessionScene::renderMap() {
@@ -308,8 +222,7 @@ void GameSessionScene::renderMap() {
 void GameSessionScene::renderBattle() {
     auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
     for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) {
-        const auto& player = snapshot_.battlePlayers[i];
-        const float x = actorX(i, snapshot_.battlePlayers.size(), false);
+        const auto& player = snapshot_.battlePlayers[i]; const float x = actorX(i, snapshot_.battlePlayers.size(), false);
         const auto character = snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.players.empty()
             ? snapshot_.players.front().character : (i == 0 ? game::CharacterId::BigFatFish : game::CharacterId::SmallFatFish);
         if (auto* sprite = artwork(*content_, characterPath(character) + "idle.png", {x, 475}, {210, 240})) {
@@ -319,8 +232,9 @@ void GameSessionScene::renderBattle() {
         }
         const std::string text = player.name + "\nHP " + std::to_string(snapshot_.hp[i]) + "/" + std::to_string(snapshot_.maxHp[i])
             + "\n能量 " + std::to_string(snapshot_.energy[i]) + "/" + std::to_string(snapshot_.maxEnergy[i]);
-        auto* item = button({230, 100}, text, 19, [this, id = player.id](Ref*) { selectPlayer(id); }, true,
-            player.id == activePlayerId_ ? Color4F{0.12f, 0.38f, 0.23f, 0.94f} : Color4F{0.10f, 0.16f, 0.27f, 0.94f});
+        auto* item = button({230, 100}, text, 19, [this, id = player.id](Ref*) {
+            if (!hand_->playSelected(id)) selectPlayer(id);
+        }, true, player.id == activePlayerId_ ? Color4F{0.12f, 0.38f, 0.23f, 0.94f} : Color4F{0.10f, 0.16f, 0.27f, 0.94f});
         item->setPosition({x, 650}); menu->addChild(item);
     }
     if (snapshot_.enemies.empty()) return;
@@ -336,14 +250,10 @@ void GameSessionScene::renderBattle() {
             + "  护盾 " + std::to_string(enemy.block) + "\n" + enemy.intent.label
             + (enemy.intent.isAttack ? " " + std::to_string(enemy.intent.damage) : "");
         auto* item = button({210, 130}, text, 18, [this, id = enemy.id](Ref*) {
-            targetId_ = id;
-            if (selectedCardId_) { submit(session::PlayCard{selectedCardId_, id}); selectedCardId_ = 0; animateCardPlayed(id); }
-            else refresh();
+            targetId_ = id; if (!hand_->playSelected(id)) refresh();
         }, enemy.alive(), enemy.id == targetId_ ? Color4F{0.48f, 0.15f, 0.13f, 0.96f} : Color4F{0.25f, 0.13f, 0.17f, 0.94f});
         item->setPosition({x, 650}); menu->addChild(item); enemyItems_[enemy.id] = item;
     }
-    targetLine_ = DrawNode::create(); content_->addChild(targetLine_, 900);
-
     if (snapshot_.selection) {
         label(*content_, "请选择一张卡牌", 25, {576, 540});
         std::size_t shown = 0;
@@ -354,29 +264,13 @@ void GameSessionScene::renderBattle() {
         }
         return;
     }
-
-    std::vector<CardView> hand;
-    std::copy_if(snapshot_.hand.begin(), snapshot_.hand.end(), std::back_inserter(hand),
-        [this](const auto& card) { return card.ownerId == activePlayerId_; });
-    const std::size_t count = hand.size();
-    const float cardWidth = count > 7 ? 150.0f : 170.0f;
-    const float spacing = count > 1 ? std::min(cardWidth * 0.82f, 720.0f / static_cast<float>(count - 1)) : 0.0f;
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto& card = hand[i];
-        auto* item = handCardNode(card, {cardWidth, cardWidth * 1.5f});
-        const float offset = static_cast<float>(i) - static_cast<float>(count - 1) * 0.5f;
-        const float normalized = count > 1 ? offset / (static_cast<float>(count - 1) * 0.5f) : 0.0f;
-        const Vec2 rest{kWidth / 2 + offset * spacing, 110.0f + (1.0f - normalized * normalized) * 34.0f};
-        item->setPosition(rest); item->setRotation(normalized * 11.0f); item->setLocalZOrder(static_cast<int>(i)); content_->addChild(item);
-        handCards_.push_back({item, card, rest, normalized * 11.0f, false});
-    }
     if (const auto it = std::find(snapshot_.controlledPlayers.begin(), snapshot_.controlledPlayers.end(), activePlayerId_);
         it != snapshot_.controlledPlayers.end()) {
         const auto index = static_cast<std::size_t>(std::distance(snapshot_.controlledPlayers.begin(), it));
         if (index < snapshot_.drawCounts.size())
             label(*content_, "抽牌 " + std::to_string(snapshot_.drawCounts[index]) + "  ·  量化 " + std::to_string(snapshot_.exhaustCounts[index]), 17, {150, 335});
     }
-    auto* end = button({180, 58}, "结束回合", 20, [this](Ref*) { selectedCardId_ = 0; submit(session::EndTurn{}); },
+    auto* end = button({180, 58}, "结束回合", 20, [this](Ref*) { submit(session::EndTurn{}); },
         snapshot_.battlePhase == game::BattlePhase::PlayerTurn, {0.48f, 0.22f, 0.16f, 0.96f});
     end->setPosition({1040, 105}); menu->addChild(end);
     if (snapshot_.mode == session::GameMode::SoloAdventure
