@@ -61,6 +61,7 @@ Sprite* artwork(Node& parent, const std::string& path, Vec2 position, Size size)
 MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& callback, bool enabled = true) {
     auto* sprite = Sprite::create(card.artPath);
     if (!sprite) return button(size, cardText(card), 16, callback, enabled);
+    sprite->getTexture()->setAntiAliasTexParameters();
     auto* item = MenuItem::create(callback); item->setContentSize(size); item->setEnabled(enabled);
     fit(sprite, size); sprite->setPosition({size.width / 2, size.height / 2});
     if (!enabled) sprite->setOpacity(110);

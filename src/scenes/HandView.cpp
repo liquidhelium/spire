@@ -27,6 +27,7 @@ void fit(Sprite* sprite, Size size) {
 Node* cardNode(const session::CardView& card, Size size, bool playable) {
     auto* node = Node::create(); node->setContentSize(size);
     if (auto* sprite = Sprite::create(card.artPath)) {
+        sprite->getTexture()->setAntiAliasTexParameters();
         fit(sprite, size); sprite->setPosition(Vec2::ZERO); sprite->setOpacity(playable ? 255 : 110); node->addChild(sprite);
     }
     return node;

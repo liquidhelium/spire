@@ -24,8 +24,12 @@ void syncViewSize(cocos2d::GLView* view, int width, int height) {
 
 bool Application::applicationDidFinishLaunching() {
     auto* director=cocos2d::Director::getInstance();
+    auto contextAttrs=cocos2d::GLView::getGLContextAttrs();
+    contextAttrs.multisamplingCount=4;
+    cocos2d::GLView::setGLContextAttrs(contextAttrs);
     auto* view=cocos2d::GLViewImpl::createWithRect("Spire",{0,0,1152,819},1.0f,true);
     if(!view) return false;
+    glEnable(GL_MULTISAMPLE);
     director->setOpenGLView(view);
     director->setProjection(cocos2d::Director::Projection::_2D);
     view_=platform::createDesktopView(view);
