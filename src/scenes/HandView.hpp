@@ -23,12 +23,10 @@ public:
     void setDefaults(game::ActorId enemy, game::ActorId player);
     void setCards(std::vector<session::CardView>, bool interactive);
     void reset();
-    [[nodiscard]] bool hasSelectedCard() const { return selectedCardId_ != 0; }
     [[nodiscard]] std::optional<game::ActorId> selectedTarget() const {
         if (!selectedCardId_ || selectedTargetId_ == game::kInvalidActorId) return std::nullopt;
         return selectedTargetId_;
     }
-    bool playSelected(game::ActorId);
 
 private:
     struct CardSlot {
@@ -46,7 +44,6 @@ private:
     void setupInput();
     void updateCards(float);
     void updateTargetLine();
-    void toggleCard(game::CardInstanceId);
     void beginPlay(CardSlot&, std::optional<game::ActorId>);
     [[nodiscard]] CardSlot* cardAt(cocos2d::Vec2);
     [[nodiscard]] CardSlot* findCard(game::CardInstanceId);

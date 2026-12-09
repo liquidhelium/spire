@@ -85,7 +85,7 @@ void HandView::setupInput() {
                     : card->card.target == game::TargetType::Self ? card->card.ownerId : defaultPlayer_;
             }
         }
-        auto* hovered = cardAt(pointer_);
+        auto* hovered = dragging_ ? nullptr : cardAt(pointer_);
         for (auto& card : cards_) card.hovered = &card == hovered;
         updateTargetLine();
     };
@@ -100,18 +100,12 @@ void HandView::setupInput() {
         if (playing_ || mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
         pointer_ = pointerPosition(event);
         auto* pressed = findCard(pressedCardId_);
-        if (pressed) {
-            const bool wasDragging = dragging_;
-            auto* released = cardAt(pointer_);
-            const bool click = !wasDragging && released == pressed;
-            if (wasDragging) {
+        if (pressed && dragging_) {
+            if (needsTarget(pressed->card.target)) {
                 auto target = resolveTarget_ ? resolveTarget_(pointer_, pressed->card.target) : std::nullopt;
                 if (target) beginPlay(*pressed, target);
                 else { selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; }
-            } else if (click) {
-                if (needsTarget(pressed->card.target)) toggleCard(pressed->card.uid);
-                else beginPlay(*pressed, std::nullopt);
-            }
+            } else if (pointer_.y >= 180.0f) beginPlay(*pressed, std::nullopt);
         }
         if (!playing_) {
             pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0; updateTargetLine();
@@ -200,22 +194,6 @@ void HandView::updateTargetLine() {
         targetLine_->drawSegment(center + Vec2{std::cos(from), std::sin(from)} * circleRadius,
             center + Vec2{std::cos(to), std::sin(to)} * circleRadius, lineRadius, blue);
     }
-}
-void HandView::toggleCard(game::CardInstanceId uid) {
-    if (selectedCardId_ == uid) { selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; }
-    else if (auto* card = findCard(uid)) {
-        selectedCardId_ = uid;
-        selectedTargetId_ = card->card.target == game::TargetType::SingleEnemy ? defaultEnemy_
-            : card->card.target == game::TargetType::Self ? card->card.ownerId : defaultPlayer_;
-    }
-    updateTargetLine();
-}
-bool HandView::playSelected(game::ActorId target) {
-    auto* card = findCard(selectedCardId_);
-    if (!card || playing_) return false;
-    if (card->card.target == game::TargetType::Self && target != card->card.ownerId) return false;
-    if (!needsTarget(card->card.target)) return false;
-    beginPlay(*card, target); return true;
 }
 void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     if (playing_ || (needsTarget(card.card.target) && !target)) return;

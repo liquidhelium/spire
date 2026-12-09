@@ -123,7 +123,7 @@ void GameSessionScene::submit(session::Request request) {
 void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; refresh(); }
 
 std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, game::TargetType type) const {
-    if (point.y < 310.0f) return std::nullopt;
+    if (point.y < 180.0f) return std::nullopt;
     if (type == game::TargetType::Self) return activePlayerId_;
     game::ActorId result = game::kInvalidActorId; float nearest = kWidth + 1.0f;
     if (type == game::TargetType::SingleEnemy) {
@@ -261,9 +261,7 @@ void GameSessionScene::renderBattle() {
         }
         const std::string text = player.name + "\nHP " + std::to_string(snapshot_.hp[i]) + "/" + std::to_string(snapshot_.maxHp[i])
             + "\n能量 " + std::to_string(snapshot_.energy[i]) + "/" + std::to_string(snapshot_.maxEnergy[i]);
-        auto* item = button({230, 100}, text, 19, [this, id = player.id](Ref*) {
-            if (!hand_->playSelected(id)) selectPlayer(id);
-        }, true, player.id == activePlayerId_ ? Color4F{0.12f, 0.38f, 0.23f, 0.94f} : Color4F{0.10f, 0.16f, 0.27f, 0.94f});
+        auto* item = button({230, 100}, text, 19, [this, id = player.id](Ref*) { selectPlayer(id); }, true, player.id == activePlayerId_ ? Color4F{0.12f, 0.38f, 0.23f, 0.94f} : Color4F{0.10f, 0.16f, 0.27f, 0.94f});
         item->setPosition({x, 650}); menu->addChild(item);
     }
     if (snapshot_.enemies.empty()) return;
@@ -278,9 +276,7 @@ void GameSessionScene::renderBattle() {
         const std::string text = enemy.name + "\nHP " + std::to_string(enemy.hp) + "/" + std::to_string(enemy.maxHp)
             + "  护盾 " + std::to_string(enemy.block) + "\n" + enemy.intent.label
             + (enemy.intent.isAttack ? " " + std::to_string(enemy.intent.damage) : "");
-        auto* item = button({210, 130}, text, 18, [this, id = enemy.id](Ref*) {
-            targetId_ = id; if (!hand_->playSelected(id)) refresh();
-        }, enemy.alive(), enemy.id == targetId_ ? Color4F{0.48f, 0.15f, 0.13f, 0.96f} : Color4F{0.25f, 0.13f, 0.17f, 0.94f});
+        auto* item = button({210, 130}, text, 18, [this, id = enemy.id](Ref*) { targetId_ = id; refresh(); }, enemy.alive(), enemy.id == targetId_ ? Color4F{0.48f, 0.15f, 0.13f, 0.96f} : Color4F{0.25f, 0.13f, 0.17f, 0.94f});
         item->setPosition({x, 650}); menu->addChild(item); enemyItems_[enemy.id] = item;
     }
     if (snapshot_.selection) {
