@@ -93,6 +93,13 @@ public:
     void enqueueBottom(std::unique_ptr<IAction> action);
     void enqueueTop(std::unique_ptr<IAction> action);
     void emitEvent(BattleEvent event);
+    void emitRelicTrigger(ActorId ownerId,
+                          std::string_view relicName,
+                          int value = 0,
+                          int secondaryValue = 0,
+                          ActorId targetId = kInvalidActorId);
+    int healActor(ActorId targetId, int amount);
+    void addBonusDrawNextTurn(ActorId playerId, int extraCards);
     void dispatchTrigger(TriggerTiming timing,
                          const BattleEvent& event,
                          std::optional<ActorId> scopedPlayerId = std::nullopt);

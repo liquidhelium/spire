@@ -21,7 +21,7 @@ private:
         case CardOperation::MultiplyPoison:
             if (const auto* target = engine.findActor(target_); target && target->isAlive()) {
                 const int layers = clampAmount(static_cast<std::int64_t>(value_ - 1) * target->statusStacks(StatusType::Poison));
-                if (layers > 0) engine.enqueueTop(std::make_unique<ApplyStatusAction>(source_, target_, StatusType::Poison, layers));
+                if (layers > 0) engine.enqueueTop(std::make_unique<ApplyStatusAction>(source_, target_, StatusType::Poison, layers, false));
             }
             break;
         case CardOperation::Copy: if (def_) engine.copyToDiscard(source_, *def_); break;

@@ -195,6 +195,7 @@ std::string formatDeckSummary(const CardRegistry& registry,
 AdventureRun::AdventureRun(AdventureConfig config)
     : config_(std::move(config)),
       registry_(CardRegistry::createOfficialRegistry()),
+      relicRegistry_(RelicRegistry::createOfficialRegistry()),
       rng_(config_.seed),
       nodes_(buildAct1Map()),
       completed_(nodes_.size(), false),
@@ -204,6 +205,45 @@ AdventureRun::AdventureRun(AdventureConfig config)
         : maxHp_;
     if (config_.customStarterDeckIds) masterDeck_ = registry_.filterDeckIds(*config_.customStarterDeckIds);
     if (masterDeck_.empty()) masterDeck_ = starterDeck(config_.character);
+    if (config_.customStarterRelicIds) {
+        relicIds_ = relicRegistry_.filterRelicIds(*config_.customStarterRelicIds);
+    } else {
+        relicIds_ = {starterRelic(config_.character)};
+    }
+}
+
+bool AdventureRun::hasRelic(std::string_view relicId) const {
+    return std::find(relicIds_.begin(), relicIds_.end(), relicId) != relicIds_.end();
+}
+
+bool AdventureRun::addRelic(std::string_view relicId) {
+    if (!relicRegistry_.find(relicId) || hasRelic(relicId)) {
+        return false;
+    }
+    relicIds_.emplace_back(relicId);
+    return true;
+}
+
+std::vector<std::string> AdventureRun::availableRewardRelics() const {
+    std::vector<std::string> available;
+    for (const auto& id : relicRewardPool()) {
+        if (relicRegistry_.find(id) && !hasRelic(id)) {
+            available.push_back(id);
+        }
+    }
+    return available;
+}
+
+std::vector<std::string> AdventureRun::rollRelicRewards(std::size_t count) {
+    auto candidates = availableRewardRelics();
+    std::vector<std::string> result;
+    result.reserve(std::min(count, candidates.size()));
+    while (result.size() < count && !candidates.empty()) {
+        const auto pick = std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng_);
+        result.push_back(std::move(candidates[pick]));
+        candidates.erase(candidates.begin() + static_cast<std::ptrdiff_t>(pick));
+    }
+    return result;
 }
 
 std::vector<int> AdventureRun::availableNextNodes() const {
@@ -239,6 +279,13 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
     ++battleIndex_;
     const std::uint64_t battleSeed = rng_();
     auto engine = std::make_unique<BattleEngine>(registry_, battleSeed);
+    std::vector<std::unique_ptr<IRelic>> equippedRelics;
+    equippedRelics.reserve(relicIds_.size());
+    for (const auto& relicId : relicIds_) {
+        if (auto relic = relicRegistry_.create(relicId)) {
+            equippedRelics.push_back(std::move(relic));
+        }
+    }
     engine->addPlayer(PlayerSetup{
         .name = heroName(),
         .maxHp = maxHp_,
@@ -246,7 +293,7 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
         .drawPerTurn = 5,
         .starterDeckIds = masterDeck_,
         .passive = nullptr,
-        .relics = {},
+        .relics = std::move(equippedRelics),
         .startingHp = hp_,
     });
     populateEncounter(*engine, nodes_[static_cast<std::size_t>(nodeId)].encounter);

@@ -74,6 +74,7 @@ enum class TriggerTiming {
     OnStatusApplied,
     OnTurnEnd,
     OnCardExhausted,
+    OnBattleEnd,
 };
 
 enum class CommandError {
@@ -209,6 +210,7 @@ enum class CommandError {
     case TriggerTiming::OnTurnEnd:
         return "OnTurnEnd";
     case TriggerTiming::OnCardExhausted: return "OnCardExhausted";
+    case TriggerTiming::OnBattleEnd: return "OnBattleEnd";
     }
     return "Unknown";
 }
@@ -446,6 +448,7 @@ enum class CharacterId { BigFatFish, SmallFatFish };
     case TriggerTiming::OnStatusApplied: return "施加状态";
     case TriggerTiming::OnTurnEnd: return "回合结束";
     case TriggerTiming::OnCardExhausted: return "量化卡牌";
+    case TriggerTiming::OnBattleEnd: return "战斗结束";
     }
     return "未知";
 }

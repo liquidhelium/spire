@@ -3,6 +3,7 @@
 #include "spire/game/battle/BattleEngine.hpp"
 #include "spire/game/battle/Card.hpp"
 #include "spire/game/battle/Combatant.hpp"
+#include "spire/game/battle/Relic.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -88,6 +89,7 @@ struct AdventureConfig {
     std::uint64_t seed = 2026ULL;
     std::optional<int> startingHp;
     std::optional<std::vector<std::string>> customStarterDeckIds = std::nullopt;
+    std::optional<std::vector<std::string>> customStarterRelicIds = std::nullopt;
 };
 
 [[nodiscard]] constexpr int characterMaxHp(CharacterId id) { return id == CharacterId::BigFatFish ? 80 : 70; }
@@ -122,7 +124,13 @@ public:
     [[nodiscard]] const char* heroName() const { return toDisplayName(config_.character); }
     [[nodiscard]] const AdventureConfig& config() const { return config_; }
     [[nodiscard]] const CardRegistry& registry() const { return registry_; }
+    [[nodiscard]] const RelicRegistry& relicRegistry() const { return relicRegistry_; }
     [[nodiscard]] const std::vector<std::string>& masterDeck() const { return masterDeck_; }
+    [[nodiscard]] const std::vector<std::string>& relicIds() const { return relicIds_; }
+    [[nodiscard]] bool hasRelic(std::string_view relicId) const;
+    bool addRelic(std::string_view relicId);
+    [[nodiscard]] std::vector<std::string> availableRewardRelics() const;
+    [[nodiscard]] std::vector<std::string> rollRelicRewards(std::size_t count = 1);
     [[nodiscard]] const std::vector<MapNode>& nodes() const { return nodes_; }
     [[nodiscard]] bool isNodeCompleted(int nodeId) const;
     [[nodiscard]] int completedNodeCount() const;
@@ -137,6 +145,7 @@ private:
 
     AdventureConfig config_;
     CardRegistry registry_;
+    RelicRegistry relicRegistry_;
     std::mt19937_64 rng_;
     std::vector<MapNode> nodes_;
     std::vector<bool> completed_;
@@ -147,6 +156,7 @@ private:
     int maxHp_ = 80;
     int battleIndex_ = 0;
     std::vector<std::string> masterDeck_;
+    std::vector<std::string> relicIds_;
     std::vector<std::string> rewardChoices_;
     std::unique_ptr<BattleEngine> activeBattle_;
 };

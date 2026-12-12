@@ -144,8 +144,10 @@ std::string ClearBlockAction::debugName() const {
     return "ClearBlockAction";
 }
 
-ApplyStatusAction::ApplyStatusAction(ActorId sourceId, ActorId targetId, StatusType status, int stacks)
-    : sourceId_(sourceId), targetId_(targetId), status_(status), stacks_(stacks) {}
+ApplyStatusAction::ApplyStatusAction(ActorId sourceId, ActorId targetId, StatusType status, int stacks,
+                                     bool allowRelicBonus)
+    : sourceId_(sourceId), targetId_(targetId), status_(status), stacks_(stacks),
+      allowRelicBonus_(allowRelicBonus) {}
 
 void ApplyStatusAction::execute(BattleEngine& engine) {
     if (stacks_ <= 0) {
@@ -166,6 +168,7 @@ void ApplyStatusAction::execute(BattleEngine& engine) {
     event.status = status_;
     event.secondaryValue = target->statusStacks(status_);
     event.value = event.secondaryValue - before;
+    event.flag = allowRelicBonus_;
     engine.emitEvent(event);
 
     engine.dispatchTrigger(TriggerTiming::OnStatusApplied, event);

@@ -87,7 +87,8 @@ private:
 
 class ApplyStatusAction final : public IAction {
 public:
-    ApplyStatusAction(ActorId sourceId, ActorId targetId, StatusType status, int stacks);
+    ApplyStatusAction(ActorId sourceId, ActorId targetId, StatusType status, int stacks,
+                      bool allowRelicBonus = true);
     [[nodiscard]] std::string debugName() const override;
 
 private:
@@ -97,6 +98,7 @@ private:
     ActorId targetId_;
     StatusType status_;
     int stacks_;
+    bool allowRelicBonus_ = true;
 };
 
 class TriggerPoisonAction final : public IAction {

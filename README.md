@@ -64,9 +64,10 @@ xmake -y
 ## 当前规则内容
 
 - `CardRegistry::createOfficialRegistry()` 注册双角色 56 张基础/升级卡，含稀有度、卡池、X 费和插画路径元数据。
+- `RelicRegistry::createOfficialRegistry()` 注册 6 个正式遗物（大肥鱼初始 `自动备份`、小肥鱼初始 `预加载缓存`，以及 `前置堡垒机`、`涡轮散热扇`、`恶意载荷芯片`、`UPS备用电源`），覆盖战斗开始/回合开始/出牌/施加幻觉/回合结束/战斗结束 6 个触发时机；`AdventureRun` 默认装配角色初始遗物、跨战按装备顺序注入，并预留 `addRelic()` / `rollRelicRewards()` 供后续地图节点挂载（当前 `spire_tests` 共 53 项回归测试全通过）。
 - 显式 `uint64_t` 种子驱动洗牌、遭遇和奖励；支持抽牌堆、手牌、弃牌堆和量化堆。
 - 攻击、效果、穿透三类伤害；算力、幻觉、虚弱、易伤、留盾、反伤等状态。
 - 原子动作队列、触发顺序、战内选牌挂起、动态伤害预览和中文事件日志。
 - 1～N 名玩家同步回合；局域网主机持有权威规则，远端通过相同请求/快照接口操作。
 
-新增卡牌从 `src/game/content/OfficialCards.cpp` 与规则效果接口入手；新增界面只消费快照，不应重新引入场景到可变规则对象的依赖。
+新增卡牌从 `src/game/content/OfficialCards.cpp` 与规则效果接口入手，新增遗物从 `include/spire/game/battle/Relic.hpp` 与 `src/game/content/OfficialRelics.cpp` 入手；新增界面只消费快照，不应重新引入场景到可变规则对象的依赖。

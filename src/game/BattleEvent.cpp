@@ -124,7 +124,15 @@ std::string formatEventDisplay(const BattleEvent& e, const BattleEngine& engine)
     case StatusApplied: out << actor(e.sourceId) << "向" << actor(e.targetId) << "施加 " << e.value << " 层" << toDisplayName(e.status); break;
     case StatusTriggered: out << actor(e.targetId) << "触发" << toDisplayName(e.status) << "（" << e.value << " 层）"; break;
     case StatusDecayed: out << actor(e.targetId) << "的" << toDisplayName(e.status) << "衰减，剩余 " << e.secondaryValue << " 层"; break;
-    case RelicTriggered: out << actor(e.sourceId) << "触发遗物"; break;
+    case RelicTriggered:
+        out << actor(e.sourceId) << "触发遗物";
+        if (!e.detail.empty()) {
+            out << "「" << e.detail << "」";
+        }
+        if (e.value != 0) {
+            out << "（" << e.value << "）";
+        }
+        break;
     case PassiveTriggered: out << actor(e.sourceId) << "触发被动效果"; break;
     case EnemyIntentUpdated:
     case EnemyActed:

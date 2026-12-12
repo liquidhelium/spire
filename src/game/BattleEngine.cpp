@@ -440,6 +440,45 @@ void BattleEngine::emitEvent(BattleEvent event) {
     eventLog_.push_back(std::move(event));
 }
 
+void BattleEngine::emitRelicTrigger(ActorId ownerId,
+                                    std::string_view relicName,
+                                    int value,
+                                    int secondaryValue,
+                                    ActorId targetId) {
+    BattleEvent event;
+    event.type = BattleEventType::RelicTriggered;
+    event.round = round_;
+    event.sourceId = ownerId;
+    event.targetId = targetId == kInvalidActorId ? ownerId : targetId;
+    event.value = value;
+    event.secondaryValue = secondaryValue;
+    event.detail = std::string(relicName);
+    emitEvent(std::move(event));
+}
+
+int BattleEngine::healActor(ActorId targetId, int amount) {
+    if (amount <= 0) {
+        return 0;
+    }
+    Actor* target = findActor(targetId);
+    if (!target || !target->isAlive()) {
+        return 0;
+    }
+    const int missing = std::max(0, target->maxHp - target->hp);
+    const int healed = std::min(amount, missing);
+    target->hp += healed;
+    return healed;
+}
+
+void BattleEngine::addBonusDrawNextTurn(ActorId playerId, int extraCards) {
+    if (extraCards <= 0) {
+        return;
+    }
+    if (auto* player = findPlayer(playerId); player && player->isAlive()) {
+        player->bonusDrawNextTurn = clampAmount(static_cast<std::int64_t>(player->bonusDrawNextTurn) + extraCards);
+    }
+}
+
 void BattleEngine::emitStatusTrigger(ActorId owner, StatusType status, int stacks) {
     BattleEvent event;
     event.type = BattleEventType::StatusTriggered;
@@ -689,6 +728,12 @@ void BattleEngine::beginPlayerTurn() {
                 if (enemy.isAlive()) enqueueBottom(std::make_unique<ApplyStatusAction>(player.id, enemy.id, StatusType::Poison, poison));
             }
         }
+    }
+    drainActionQueue();
+    if (checkBattleEnd()) return;
+
+    for (auto& player : players_) {
+        if (!player.isAlive()) continue;
         const int delta = player.maxEnergy - player.energy;
         player.energy = player.maxEnergy;
         if (delta != 0) {
@@ -702,13 +747,17 @@ void BattleEngine::beginPlayerTurn() {
         }
     }
 
-    dispatchTrigger(TriggerTiming::OnTurnStart, turnStart);
-
-    for (const auto& player : players_) {
+    for (auto& player : players_) {
         if (player.isAlive()) {
-            enqueueBottom(std::make_unique<DrawCardAction>(player.id, player.drawPerTurn));
+            const int bonus = std::exchange(player.bonusDrawNextTurn, 0);
+            const int drawCount = clampAmount(static_cast<std::int64_t>(player.drawPerTurn) + bonus);
+            enqueueBottom(std::make_unique<DrawCardAction>(player.id, drawCount));
         }
     }
+    drainActionQueue();
+    if (checkBattleEnd()) return;
+
+    dispatchTrigger(TriggerTiming::OnTurnStart, turnStart);
     drainActionQueue();
     if (checkBattleEnd()) {
         return;
@@ -857,15 +906,16 @@ void BattleEngine::decideAllEnemyIntents() {
 }
 
 std::optional<BattlePhase> BattleEngine::battleOutcome() const {
-    const bool anyEnemyAlive = std::any_of(enemies_.begin(), enemies_.end(),
-                                           [](const EnemyState& e) { return e.isAlive(); });
-    if (!anyEnemyAlive) {
-        return BattlePhase::Victory;
-    }
+    // A lethal retaliation can leave both sides dead. Victory requires a survivor.
     const bool anyPlayerAlive = std::any_of(players_.begin(), players_.end(),
                                             [](const PlayerState& p) { return p.isAlive(); });
     if (!anyPlayerAlive) {
         return BattlePhase::Defeat;
+    }
+    const bool anyEnemyAlive = std::any_of(enemies_.begin(), enemies_.end(),
+                                           [](const EnemyState& e) { return e.isAlive(); });
+    if (!anyEnemyAlive) {
+        return BattlePhase::Victory;
     }
     return std::nullopt;
 }
@@ -884,6 +934,9 @@ bool BattleEngine::checkBattleEnd() {
     endEvent.round = round_;
     endEvent.flag = (phase_ == BattlePhase::Victory);
     endEvent.detail = phase_ == BattlePhase::Victory ? "Victory" : "Defeat";
+    if (phase_ == BattlePhase::Victory) {
+        dispatchTrigger(TriggerTiming::OnBattleEnd, endEvent);
+    }
     emitEvent(std::move(endEvent));
     return true;
 }

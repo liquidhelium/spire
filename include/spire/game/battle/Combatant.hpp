@@ -5,6 +5,7 @@
 #include "spire/game/battle/Types.hpp"
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -82,6 +83,9 @@ public:
     virtual ~IRelic() = default;
     [[nodiscard]] virtual std::string id() const = 0;
     [[nodiscard]] virtual std::string name() const = 0;
+    [[nodiscard]] virtual std::string description() const { return {}; }
+    [[nodiscard]] virtual std::string iconPath() const { return {}; }
+    [[nodiscard]] virtual std::optional<int> counter() const { return std::nullopt; }
     virtual void onTrigger(TriggerTiming timing,
                            const BattleEvent& event,
                            BattleEngine& engine,
@@ -128,6 +132,7 @@ struct PlayerState : Actor {
     int energy = 0;
     int maxEnergy = 3;
     int drawPerTurn = 5;
+    int bonusDrawNextTurn = 0;
     bool endedTurn = false;
     Deck deck;
     std::unique_ptr<ICharacterPassive> passive;

@@ -5,6 +5,7 @@
 #include "spire/game/battle/BattleEvent.hpp"
 #include "spire/game/battle/Card.hpp"
 #include "spire/game/battle/Combatant.hpp"
+#include "spire/game/battle/Relic.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -1323,15 +1324,33 @@ void testReentrancyRejectedDuringHook() {
 
 // Small deterministic battles: all supplied cards start in hand. Store UIDs,
 // never pointers into a hand across a mutating command.
+std::size_t eventIndex(const std::vector<BattleEvent>& events, BattleEventType type, std::size_t start = 0) {
+    for (std::size_t i = start; i < events.size(); ++i) {
+        if (events[i].type == type) return i;
+    }
+    throw std::runtime_error(std::string("Missing event: ") + toString(type));
+}
+
+void equip(PlayerSetup& setup, const std::vector<std::string>& ids) {
+    static const auto registry = RelicRegistry::createOfficialRegistry();
+    for (const auto& id : ids) {
+        auto relic = registry.create(id);
+        TEST_CHECK(relic != nullptr);
+        setup.relics.push_back(std::move(relic));
+    }
+}
+
 struct Fight {
     CardRegistry registry = CardRegistry::createOfficialRegistry();
     BattleEngine engine{registry, 2718};
     ActorId owner;
-    Fight(std::vector<std::string> deck, std::vector<int> enemyHp = {100}, int attack = 0) {
+    Fight(std::vector<std::string> deck, std::vector<int> enemyHp = {100}, int attack = 0,
+          const std::vector<std::string>& relics = {}, int draw = 10) {
         PlayerSetup setup;
         setup.name = "大肥鱼";
-        setup.drawPerTurn = 10;
+        setup.drawPerTurn = draw;
         setup.starterDeckIds = std::move(deck);
+        equip(setup, relics);
         owner = engine.addPlayer(std::move(setup));
         for (int hp : enemyHp) engine.addEnemy({"敌人", hp, std::make_unique<BasicAttackEnemyAI>(attack)});
         TEST_CHECK(engine.startBattle().ok);
@@ -1455,10 +1474,21 @@ void testAdventureRunBranchingRewardAndVictory() {
         TEST_CHECK(run.phase() == RunPhase::InBattle && run.activeBattle() == b0);
     }
 
-    // Intentionally end turn 1 once so player takes 6 dmg from Cultist -> verifies HP carry-over!
+    // Two unblocked hits leave room for the full heal even if the rest is flawless.
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
+    TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
+    TEST_CHECK(b0->players().front().hp == 68);
     autoWinBattle(*b0);
     const int hpAfterNode0 = b0->players().front().hp;
+    int damageTaken = 0;
+    for (const auto& e : b0->eventLog()) {
+        if (e.type == BattleEventType::DamageDealt && e.targetId == b0->players().front().id)
+            damageTaken += e.tertiaryValue;
+    }
+    TEST_CHECK(hpAfterNode0 == 80 - damageTaken + 6);
+    TEST_CHECK(countEventType(b0->eventLog(), BattleEventType::RelicTriggered) == 1);
+    const auto& heal = b0->eventLog()[eventIndex(b0->eventLog(), BattleEventType::RelicTriggered)];
+    TEST_CHECK(heal.detail == "自动备份" && heal.value == 6 && heal.secondaryValue == hpAfterNode0);
     TEST_CHECK(hpAfterNode0 < 80 && hpAfterNode0 > 0);
 
     TEST_CHECK(run.finishActiveBattle());
@@ -2334,6 +2364,441 @@ void testStableOfficialCardLists() {
     }
 }
 
+void testOfficialRelicCatalog() {
+    struct Expected {
+        const char* id;
+        const char* name;
+        CardPool pool;
+        RelicRarity rarity;
+        TriggerTiming timing;
+        const char* label;
+        bool counter;
+    };
+    const Expected expected[] = {
+        {"auto_backup", "自动备份", CardPool::BigFatFish, RelicRarity::Starter, TriggerTiming::OnBattleEnd, "战斗结束", false},
+        {"bastion_host", "前置堡垒机", CardPool::Shared, RelicRarity::Common, TriggerTiming::OnBattleStart, "战斗开始", false},
+        {"malicious_payload_chip", "恶意载荷芯片", CardPool::Shared, RelicRarity::Uncommon, TriggerTiming::OnStatusApplied, "施加【幻觉】时", false},
+        {"preload_cache", "预加载缓存", CardPool::SmallFatFish, RelicRarity::Starter, TriggerTiming::OnBattleStart, "战斗开始", false},
+        {"turbo_fan", "涡轮散热扇", CardPool::Shared, RelicRarity::Uncommon, TriggerTiming::OnCardPlayed, "出牌时", true},
+        {"ups_backup_power", "UPS备用电源", CardPool::Shared, RelicRarity::Common, TriggerTiming::OnTurnEnd, "回合结束", false},
+    };
+    const auto registry = RelicRegistry::createOfficialRegistry();
+    const auto list = registry.listRelics();
+    TEST_CHECK(list.size() == std::size(expected) && list == registry.listRelics());
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const auto& want = expected[i];
+        const auto* def = list[i];
+        TEST_CHECK(def && def == registry.find(want.id) && def->id == want.id && def->name == want.name);
+        TEST_CHECK(def->pool == want.pool && def->rarity == want.rarity && def->trigger == want.timing);
+        TEST_CHECK(def->triggerLabel == want.label && def->hasCounter == want.counter);
+        TEST_CHECK(def->iconPath == "relics/" + def->name + ".png" && !def->description.empty());
+        const auto relic = registry.create(want.id);
+        TEST_CHECK(relic && relic->id() == def->id && relic->name() == def->name);
+        TEST_CHECK(relic->description() == def->description && relic->iconPath() == def->iconPath);
+        TEST_CHECK(relic->counter() == (want.counter ? std::optional<int>{0} : std::nullopt));
+    }
+    TEST_CHECK(!registry.find("missing") && !registry.create("missing"));
+    TEST_CHECK(starterRelic(CharacterId::BigFatFish) == "auto_backup");
+    TEST_CHECK(starterRelic(CharacterId::SmallFatFish) == "preload_cache");
+    const std::vector<std::string> pool{"bastion_host", "turbo_fan", "malicious_payload_chip", "ups_backup_power"};
+    TEST_CHECK(relicRewardPool() == pool);
+    const std::vector<std::string> filtered{"turbo_fan", "auto_backup"};
+    TEST_CHECK(registry.filterRelicIds({"", "turbo_fan", "bad", "auto_backup", "turbo_fan"}) == filtered);
+}
+
+void testOpeningRelicOrderAndDrawLimit() {
+    for (bool cacheFirst : {false, true}) {
+        std::vector<std::string> ids{"bastion_host", "preload_cache"};
+        if (cacheFirst) std::reverse(ids.begin(), ids.end());
+        Fight f(std::vector<std::string>(12, "token_strike"), {100}, 0, ids, 5);
+        const auto& events = f.engine.eventLog();
+        TEST_CHECK(countEventType(events, BattleEventType::RelicTriggered) == 2);
+        const auto first = eventIndex(events, BattleEventType::RelicTriggered);
+        const auto second = eventIndex(events, BattleEventType::RelicTriggered, first + 1);
+        const auto gain = eventIndex(events, BattleEventType::BlockGained);
+        TEST_CHECK(eventIndex(events, BattleEventType::BattleStarted) < first);
+        TEST_CHECK(first < gain && (cacheFirst ? second < gain : gain < second));
+        TEST_CHECK(std::max(second, gain) < eventIndex(events, BattleEventType::CardDrawn));
+        const auto& cache = events[cacheFirst ? first : second];
+        const auto& host = events[cacheFirst ? second : first];
+        TEST_CHECK(cache.detail == "预加载缓存" && cache.value == 2 && cache.sourceId == f.owner);
+        TEST_CHECK(host.detail == "前置堡垒机" && host.value == 7 && host.targetId == f.owner);
+        TEST_CHECK(f.hero().block == 7 && f.hero().deck.hand().size() == 7 && f.hero().bonusDrawNextTurn == 0);
+        const auto next = f.end();
+        TEST_CHECK(f.hero().block == 0 && f.hero().deck.hand().size() == 5);
+        TEST_CHECK(countEventType(next.events, BattleEventType::CardDrawn) == 5);
+        TEST_CHECK(countEventType(next.events, BattleEventType::RelicTriggered) == 0);
+    }
+    for (int draw : {9, std::numeric_limits<int>::max()}) {
+        Fight capped(std::vector<std::string>(12, "firewall"), {100}, 0, {"preload_cache"}, draw);
+        TEST_CHECK(capped.hero().deck.hand().size() == 10 && capped.hero().deck.drawPile().size() == 2);
+        TEST_CHECK(countEventType(capped.engine.eventLog(), BattleEventType::HandFull) == 1);
+        TEST_CHECK(capped.hero().bonusDrawNextTurn == 0);
+    }
+}
+
+void testBastionHostSynergies() {
+    Fight f({"compute_recoil", "machine_redundancy"}, {100}, 0, {"bastion_host"});
+    f.play("compute_recoil");
+    TEST_CHECK(f.foe().hp == 93 && f.hero().block == 7);
+    f.play("machine_redundancy");
+    TEST_CHECK(f.hero().block == 14);
+    Fight retained({"on_premise"}, {100}, 0, {"bastion_host"});
+    retained.play("on_premise");
+    retained.end();
+    TEST_CHECK(retained.hero().block == 7 && retained.engine.round() == 2);
+}
+
+void testTurboFanAttackCounting() {
+    Fight f({"moe_sparse_activation+", "deep_thinking", "firewall", "hallucination_induction",
+             "zero_cost_distillation", "zero_cost_distillation", "zero_cost_distillation",
+             "zero_cost_distillation", "zero_cost_distillation"}, {100}, 0, {"turbo_fan"});
+    const auto& fan = *f.hero().relics.front();
+    TEST_CHECK(fan.counter() == 0);
+    f.play("moe_sparse_activation+"); // Three hits, one card.
+    TEST_CHECK(fan.counter() == 1);
+    f.play("deep_thinking");
+    f.play("firewall");
+    TEST_CHECK(fan.counter() == 1 && f.hero().block == 5);
+    f.play("hallucination_induction");
+    TEST_CHECK(fan.counter() == 2);
+    for (int proc = 1; proc <= 2; ++proc) {
+        if (proc == 2) {
+            f.play("zero_cost_distillation");
+            f.play("zero_cost_distillation");
+            TEST_CHECK(fan.counter() == 2);
+        }
+        const auto third = f.play("zero_cost_distillation");
+        TEST_CHECK(fan.counter() == 0 && f.hero().block == 5 + 4 * proc);
+        const auto index = eventIndex(third.events, BattleEventType::RelicTriggered);
+        TEST_CHECK(third.events[index].detail == "涡轮散热扇" && third.events[index].value == 4);
+        TEST_CHECK(eventIndex(third.events, BattleEventType::CardCopied) < index);
+    }
+    f.play("zero_cost_distillation");
+    TEST_CHECK(fan.counter() == 1 && countEventType(f.engine.eventLog(), BattleEventType::RelicTriggered) == 2);
+    f.end();
+    TEST_CHECK(fan.counter() == 0 && f.hero().block == 0);
+}
+
+void testTurboFanDeferredAndLethalAttacks() {
+    for (const std::string third : {"compute_recoil", "context_rollback", "token_strike"}) {
+        const bool lethal = third == "token_strike";
+        Fight f({"token_strike", "token_strike", third}, {lethal ? 18 : 100}, 0, {"turbo_fan", "bastion_host"});
+        const auto& fan = *f.hero().relics.front();
+        const auto first = f.uid("token_strike");
+        f.play("token_strike");
+        f.play("token_strike");
+        TEST_CHECK(fan.counter() == 2);
+        const auto result = f.play(third);
+        if (lethal) {
+            TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().block == 7);
+            TEST_CHECK(countEventType(result.events, BattleEventType::RelicTriggered) == 0);
+            TEST_CHECK(countEventType(result.events, BattleEventType::BlockGained) == 0);
+            continue;
+        }
+        if (third == "compute_recoil") {
+            TEST_CHECK(f.foe().hp == 100 - 12 - 7);
+            TEST_CHECK(eventIndex(result.events, BattleEventType::DamageDealt) < eventIndex(result.events, BattleEventType::RelicTriggered));
+        } else {
+            TEST_CHECK(f.engine.pendingSelection() && fan.counter() == 2 && f.hero().block == 7);
+            TEST_CHECK(countEventType(result.events, BattleEventType::RelicTriggered) == 0);
+            const auto chosen = f.select(first);
+            TEST_CHECK(chosen.events.front().toPile == PileType::Draw);
+            TEST_CHECK(eventIndex(chosen.events, BattleEventType::CardMoved) < eventIndex(chosen.events, BattleEventType::RelicTriggered));
+        }
+        TEST_CHECK(fan.counter() == 0 && f.hero().block == 11);
+    }
+}
+
+// Every eligible application must be followed immediately by exactly one +1,
+// before any other target or the next effect on the same card.
+void checkChipApplications(const std::vector<BattleEvent>& events, ActorId owner,
+                           const std::vector<ActorId>& targets, int base) {
+    TEST_CHECK(countEventType(events, BattleEventType::RelicTriggered) == static_cast<int>(targets.size()));
+    std::size_t applied = 0;
+    for (std::size_t i = 0; i < events.size(); ++i) {
+        const auto& original = events[i];
+        if (original.type != BattleEventType::StatusApplied || original.status != StatusType::Poison) continue;
+        TEST_CHECK(applied < targets.size() && i + 2 < events.size());
+        const auto target = targets[applied++];
+        TEST_CHECK(original.sourceId == owner && original.targetId == target && original.value == base && original.flag);
+        const auto& chip = events[++i];
+        TEST_CHECK(chip.type == BattleEventType::RelicTriggered && chip.detail == "恶意载荷芯片");
+        TEST_CHECK(chip.sourceId == owner && chip.targetId == target && chip.value == 1);
+        const auto& bonus = events[++i];
+        TEST_CHECK(bonus.type == BattleEventType::StatusApplied && bonus.status == StatusType::Poison);
+        TEST_CHECK(bonus.sourceId == owner && bonus.targetId == target && bonus.value == 1 && !bonus.flag);
+        TEST_CHECK(bonus.secondaryValue == original.secondaryValue + 1);
+    }
+    TEST_CHECK(applied == targets.size());
+}
+
+void testPayloadChipDirectAndMultiply() {
+    Fight f({"data_poisoning", "open_source_fission", "open_source_fission+"}, {100}, 0, {"malicious_payload_chip"});
+    checkChipApplications(f.play("data_poisoning").events, f.owner, {f.foe().id}, 3);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 4);
+    for (const std::string card : {"open_source_fission", "open_source_fission+"}) {
+        const auto result = f.play(card);
+        TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == (card == "open_source_fission" ? 8 : 24));
+        TEST_CHECK(countEventType(result.events, BattleEventType::RelicTriggered) == 0);
+        TEST_CHECK(countEventType(result.events, BattleEventType::StatusApplied) == 1);
+        TEST_CHECK(!result.events[eventIndex(result.events, BattleEventType::StatusApplied)].flag);
+    }
+    Fight lethal({"data_poisoning"}, {5, 10}, 0, {"malicious_payload_chip"});
+    const auto hit = lethal.play("data_poisoning");
+    TEST_CHECK(!lethal.foe().isAlive() && countEventType(hit.events, BattleEventType::RelicTriggered) == 0);
+    TEST_CHECK(countEventType(hit.events, BattleEventType::StatusApplied) == 0);
+
+    Fight saturated({"data_poisoning", "open_source_fission+"}, {100}, 0, {"malicious_payload_chip"});
+    constexpr int limit = std::numeric_limits<int>::max();
+    saturated.foe().addStatus(StatusType::Poison, limit - 4);
+    saturated.play("data_poisoning");
+    TEST_CHECK(saturated.foe().statusStacks(StatusType::Poison) == limit);
+    saturated.play("open_source_fission+");
+    TEST_CHECK(saturated.foe().statusStacks(StatusType::Poison) == limit);
+    TEST_CHECK(countEventType(saturated.engine.eventLog(), BattleEventType::RelicTriggered) == 1);
+}
+
+void testPayloadChipGroupAndTurnPowers() {
+    Fight group({"open_source_prosperity"}, {100, 100}, 0, {"malicious_payload_chip"});
+    const auto cast = group.play("open_source_prosperity");
+    checkChipApplications(cast.events, group.owner, {group.foe().id, group.foe(1).id}, 4);
+    for (const auto& enemy : group.engine.enemies()) TEST_CHECK(enemy.statusStacks(StatusType::Poison) == 5);
+
+    Fight f({"continuous_finetuning", "deep_thinking", "firewall"}, {100, 100}, 0, {"malicious_payload_chip"});
+    f.play("continuous_finetuning");
+    f.play("deep_thinking");
+    f.play("firewall");
+    TEST_CHECK(countEventType(f.engine.eventLog(), BattleEventType::RelicTriggered) == 0);
+    const auto turn = f.end();
+    checkChipApplications(turn.events, f.owner, {f.foe().id, f.foe(1).id}, 2);
+    TEST_CHECK(f.hero().block == 0 && f.hero().statusStacks(StatusType::Strength) == 1);
+    const auto clear = eventIndex(turn.events, BattleEventType::BlockCleared);
+    const auto first = eventIndex(turn.events, BattleEventType::RelicTriggered);
+    const auto second = eventIndex(turn.events, BattleEventType::RelicTriggered, first + 1);
+    const auto energy = eventIndex(turn.events, BattleEventType::EnergyChanged);
+    TEST_CHECK(clear < first && second < energy && energy < eventIndex(turn.events, BattleEventType::CardDrawn));
+    for (const auto& enemy : f.engine.enemies()) TEST_CHECK(enemy.statusStacks(StatusType::Poison) == 3);
+    const auto next = f.end();
+    checkChipApplications(next.events, f.owner, {f.foe().id, f.foe(1).id}, 2);
+    for (const auto& enemy : f.engine.enemies()) {
+        TEST_CHECK(enemy.hp == 97 && enemy.statusStacks(StatusType::Poison) == 5); // 3 - 1 + 3
+    }
+}
+
+void testPayloadChipWeightLeakVictory() {
+    Fight f({"weight_leak"}, {7, 7}, 20, {"malicious_payload_chip", "auto_backup"});
+    f.hero().hp = 50;
+    const auto cast = f.play("weight_leak");
+    checkChipApplications(cast.events, f.owner, {f.foe().id}, 6);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 7 && f.foe().statusStacks(StatusType::WeightLeak) == 1);
+    const auto turn = f.end();
+    TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().hp == 56);
+    TEST_CHECK(countEventType(turn.events, BattleEventType::EnemyActed) == 0);
+    TEST_CHECK(countEventType(turn.events, BattleEventType::ActorDied) == 2);
+    const auto death = eventIndex(turn.events, BattleEventType::ActorDied);
+    const auto blastDeath = eventIndex(turn.events, BattleEventType::ActorDied, death + 1);
+    TEST_CHECK(blastDeath < eventIndex(turn.events, BattleEventType::RelicTriggered));
+    TEST_CHECK(turn.events.back().type == BattleEventType::BattleEnded && turn.events.back().flag);
+}
+
+void testCoopRelicSourceIsolation() {
+    const auto registry = CardRegistry::createOfficialRegistry();
+    BattleEngine engine(registry, 42);
+    PlayerSetup a, b;
+    a.starterDeckIds = b.starterDeckIds = {"data_poisoning"};
+    equip(a, {"malicious_payload_chip", "turbo_fan"});
+    const auto p1 = engine.addPlayer(std::move(a));
+    const auto p2 = engine.addPlayer(std::move(b));
+    const auto enemy = engine.addEnemy({"敌人", 100, std::make_unique<BasicAttackEnemyAI>(0)});
+    TEST_CHECK(engine.startBattle().ok);
+    const auto& hero = *engine.findPlayer(p1);
+    const auto other = engine.submitPlayCard({p2, engine.findPlayer(p2)->deck.hand().front().uid, enemy});
+    TEST_CHECK(other.ok && countEventType(other.events, BattleEventType::RelicTriggered) == 0);
+    TEST_CHECK(engine.findEnemy(enemy)->statusStacks(StatusType::Poison) == 3 && hero.relics[1]->counter() == 0);
+    const auto own = engine.submitPlayCard({p1, hero.deck.hand().front().uid, enemy});
+    TEST_CHECK(own.ok && hero.relics[1]->counter() == 1);
+    checkChipApplications(own.events, p1, {enemy}, 3);
+    TEST_CHECK(engine.findEnemy(enemy)->statusStacks(StatusType::Poison) == 7);
+    engine.enqueueBottom(std::make_unique<ApplyStatusAction>(enemy, p1, StatusType::Poison, 2));
+    const auto end = engine.submitEndTurn({p1}); // P2 is still playing, so no poison decay yet.
+    TEST_CHECK(end.ok && hero.statusStacks(StatusType::Poison) == 2);
+    TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 0);
+}
+
+void testUpsBackupPowerZeroBlockAndEquipOrder() {
+    class TurnEndBlockRelic final : public IRelic {
+    public:
+        explicit TurnEndBlockRelic(int amount) : amount_(amount) {}
+        std::string id() const override { return "turn_end_block"; }
+        std::string name() const override { return "回合末测试盾"; }
+        void onTrigger(TriggerTiming timing, const BattleEvent& event, BattleEngine& engine, ActorId ownerId) override {
+            if (timing == TriggerTiming::OnTurnEnd && event.sourceId == ownerId) {
+                engine.enqueueBottom(std::make_unique<GainBlockAction>(ownerId, ownerId, amount_));
+            }
+        }
+    private:
+        int amount_;
+    };
+
+    // 1) Zero block at OnTurnEnd -> gains 6 block strictly before discarding hand, blocking enemy's 6 damage.
+    {
+        Fight f({"token_strike", "firewall"}, {100}, 6, {"ups_backup_power"});
+        const int hpBefore = f.hero().hp;
+        const auto end = f.end();
+        const auto relicIdx = eventIndex(end.events, BattleEventType::RelicTriggered);
+        const auto gainIdx = eventIndex(end.events, BattleEventType::BlockGained);
+        const auto discardIdx = eventIndex(end.events, BattleEventType::CardMoved);
+        TEST_CHECK(end.events[relicIdx].detail == "UPS备用电源" && end.events[relicIdx].value == 6);
+        TEST_CHECK(relicIdx < gainIdx && gainIdx < discardIdx);
+        TEST_CHECK(f.hero().hp == hpBefore);
+    }
+
+    // 2) Existing block from Firewall or TurboFan -> UPS must NOT trigger.
+    {
+        Fight shielded({"firewall"}, {100}, 0, {"ups_backup_power"});
+        shielded.play("firewall");
+        const auto end = shielded.end();
+        TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 0);
+
+        Fight fanned({"zero_cost_distillation", "zero_cost_distillation", "zero_cost_distillation"}, {100}, 0,
+                     {"turbo_fan", "ups_backup_power"});
+        fanned.play("zero_cost_distillation");
+        fanned.play("zero_cost_distillation");
+        fanned.play("zero_cost_distillation");
+        TEST_CHECK(fanned.hero().block == 4);
+        const auto endFan = fanned.end();
+        TEST_CHECK(countEventType(endFan.events, BattleEventType::RelicTriggered) == 0);
+    }
+
+    // 3) Strict left-to-right equip order among OnTurnEnd relics.
+    const auto cards = CardRegistry::createOfficialRegistry();
+    const auto relics = RelicRegistry::createOfficialRegistry();
+    for (bool upsFirst : {false, true}) {
+        BattleEngine engine(cards, 77);
+        PlayerSetup setup;
+        setup.name = "大肥鱼";
+        setup.maxHp = 80;
+        setup.starterDeckIds = {"token_strike"};
+        if (upsFirst) {
+            setup.relics.push_back(relics.create("ups_backup_power"));
+            setup.relics.push_back(std::make_unique<TurnEndBlockRelic>(3));
+        } else {
+            setup.relics.push_back(std::make_unique<TurnEndBlockRelic>(3));
+            setup.relics.push_back(relics.create("ups_backup_power"));
+        }
+        const auto p1 = engine.addPlayer(std::move(setup));
+        engine.addEnemy({"靶子", 100, std::make_unique<BasicAttackEnemyAI>(9)});
+        TEST_CHECK(engine.startBattle().ok);
+        const auto end = engine.submitEndTurn({p1});
+        TEST_CHECK(end.ok);
+        if (upsFirst) {
+            // UPS sees 0 -> +6, then TurnEndBlockRelic adds +3 -> total 9 blocks all 9 damage.
+            TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 1);
+            TEST_CHECK(engine.findPlayer(p1)->hp == 80);
+        } else {
+            // TurnEndBlockRelic runs first (+3) -> UPS sees block=3 != 0 -> skips -> 9 dmg takes 6 HP.
+            TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 0);
+            TEST_CHECK(engine.findPlayer(p1)->hp == 74);
+        }
+    }
+}
+
+void testAutoBackupAndAdventureRelicPersistence() {
+    // 1) Victory heal capped at maxHp, and full-HP victory does not exceed maxHp.
+    for (const auto [startHp, expectedHp, expectedHeal] : std::array<std::tuple<int, int, int>, 3>{{
+             {70, 76, 6}, {77, 80, 3}, {80, 80, 0}}}) {
+        Fight f({"token_strike"}, {6}, 0, {"auto_backup"});
+        f.hero().hp = startHp;
+        const auto win = f.play("token_strike");
+        TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().hp == expectedHp);
+        const auto idx = eventIndex(win.events, BattleEventType::RelicTriggered);
+        TEST_CHECK(win.events[idx].detail == "自动备份" && win.events[idx].value == expectedHeal);
+        TEST_CHECK(win.events[idx].secondaryValue == expectedHp);
+        TEST_CHECK(win.events.back().type == BattleEventType::BattleEnded && win.events.back().flag);
+        // ASCII wire log stays strictly ASCII; Chinese display log embeds relic name.
+        const std::string wire = formatEvent(win.events[idx]);
+        for (unsigned char c : wire) TEST_CHECK(c < 0x80);
+        const std::string display = formatEventDisplay(win.events[idx], f.engine);
+        TEST_CHECK(display.find("自动备份") != std::string::npos);
+    }
+
+    // 2) Defeat must NOT trigger AutoBackup or heal the dead player.
+    {
+        Fight lose({"token_strike"}, {100}, 10, {"auto_backup"});
+        lose.hero().hp = 5;
+        const auto end = lose.end();
+        TEST_CHECK(lose.engine.phase() == BattlePhase::Defeat && lose.hero().hp == 0);
+        TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 0);
+    }
+
+    // 3) 2P Co-op: dead P1 holding AutoBackup must NOT revive when P2 wins.
+    {
+        const auto cards = CardRegistry::createOfficialRegistry();
+        BattleEngine engine(cards, 99);
+        PlayerSetup a, b;
+        a.name = "大肥鱼"; a.maxHp = 80; a.startingHp = 4; a.starterDeckIds = {"token_strike"};
+        equip(a, {"auto_backup"});
+        b.name = "小肥鱼"; b.maxHp = 70; b.startingHp = 50; b.starterDeckIds = {"token_strike"};
+        equip(b, {"auto_backup"});
+        const auto p1 = engine.addPlayer(std::move(a));
+        const auto p2 = engine.addPlayer(std::move(b));
+        const auto foe = engine.addEnemy({"测试敌", 6, std::make_unique<BasicAttackEnemyAI>(10)});
+        TEST_CHECK(engine.startBattle().ok);
+        TEST_CHECK(engine.submitEndTurn({p1}).ok && engine.submitEndTurn({p2}).ok);
+        TEST_CHECK(!engine.findPlayer(p1)->isAlive() && engine.findPlayer(p2)->isAlive());
+        const auto win = engine.submitPlayCard({p2, engine.findPlayer(p2)->deck.hand().front().uid, foe});
+        TEST_CHECK(win.ok && engine.phase() == BattlePhase::Victory);
+        TEST_CHECK(engine.findPlayer(p1)->hp == 0 && engine.findPlayer(p2)->hp == 56);
+        TEST_CHECK(countEventType(win.events, BattleEventType::RelicTriggered) == 1);
+    }
+
+    // 4) AdventureRun starter relics, addRelic, reward rolling, and cross-battle persistence.
+    {
+        AdventureConfig cfg;
+        cfg.character = CharacterId::BigFatFish;
+        cfg.seed = 314159ULL;
+        cfg.startingHp = 60;
+        AdventureRun run(cfg);
+        TEST_CHECK(run.relicIds() == std::vector<std::string>{"auto_backup"});
+        TEST_CHECK(run.hasRelic("auto_backup") && !run.hasRelic("bastion_host"));
+        TEST_CHECK(!run.addRelic("auto_backup") && !run.addRelic("nonexistent"));
+        TEST_CHECK(run.availableRewardRelics() == relicRewardPool());
+
+        AdventureRun mirror(cfg);
+        const auto rolled = run.rollRelicRewards(2);
+        const auto rolledMirror = mirror.rollRelicRewards(2);
+        TEST_CHECK(rolled.size() == 2 && rolled[0] != rolled[1] && rolled == rolledMirror);
+        TEST_CHECK(run.addRelic("bastion_host") && run.addRelic("preload_cache"));
+        TEST_CHECK(run.relicIds() == (std::vector<std::string>{"auto_backup", "bastion_host", "preload_cache"}));
+        TEST_CHECK(run.availableRewardRelics().size() == 3);
+
+        BattleEngine* b0 = run.enterNode(0);
+        TEST_CHECK(b0 != nullptr);
+        const auto& hero0 = b0->players().front();
+        TEST_CHECK(hero0.relics.size() == 3 && hero0.relics[0]->id() == "auto_backup"
+                   && hero0.relics[1]->id() == "bastion_host" && hero0.relics[2]->id() == "preload_cache");
+        TEST_CHECK(hero0.block == 7 && hero0.deck.hand().size() == 7);
+        b0->enqueueBottom(std::make_unique<DamageAction>(hero0.id, b0->enemies().front().id, 100));
+        TEST_CHECK(b0->submitEndTurn({hero0.id}).ok && b0->phase() == BattlePhase::Victory);
+        TEST_CHECK(b0->players().front().hp == 66);
+        TEST_CHECK(run.finishActiveBattle() && run.hp() == 66 && run.skipReward());
+
+        BattleEngine* b1 = run.enterNode(1);
+        TEST_CHECK(b1 && b1->players().front().hp == 66 && b1->players().front().block == 7
+                   && b1->players().front().deck.hand().size() == 7);
+    }
+
+    // 5) AdventureConfig::customStarterRelicIds dedup & filtering.
+    {
+        AdventureConfig custom;
+        custom.character = CharacterId::SmallFatFish;
+        custom.customStarterRelicIds = std::vector<std::string>{"bad", "turbo_fan", "bastion_host", "turbo_fan"};
+        AdventureRun run(custom);
+        TEST_CHECK(run.relicIds() == (std::vector<std::string>{"turbo_fan", "bastion_host"}));
+    }
+}
+
 void testCustomAdventureStartingDeck() {
     AdventureConfig cfg;
     cfg.character = CharacterId::SmallFatFish;
@@ -2346,18 +2811,27 @@ void testCustomAdventureStartingDeck() {
     const auto* battle = run.enterNode(0);
     TEST_CHECK(battle && battle->players().size() == 1);
     const auto& player = battle->players().front();
-    TEST_CHECK(player.maxHp == 70 && player.deck.hand().size() == 5 && player.deck.drawPile().size() == 2);
+    TEST_CHECK(player.maxHp == 70 && player.deck.hand().size() == 7 && player.deck.drawPile().empty());
+    TEST_CHECK(player.relics.size() == 1 && player.relics.front()->id() == "preload_cache");
     std::multiset<std::string> dealt;
     std::set<CardInstanceId> uids;
-    for (const auto* pile : {&player.deck.hand(), &player.deck.drawPile()}) {
-        TEST_CHECK(std::any_of(pile->begin(), pile->end(), [](const auto& c) { return c.def && c.def->upgraded; }));
-        for (const auto& card : *pile) {
-            TEST_CHECK(card.def && card.def == run.registry().find(card.def->id));
-            TEST_CHECK(uids.insert(card.uid).second && card.ownerId == player.id);
-            dealt.insert(card.def->id);
-        }
+    for (const auto& card : player.deck.hand()) {
+        TEST_CHECK(card.def && card.def == run.registry().find(card.def->id));
+        TEST_CHECK(uids.insert(card.uid).second && card.ownerId == player.id);
+        dealt.insert(card.def->id);
     }
     TEST_CHECK(dealt == std::multiset<std::string>(expected.begin(), expected.end()));
+
+    cfg.customStarterRelicIds = std::vector<std::string>{};
+    AdventureRun bare(cfg);
+    const auto* plain = bare.enterNode(0);
+    TEST_CHECK(plain && bare.relicIds().empty() && plain->players().front().relics.empty());
+    const auto& deck = plain->players().front().deck;
+    TEST_CHECK(deck.hand().size() == 5 && deck.drawPile().size() == 2);
+    for (const auto* pile : {&deck.hand(), &deck.drawPile()}) {
+        TEST_CHECK(std::any_of(pile->begin(), pile->end(), [](const auto& c) { return c.def && c.def->upgraded; }));
+    }
+    cfg.customStarterRelicIds.reset();
     cfg.customStarterDeckIds = std::vector<std::string>{"deep_thinking+"};
     AdventureRun single(cfg);
     auto* first = single.enterNode(0);
@@ -2413,6 +2887,17 @@ int main() {
 
     const TestCase cases[] = {
         {"testStableOfficialCardLists", testStableOfficialCardLists},
+        {"testOfficialRelicCatalog", testOfficialRelicCatalog},
+        {"testOpeningRelicOrderAndDrawLimit", testOpeningRelicOrderAndDrawLimit},
+        {"testBastionHostSynergies", testBastionHostSynergies},
+        {"testTurboFanAttackCounting", testTurboFanAttackCounting},
+        {"testTurboFanDeferredAndLethalAttacks", testTurboFanDeferredAndLethalAttacks},
+        {"testPayloadChipDirectAndMultiply", testPayloadChipDirectAndMultiply},
+        {"testPayloadChipGroupAndTurnPowers", testPayloadChipGroupAndTurnPowers},
+        {"testPayloadChipWeightLeakVictory", testPayloadChipWeightLeakVictory},
+        {"testCoopRelicSourceIsolation", testCoopRelicSourceIsolation},
+        {"testUpsBackupPowerZeroBlockAndEquipOrder", testUpsBackupPowerZeroBlockAndEquipOrder},
+        {"testAutoBackupAndAdventureRelicPersistence", testAutoBackupAndAdventureRelicPersistence},
         {"testCustomAdventureStartingDeck", testCustomAdventureStartingDeck},
         {"testCustomDeckFallbacksAndCoopSlots", testCustomDeckFallbacksAndCoopSlots},
         {"testChineseCommandErrors", testChineseCommandErrors},
