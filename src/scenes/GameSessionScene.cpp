@@ -1,4 +1,5 @@
 #include "scenes/GameSessionScene.hpp"
+#include "scenes/CombatHud.hpp"
 #include "scenes/HandView.hpp"
 #include "scenes/MainMenuScene.hpp"
 
@@ -54,10 +55,6 @@ void fit(Sprite* sprite, Size size) {
     if (original.width > 0 && original.height > 0)
         sprite->setScale(std::min(size.width / original.width, size.height / original.height));
 }
-Sprite* artwork(Node& parent, const std::string& path, Vec2 position, Size size) {
-    auto* sprite = Sprite::create(path); if (!sprite) return nullptr;
-    fit(sprite, size); sprite->setPosition(position); parent.addChild(sprite); return sprite;
-}
 MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& callback, bool enabled = true) {
     auto* sprite = Sprite::create(card.artPath);
     if (!sprite) return button(size, cardText(card), 16, callback, enabled);
@@ -66,31 +63,6 @@ MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& call
     fit(sprite, size); sprite->setPosition({size.width / 2, size.height / 2});
     if (!enabled) sprite->setOpacity(110);
     item->addChild(sprite); return item;
-}
-float actorX(std::size_t index, std::size_t count, bool enemy) {
-    const float left = count <= 1 ? 250.0f
-        : 135.0f + static_cast<float>(index) * (270.0f / static_cast<float>(count - 1));
-    return enemy ? kWidth - left : left;
-}
-void healthBar(Node& parent, Vec2 position, int hp, int maxHp) {
-    constexpr float width = 210.0f, height = 20.0f;
-    auto* bar = DrawNode::create(); bar->setPosition(position); parent.addChild(bar);
-    bar->drawSolidRect({-width / 2, -height / 2}, {width / 2, height / 2}, {0.08f, 0.09f, 0.12f, 0.95f});
-    const float ratio = maxHp > 0 ? std::clamp(static_cast<float>(hp) / maxHp, 0.0f, 1.0f) : 0.0f;
-    bar->drawSolidRect({-width / 2 + 2, -height / 2 + 2}, {-width / 2 + 2 + (width - 4) * ratio, height / 2 - 2}, {0.82f, 0.16f, 0.19f, 1});
-    bar->drawRect({-width / 2, -height / 2}, {width / 2, height / 2}, {0.92f, 0.52f, 0.48f, 1});
-    label(*bar, std::to_string(hp) + " / " + std::to_string(maxHp), 15, Vec2::ZERO);
-}
-void leftEnergy(Node& parent, int energy, int maxEnergy) {
-    auto* orb = DrawNode::create(); orb->setPosition({65, 410}); parent.addChild(orb);
-    orb->drawSolidCircle(Vec2::ZERO, 48, 0, 48, {0.18f, 0.55f, 0.82f, 1});
-    orb->drawSolidCircle(Vec2::ZERO, 42, 0, 48, {0.06f, 0.12f, 0.22f, 1});
-    label(*orb, std::to_string(energy), 34, {0, 8});
-    label(*orb, "/ " + std::to_string(maxEnergy), 16, {0, -19});
-    label(parent, "能量", 18, {65, 480});
-}
-std::string characterPath(game::CharacterId character) {
-    return character == game::CharacterId::BigFatFish ? "characters/big_fat_fish/" : "characters/small_fat_fish/";
 }
 }
 
@@ -128,7 +100,7 @@ void GameSessionScene::update(float) {
     bool changed = false;
     for (const auto& update : session_->drainUpdates()) { snapshot_ = update.snapshot; changed = true; }
     if (changed) refresh();
-    updateTargetGlow();
+    if (hud_) hud_->setTarget(hand_->selectedTarget());
 }
 void GameSessionScene::submit(session::Request request) {
     if (submitting_) return;
@@ -140,53 +112,15 @@ void GameSessionScene::submit(session::Request request) {
 void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; refresh(); }
 
 std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, game::TargetType type) const {
-    if (point.y < 180.0f) return std::nullopt;
+    if (point.y < 180.0f || !hud_) return std::nullopt;
     if (type == game::TargetType::Self) return activePlayerId_;
-    game::ActorId result = game::kInvalidActorId; float nearest = kWidth + 1.0f;
-    if (type == game::TargetType::SingleEnemy) {
-        for (const auto& [id, position] : enemyPositions_) {
-            const auto* enemy = session::findEnemy(snapshot_, id); if (!enemy || !enemy->alive()) continue;
-            const float distance = std::abs(point.x - position.x);
-            if (distance < nearest) { nearest = distance; result = id; }
-        }
-    } else if (type == game::TargetType::SingleAlly) {
-        for (const auto id : snapshot_.controlledPlayers) {
-            const auto actor = actorSprites_.find(id); if (actor == actorSprites_.end()) continue;
-            const float distance = std::abs(point.x - actor->second->getPositionX());
-            if (distance < nearest) { nearest = distance; result = id; }
-        }
-    }
-    return result == game::kInvalidActorId ? std::nullopt : std::optional<game::ActorId>(result);
+    if (type == game::TargetType::SingleEnemy) return hud_->nearestLivingEnemy(point.x);
+    if (type == game::TargetType::SingleAlly) return hud_->nearestControlledPlayer(point.x, snapshot_.controlledPlayers);
+    return std::nullopt;
 }
 Vec2 GameSessionScene::targetPosition(std::optional<game::ActorId> target) const {
-    if (target) if (const auto actor = actorSprites_.find(*target); actor != actorSprites_.end()) return actor->second->getPosition();
+    if (target && hud_) if (const auto position = hud_->actorPosition(*target)) return *position;
     return {kWidth / 2, 470};
-}
-
-void GameSessionScene::updateTargetGlow() {
-    const auto selected = hand_->selectedTarget();
-    const auto id = selected.value_or(game::kInvalidActorId);
-    if (id == glowTargetId_ && (id == game::kInvalidActorId || targetGlow_)) {
-        if (targetGlow_) { const auto actor = actorSprites_.find(id); if (actor != actorSprites_.end()) targetGlow_->setPosition(actor->second->getPosition()); }
-        return;
-    }
-    if (targetGlow_) targetGlow_->removeFromParent();
-    targetGlow_ = nullptr; glowTargetId_ = id;
-    if (id == game::kInvalidActorId) return;
-    const auto actor = actorSprites_.find(id);
-    if (actor == actorSprites_.end()) return;
-    auto* glow = Node::create(); glow->setPosition(actor->second->getPosition()); content_->addChild(glow, 0); targetGlow_ = glow;
-    actor->second->setLocalZOrder(1);
-    for (const auto& [distance, opacity] : {std::pair<float, int>{3.0f, 150}, {6.0f, 60}}) {
-        for (int direction = 0; direction < 8; ++direction) {
-            const float angle = static_cast<float>(direction) * 3.14159265f / 4.0f;
-            auto* halo = Sprite::createWithTexture(actor->second->getTexture());
-            halo->setTextureRect(actor->second->getTextureRect()); halo->setColor({255, 215, 70});
-            halo->setPosition({std::cos(angle) * distance, std::sin(angle) * distance});
-            halo->setOpacity(static_cast<GLubyte>(opacity)); halo->setBlendFunc(BlendFunc::ALPHA_PREMULTIPLIED);
-            halo->setScale(actor->second->getScale()); glow->addChild(halo);
-        }
-    }
 }
 
 void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game::ActorId> target) {
@@ -194,33 +128,12 @@ void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game
     for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) previousHp[snapshot_.battlePlayers[i].id] = snapshot_.hp[i];
     for (const auto& enemy : snapshot_.enemies) previousHp[enemy.id] = enemy.hp;
     const auto requestTarget = card.target == game::TargetType::Self ? std::nullopt : target;
-    submit(session::PlayCard{card.uid, requestTarget}); animateCardEffect(card, previousHp);
-}
-void GameSessionScene::animateCardEffect(const CardView& card, const std::unordered_map<game::ActorId, int>& previousHp) {
-    for (const auto& [id, sprite] : actorSprites_) {
-        int hp = 0; bool enemy = false;
-        if (const auto* view = session::findEnemy(snapshot_, id)) { hp = view->hp; enemy = true; }
-        else {
-            for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i)
-                if (snapshot_.battlePlayers[i].id == id) { hp = snapshot_.hp[i]; break; }
-        }
-        const auto before = previousHp.find(id);
-        const bool damaged = before != previousHp.end() && hp < before->second;
-        const bool addressed = (card.target == game::TargetType::Self && id == activePlayerId_)
-            || (enemy && card.target == game::TargetType::AllEnemies)
-            || (!enemy && card.target == game::TargetType::AllAllies);
-        if (!damaged && !addressed) continue;
-        Color3B color = damaged ? Color3B{255, 100, 95}
-            : card.type == game::CardType::Power ? Color3B{255, 215, 110}
-            : card.type == game::CardType::Attack ? Color3B{255, 255, 255}
-            : enemy ? Color3B{205, 155, 255} : Color3B{110, 235, 205};
-        sprite->runAction(Sequence::create(TintTo::create(0.07f, color.r, color.g, color.b), TintTo::create(0.18f, 255, 255, 255), nullptr));
-    }
+    submit(session::PlayCard{card.uid, requestTarget});
+    if (hud_) hud_->animateCardEffect(card, previousHp, activePlayerId_, snapshot_);
 }
 
 void GameSessionScene::refresh() {
-    snapshot_ = session_->snapshot(); content_->removeAllChildren(); enemyPositions_.clear(); actorSprites_.clear();
-    targetGlow_ = nullptr; glowTargetId_ = game::kInvalidActorId;
+    snapshot_ = session_->snapshot(); content_->removeAllChildren(); hud_ = nullptr;
     root_->removeChildByName("screen-art"); root_->removeChildByName("screen-shade");
     std::string background = "backgrounds/bg_ui_command.png";
     if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";
@@ -267,39 +180,10 @@ void GameSessionScene::renderMap() {
 
 void GameSessionScene::renderBattle() {
     auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
-    for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i) {
-        const auto& player = snapshot_.battlePlayers[i]; const float x = actorX(i, snapshot_.battlePlayers.size(), false);
-        const auto character = snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.players.empty()
-            ? snapshot_.players.front().character : (i == 0 ? game::CharacterId::BigFatFish : game::CharacterId::SmallFatFish);
-        if (auto* sprite = artwork(*content_, characterPath(character) + "idle.png", {x, 475}, {210, 240})) {
-            actorSprites_[player.id] = sprite;
-            sprite->runAction(RepeatForever::create(Sequence::create(
-                EaseSineInOut::create(MoveBy::create(0.9f, {0, 5})), EaseSineInOut::create(MoveBy::create(0.9f, {0, -5})), nullptr)));
-        }
-        auto* name = Label::createWithSystemFont(player.name, "Microsoft YaHei", 22);
-        name->setTextColor(player.id == activePlayerId_ ? Color4B{135, 240, 190, 255} : Color4B{235, 239, 248, 255});
-        auto* nameItem = MenuItemLabel::create(name, [this, id = player.id](Ref*) { selectPlayer(id); });
-        nameItem->setPosition({x, 610}); menu->addChild(nameItem);
-        healthBar(*content_, {x, 345}, snapshot_.hp[i], snapshot_.maxHp[i]);
-        label(*content_, "护盾 " + std::to_string(i < snapshot_.playerBlocks.size() ? snapshot_.playerBlocks[i] : 0), 18, {x, 315});
-    }
-    if (!snapshot_.enemies.empty() && (targetId_ == game::kInvalidActorId || !session::findEnemy(snapshot_, targetId_))) targetId_ = snapshot_.enemies.front().id;
-    for (std::size_t i = 0; i < snapshot_.enemies.size(); ++i) {
-        const auto& enemy = snapshot_.enemies[i]; const float x = actorX(i, snapshot_.enemies.size(), true);
-        std::string path = "enemies/compliance_sentinel/sprites/";
-        if (enemy.name == "狂暴怪") path = "enemies/ban_enforcer/sprites/";
-        else if (enemy.name == "守关首领") path = "enemies/boss_dario/sprites/";
-        if (auto* sprite = artwork(*content_, path + (enemy.alive() ? "idle.png" : "defeat.png"), {x, 475}, {210, 230}))
-            actorSprites_[enemy.id] = sprite;
-        label(*content_, enemy.name, 22, {x, 610});
-        auto* intent = label(*content_, enemy.intent.label + (enemy.intent.isAttack ? " " + std::to_string(enemy.intent.damage) : ""), 20, {x, 645});
-        intent->setTextColor({255, 185, 105, 255});
-        healthBar(*content_, {x, 345}, enemy.hp, enemy.maxHp);
-        label(*content_, "护盾 " + std::to_string(enemy.block), 18, {x, 315});
-        enemyPositions_[enemy.id] = {x, 475};
-    }
-    for (std::size_t i = 0; i < snapshot_.battlePlayers.size(); ++i)
-        if (snapshot_.battlePlayers[i].id == activePlayerId_) { leftEnergy(*content_, snapshot_.energy[i], snapshot_.maxEnergy[i]); break; }
+    if (!snapshot_.enemies.empty() && (targetId_ == game::kInvalidActorId || !session::findEnemy(snapshot_, targetId_)))
+        targetId_ = snapshot_.enemies.front().id;
+    hud_ = CombatHud::create(); content_->addChild(hud_);
+    hud_->render(snapshot_, activePlayerId_, [this](game::ActorId id) { selectPlayer(id); });
     if (snapshot_.selection) {
         label(*content_, "请选择一张卡牌", 25, {576, 540});
         std::size_t shown = 0;
