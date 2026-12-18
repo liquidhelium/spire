@@ -37,6 +37,7 @@ struct SkipReward {};
 struct RestartAdventure { std::uint64_t seed=2026; };
 using Request=std::variant<StartAdventure,StartBattle,StartCoopBattle,PlayCard,EndTurn,SelectCard,EnterNode,ContinueAfterBattle,SelectReward,SkipReward,RestartAdventure>;
 
+struct CardTargetPreviewView { ActorId targetId = 0; std::string description; };
 struct CardView {
     CardInstanceId uid=0; ActorId ownerId=0;
     std::string definitionId,name,description;
@@ -46,6 +47,7 @@ struct CardView {
     game::CardRarity rarity=game::CardRarity::Starter;
     game::CardPool pool=game::CardPool::Shared;
     std::string artPath;
+    std::vector<CardTargetPreviewView> targetPreviews;
 };
 struct EnemyIntentView { std::string label; int damage=0; bool isAttack=false; ActorId targetId=0; };
 struct EnemyView { ActorId id=0; std::string name; int hp=0,maxHp=0,block=0; std::vector<game::StatusEntry> statuses; EnemyIntentView intent; [[nodiscard]] bool alive()const{return hp>0;} };
@@ -63,12 +65,17 @@ struct GameSnapshot {
     std::vector<CardView> hand,discard;
     std::vector<std::size_t> drawCounts,exhaustCounts;
     std::vector<int> hp,maxHp,energy,maxEnergy,playerBlocks;
+    std::vector<std::vector<game::StatusEntry>> playerStatuses;
     std::vector<bool> endedTurn;
     int round=0;
     game::BattlePhase battlePhase=game::BattlePhase::NotStarted;
     std::optional<SelectionView> selection;
     std::vector<MapNodeView> mapNodes;
     std::vector<CardView> rewards;
+    // Half-open range within this battle. Full snapshots always begin at zero.
+    std::string battleId;
+    std::uint64_t eventBegin = 0;
+    std::uint64_t eventEnd = 0;
     std::vector<game::BattleEvent> events;
     int heroHp=0,heroMaxHp=0,completedNodes=0;
     std::uint64_t seed=0;
@@ -80,12 +87,16 @@ class IGameSession {
 public:
     virtual ~IGameSession()=default;
     [[nodiscard]] virtual GameSnapshot snapshot()const=0;
+    virtual RequestContext nextContext(ActorId playerId) = 0;
     virtual void submit(RequestContext,Request)=0;
     [[nodiscard]] virtual std::vector<Update> drainUpdates()=0;
     virtual void disconnect()=0;
 };
 [[nodiscard]] std::string_view toString(SessionError);
 [[nodiscard]] SessionError sessionError(game::CommandError);
+struct PageRange { std::size_t pages, start, shown; };
+[[nodiscard]] PageRange pageRange(std::size_t count, std::size_t pageSize, std::size_t page);
+[[nodiscard]] std::string_view selectionTitle(game::SelectionKind);
 [[nodiscard]] std::string formatBattleEvent(const game::BattleEvent&,const GameSnapshot&);
 [[nodiscard]] std::string formatDeck(const GameSnapshot&);
 [[nodiscard]] std::vector<CardView> deckCards(const GameSnapshot&);

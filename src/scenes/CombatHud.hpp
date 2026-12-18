@@ -21,7 +21,7 @@ public:
     [[nodiscard]] std::optional<cocos2d::Vec2> actorPosition(game::ActorId) const;
     [[nodiscard]] std::optional<cocos2d::Vec2> enemyPosition(game::ActorId) const;
     [[nodiscard]] std::optional<game::ActorId> nearestLivingEnemy(float x) const;
-    [[nodiscard]] std::optional<game::ActorId> nearestControlledPlayer(float x, const std::vector<game::ActorId>&) const;
+    [[nodiscard]] std::optional<game::ActorId> nearestLivingPlayer(float x) const;
     void animateCardEffect(const session::CardView&, const std::unordered_map<game::ActorId, int>& previousHp,
                            game::ActorId activePlayer, const session::GameSnapshot&);
 
@@ -29,6 +29,7 @@ private:
     std::unordered_map<game::ActorId, cocos2d::Sprite*> actors_;
     std::unordered_map<game::ActorId, cocos2d::Vec2> enemyPositions_;
     std::unordered_set<game::ActorId> livingEnemies_;
+    std::vector<std::pair<game::ActorId, float>> livingPlayers_;
     cocos2d::Node* targetGlow_ = nullptr;
     game::ActorId glowTargetId_ = game::kInvalidActorId;
 };

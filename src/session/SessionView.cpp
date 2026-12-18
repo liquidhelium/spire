@@ -65,13 +65,33 @@ const EnemyView* findEnemy(const GameSnapshot& snapshot, ActorId id) {
     return nullptr;
 }
 
+PageRange pageRange(std::size_t count, std::size_t pageSize, std::size_t page) {
+    if (!count || !pageSize) return {1, 0, 0};
+    const auto last = (count - 1) / pageSize;
+    const auto start = std::min(page, last) * pageSize;
+    return {last + 1, start, std::min(pageSize, count - start)};
+}
+
+std::string_view selectionTitle(game::SelectionKind kind) {
+    switch (kind) {
+    case game::SelectionKind::ExhaustHand: return "选择一张手牌量化（消耗）";
+    case game::SelectionKind::UpgradeHand: return "选择一张手牌升级至本场战斗结束";
+    case game::SelectionKind::RecoverDiscard: return "选择一张弃牌放到抽牌堆顶";
+    }
+    return "请选择一张卡牌";
+}
+
 std::string formatBattleEvent(const game::BattleEvent& event, const GameSnapshot& snapshot) {
     const auto actor = [&](ActorId id) -> std::string {
         for (const auto& p : snapshot.battlePlayers) if (p.id == id) return p.name;
         if (const auto* e = findEnemy(snapshot,id)) return e->name;
         return "未知角色";
     };
-    const auto card = [&] { return event.cardDefId.empty()?"未知卡牌":event.cardDefId; };
+    static const game::CardRegistry registry = game::CardRegistry::createOfficialRegistry();
+    const auto card = [&]() -> std::string_view {
+        if (const auto* def = registry.find(event.cardDefId)) return def->name;
+        return event.cardDefId;
+    };
     std::ostringstream out;
     using enum game::BattleEventType;
     switch (event.type) {
@@ -95,7 +115,11 @@ std::string formatBattleEvent(const game::BattleEvent& event, const GameSnapshot
     case StatusApplied:out<<actor(event.targetId)<<"获得 "<<event.value<<" 层"<<game::toDisplayName(event.status);break;
     case StatusTriggered:out<<actor(event.targetId)<<"触发"<<game::toDisplayName(event.status)<<"（"<<event.value<<" 层）";break;
     case StatusDecayed:out<<actor(event.targetId)<<"的"<<game::toDisplayName(event.status)<<"衰减";break;
-    case RelicTriggered:out<<actor(event.sourceId)<<"触发遗物";break;
+    case RelicTriggered:
+        out << actor(event.sourceId) << "触发遗物";
+        if (!event.detail.empty()) out << "「" << event.detail << "」";
+        if (event.value > 0) out << "（" << event.value << "）";
+        break;
     case PassiveTriggered:out<<actor(event.sourceId)<<"触发被动效果";break;
     case EnemyIntentUpdated:out<<actor(event.sourceId)<<"更新意图："<<event.detail;break;
     case EnemyActed:out<<actor(event.sourceId)<<"行动："<<event.detail;break;

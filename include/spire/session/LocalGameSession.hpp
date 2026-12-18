@@ -10,10 +10,14 @@
 
 namespace spire::session {
 
+[[nodiscard]] std::vector<CardView> battleCardViews(const std::vector<game::CardInstance>& cards,
+                                                    const game::BattleEngine& engine);
+
 class LocalGameSession final : public IGameSession {
 public:
     LocalGameSession();
     [[nodiscard]] GameSnapshot snapshot() const override;
+    RequestContext nextContext(ActorId playerId) override;
     void submit(RequestContext context, Request request) override;
     [[nodiscard]] std::vector<Update> drainUpdates() override;
     void disconnect() override;
@@ -38,11 +42,14 @@ private:
     std::unique_ptr<game::AdventureRun> adventure_;
     std::unique_ptr<game::BattleEngine> battle_;
     std::vector<Update> pending_;
-    std::vector<game::BattleEvent> events_;
+    std::vector<PlayerSetupView> openingPlayers_;
+    std::string battleId_;
+    std::uint64_t battleNumber_ = 0;
     std::vector<ActorId> playerIds_{1};
     GameSnapshot current_;
     std::uint64_t seed_=2026;
     std::uint64_t revision_=0;
+    std::uint64_t nextRequestId_ = 1;
     bool inRequest_=false;
 };
 } // namespace spire::session

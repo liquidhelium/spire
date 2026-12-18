@@ -2939,7 +2939,7 @@ int main() {
     };
 
     int passed = 0;
-    const int total = static_cast<int>(sizeof(cases) / sizeof(cases[0])) + 3;
+    int total = static_cast<int>(sizeof(cases) / sizeof(cases[0]));
     for (const auto& test : cases) {
         try {
             test.fn();
@@ -2950,12 +2950,10 @@ int main() {
         }
     }
 
-    try {
-        runSessionTests();
-        passed += 3;
-    } catch (const std::exception& ex) {
-        std::cerr << "[FAIL] session integration: " << ex.what() << std::endl;
-    }
+    int runSessionTests(int& registered);
+    int runTransportTests(int& registered);
+    passed += runSessionTests(total);
+    passed += runTransportTests(total);
 
     std::cout << "Summary: " << passed << "/" << total << " tests passed.\n";
     return passed == total ? 0 : 1;

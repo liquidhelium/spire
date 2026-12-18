@@ -50,6 +50,21 @@ void healthBar(Node& parent, Vec2 position, int hp, int maxHp) {
     bar->drawRect({-width / 2, -height / 2}, {width / 2, height / 2}, {0.92f, 0.52f, 0.48f, 1});
     label(*bar, std::to_string(hp) + " / " + std::to_string(maxHp), 15, Vec2::ZERO);
 }
+void statusLine(Node& parent, float x, const std::vector<game::StatusEntry>& statuses, std::string text = {}) {
+    for (const auto& entry : statuses) {
+        if (!text.empty()) text += " · ";
+        text += game::toDisplayName(entry.type);
+        text += " " + std::to_string(entry.stacks);
+    }
+    if (text.empty()) return;
+    // Leave the pile counts at the left edge clear in two-player battles.
+    const bool besideCounts = x < 200.0f;
+    auto* line = label(parent, text, 14, {besideCounts ? 202.0f : x, 302});
+    line->setAnchorPoint({0.5f, 1});
+    line->setDimensions(besideCounts ? 134.0f : 240.0f, 42);
+    line->setOverflow(Label::Overflow::SHRINK);
+    line->setTextColor({181, 218, 246, 255});
+}
 void leftEnergy(Node& parent, int energy, int maxEnergy) {
     auto* orb = DrawNode::create(); orb->setPosition({65, 410}); parent.addChild(orb);
     orb->drawSolidCircle(Vec2::ZERO, 48, 0, 48, {0.18f, 0.55f, 0.82f, 1});
@@ -74,15 +89,15 @@ CombatHud* CombatHud::create() {
 bool CombatHud::init() { return Node::init(); }
 
 void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId activePlayer, PlayerSelected selected) {
-    removeAllChildren(); actors_.clear(); enemyPositions_.clear(); livingEnemies_.clear();
+    removeAllChildren(); actors_.clear(); enemyPositions_.clear(); livingEnemies_.clear(); livingPlayers_.clear();
     targetGlow_ = nullptr; glowTargetId_ = game::kInvalidActorId;
     auto* menu = Menu::create(); menu->setPosition(Vec2::ZERO); addChild(menu);
 
     for (std::size_t i = 0; i < snapshot.battlePlayers.size(); ++i) {
         const auto& player = snapshot.battlePlayers[i]; const float x = actorX(i, snapshot.battlePlayers.size(), false);
-        const auto character = snapshot.mode == session::GameMode::SoloAdventure && !snapshot.players.empty()
-            ? snapshot.players.front().character : (i == 0 ? game::CharacterId::BigFatFish : game::CharacterId::SmallFatFish);
-        if (auto* sprite = artwork(*this, characterPath(character) + "idle.png", {x, 475}, {210, 240})) {
+        const bool alive = i < snapshot.hp.size() && snapshot.hp[i] > 0;
+        if (alive) livingPlayers_.emplace_back(player.id, x);
+        if (auto* sprite = artwork(*this, characterPath(player.character) + "idle.png", {x, 475}, {210, 240})) {
             sprite->setLocalZOrder(1); actors_[player.id] = sprite;
             sprite->runAction(RepeatForever::create(Sequence::create(
                 EaseSineInOut::create(MoveBy::create(0.9f, {0, 5})), EaseSineInOut::create(MoveBy::create(0.9f, {0, -5})), nullptr)));
@@ -90,9 +105,14 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
         auto* name = Label::createWithSystemFont(player.name, "Microsoft YaHei", 22);
         name->setTextColor(player.id == activePlayer ? Color4B{135, 240, 190, 255} : Color4B{235, 239, 248, 255});
         auto* nameItem = MenuItemLabel::create(name, [selected, id = player.id](Ref*) { if (selected) selected(id); });
+        nameItem->setEnabled(selected && alive && std::ranges::find(snapshot.controlledPlayers, player.id) != snapshot.controlledPlayers.end());
         nameItem->setPosition({x, 610}); menu->addChild(nameItem);
         healthBar(*this, {x, 345}, i < snapshot.hp.size() ? snapshot.hp[i] : 0, i < snapshot.maxHp.size() ? snapshot.maxHp[i] : 0);
         label(*this, "护盾 " + std::to_string(i < snapshot.playerBlocks.size() ? snapshot.playerBlocks[i] : 0), 18, {x, 315});
+        const bool ended = i < snapshot.endedTurn.size() && snapshot.endedTurn[i];
+        static const std::vector<game::StatusEntry> empty;
+        statusLine(*this, x, i < snapshot.playerStatuses.size() ? snapshot.playerStatuses[i] : empty,
+                   !alive ? "已阵亡" : ended ? "已结束回合" : "");
     }
 
     for (std::size_t i = 0; i < snapshot.enemies.size(); ++i) {
@@ -108,6 +128,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
         intent->setTextColor({255, 185, 105, 255});
         healthBar(*this, {x, 345}, enemy.hp, enemy.maxHp);
         label(*this, "护盾 " + std::to_string(enemy.block), 18, {x, 315});
+        statusLine(*this, x, enemy.statuses);
         enemyPositions_[enemy.id] = {x, 475}; if (enemy.alive()) livingEnemies_.insert(enemy.id);
     }
 
@@ -134,11 +155,10 @@ std::optional<game::ActorId> CombatHud::nearestLivingEnemy(float x) const {
     }
     return result == game::kInvalidActorId ? std::nullopt : std::optional<game::ActorId>(result);
 }
-std::optional<game::ActorId> CombatHud::nearestControlledPlayer(float x, const std::vector<game::ActorId>& ids) const {
+std::optional<game::ActorId> CombatHud::nearestLivingPlayer(float x) const {
     game::ActorId result = game::kInvalidActorId; float nearest = kWidth + 1.0f;
-    for (const auto id : ids) {
-        const auto position = actorPosition(id); if (!position) continue;
-        const float distance = std::abs(x - position->x);
+    for (const auto& [id, playerX] : livingPlayers_) {
+        const float distance = std::abs(x - playerX);
         if (distance < nearest) { nearest = distance; result = id; }
     }
     return result == game::kInvalidActorId ? std::nullopt : std::optional<game::ActorId>(result);

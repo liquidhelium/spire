@@ -5,6 +5,7 @@
 #include "2d/CCActionInstant.h"
 #include "2d/CCActionInterval.h"
 #include "2d/CCDrawNode.h"
+#include "2d/CCLabel.h"
 #include "2d/CCSprite.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerMouse.h"
@@ -42,6 +43,17 @@ HandView* HandView::create() {
 bool HandView::init() {
     if (!Node::init()) return false;
     targetLine_ = DrawNode::create(); addChild(targetLine_, -100);
+    preview_ = DrawNode::create(); addChild(preview_, 1600);
+    preview_->drawSolidRect({-206, -52}, {206, 52}, {0.05f, 0.09f, 0.16f, 0.94f});
+    preview_->drawRect({-206, -52}, {206, 52}, {0.42f, 0.65f, 0.96f, 1});
+    preview_->setVisible(false);
+    previewTitle_ = Label::createWithSystemFont("", "Microsoft YaHei", 18);
+    previewText_ = Label::createWithSystemFont("", "Microsoft YaHei", 16);
+    previewTitle_->setPosition({0, 31}); previewTitle_->setTextColor({175, 220, 255, 255});
+    previewText_->setPosition({0, -14}); previewText_->setDimensions(388, 64);
+    previewText_->setOverflow(Label::Overflow::SHRINK);
+    previewText_->setAlignment(TextHAlignment::CENTER, TextVAlignment::CENTER);
+    preview_->addChild(previewTitle_); preview_->addChild(previewText_);
     setupInput(); scheduleUpdate(); return true;
 }
 void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayCard play) {
@@ -51,6 +63,7 @@ void HandView::setDefaults(game::ActorId enemy, game::ActorId player) { defaultE
 void HandView::reset() { setCards({}, false); knownCards_.clear(); }
 
 void HandView::setCards(std::vector<session::CardView> cards, bool interactive) {
+    preview_->setVisible(false);
     for (auto& slot : cards_) if (slot.node) slot.node->removeFromParent();
     cards_.clear(); selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; pressedCardId_ = 0;
     pointerHeld_ = false; dragging_ = false; playing_ = false; targetLine_->clear();
@@ -72,10 +85,47 @@ void HandView::setCards(std::vector<session::CardView> cards, bool interactive) 
     }
 }
 
+void HandView::setInputEnabled(bool enabled) {
+    inputEnabled_ = enabled;
+    if (!enabled) cancelPendingPlay();
+}
+
+void HandView::cancelPendingPlay() {
+    playing_ = pointerHeld_ = dragging_ = false;
+    pressedCardId_ = selectedCardId_ = 0;
+    selectedTargetId_ = game::kInvalidActorId;
+    targetLine_->clear(); preview_->setVisible(false);
+    for (auto& slot : cards_) {
+        slot.hovered = false;
+        if (!slot.playing) continue;
+        slot.playing = false;
+        slot.node->stopAllActions();
+        slot.node->setPosition(slot.restPosition);
+        slot.node->setScale(1.0f); slot.node->setRotation(slot.restRotation);
+        for (auto* child : slot.node->getChildren()) {
+            child->stopAllActions(); child->setOpacity(slot.playable ? 255 : 110);
+        }
+    }
+}
+
+void HandView::updatePreview() {
+    const auto* slot = dragging_ ? findCard(pressedCardId_) : cardAt(pointer_);
+    if (!slot || (!dragging_ && !slot->hovered)) { preview_->setVisible(false); return; }
+    const auto& card = slot->card;
+    const auto target = dragging_ ? selectedTargetId_ : card.target == game::TargetType::SingleEnemy
+        ? defaultEnemy_ : card.target == game::TargetType::Self ? card.ownerId : defaultPlayer_;
+    const auto it = std::ranges::find(card.targetPreviews, target, &session::CardTargetPreviewView::targetId);
+    previewTitle_->setString(card.name + "  ·  " + (card.isXCost ? "X" : std::to_string(card.cost))
+        + " 费  ·  " + game::toDisplayName(card.target));
+    previewText_->setString(it == card.targetPreviews.end() ? card.description : it->description);
+    preview_->setPosition({dragging_ ? (pointer_.x < kWidth / 2 ? 900.0f : 252.0f) : kWidth / 2, 706});
+    preview_->setVisible(true);
+}
+
 void HandView::setupInput() {
     auto* mouse = EventListenerMouse::create();
     mouse->onMouseMove = [this](Event* event) {
-        if (playing_) return;
+        if (!inputEnabled_ || !isVisible() || playing_) return;
         pointer_ = pointerPosition(event);
         if (pointerHeld_ && pressedCardId_ && !dragging_ && pointer_.distanceSquared(pointerDown_) > 100.0f) {
             dragging_ = true;
@@ -87,20 +137,22 @@ void HandView::setupInput() {
         }
         auto* hovered = dragging_ ? nullptr : cardAt(pointer_);
         for (auto& card : cards_) card.hovered = &card == hovered;
-        updateTargetLine();
+        updateTargetLine(); updatePreview();
     };
     mouse->onMouseDown = [this](Event* event) {
+        if (!inputEnabled_ || !isVisible() || playing_) return;
         auto* mouseEvent = static_cast<EventMouse*>(event);
-        if (playing_ || mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
+        if (mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
         pointer_ = pointerDown_ = pointerPosition(event); pointerHeld_ = true; dragging_ = false; pressedCardId_ = 0;
         if (auto* card = cardAt(pointer_); card && card->playable && !card->dealing) pressedCardId_ = card->card.uid;
     };
     mouse->onMouseUp = [this](Event* event) {
+        if (!inputEnabled_ || !isVisible() || playing_) return;
         auto* mouseEvent = static_cast<EventMouse*>(event);
-        if (playing_ || mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
+        if (mouseEvent->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
         pointer_ = pointerPosition(event);
         auto* pressed = findCard(pressedCardId_);
-        if (pressed && dragging_) {
+        if (pressed && pressed->playable && dragging_) {
             if (needsTarget(pressed->card.target)) {
                 auto target = resolveTarget_ ? resolveTarget_(pointer_, pressed->card.target) : std::nullopt;
                 if (target) beginPlay(*pressed, target);
@@ -108,7 +160,11 @@ void HandView::setupInput() {
             } else if (pointer_.y >= 180.0f) beginPlay(*pressed, std::nullopt);
         }
         if (!playing_) {
-            pointerHeld_ = false; dragging_ = false; pressedCardId_ = 0; updateTargetLine();
+            pointerHeld_ = false; dragging_ = false; pressedCardId_ = selectedCardId_ = 0;
+            selectedTargetId_ = game::kInvalidActorId;
+            auto* hovered = cardAt(pointer_);
+            for (auto& card : cards_) card.hovered = &card == hovered;
+            updateTargetLine(); updatePreview();
         }
     };
     _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
@@ -197,6 +253,7 @@ void HandView::updateTargetLine() {
 }
 void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     if (playing_ || (needsTarget(card.card.target) && !target)) return;
+    preview_->setVisible(false);
     playing_ = true; card.playing = true; selectedCardId_ = 0; selectedTargetId_ = game::kInvalidActorId; targetLine_->clear();
     card.node->setLocalZOrder(1500);
     const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 100};
@@ -204,6 +261,7 @@ void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     for (auto* child : card.node->getChildren()) child->runAction(FadeTo::create(0.18f, 80));
     card.node->runAction(Sequence::create(EaseSineOut::create(movement), CallFunc::create([this, view = card.card, target] {
         if (playCard_) playCard_(view, target);
+        if (playing_) cancelPendingPlay();
     }), nullptr));
 }
 } // namespace spire

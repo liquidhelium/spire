@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace cocos2d { class DrawNode; class Event; }
+namespace cocos2d { class Label; class DrawNode; class Event; }
 namespace spire {
 
 class HandView final : public cocos2d::Node {
@@ -23,6 +23,8 @@ public:
     void setDefaults(game::ActorId enemy, game::ActorId player);
     void setCards(std::vector<session::CardView>, bool interactive);
     void reset();
+    void setInputEnabled(bool enabled);
+    void cancelPendingPlay();
     [[nodiscard]] std::optional<game::ActorId> selectedTarget() const {
         if (!selectedCardId_ || selectedTargetId_ == game::kInvalidActorId) return std::nullopt;
         return selectedTargetId_;
@@ -44,6 +46,7 @@ private:
     void setupInput();
     void updateCards(float);
     void updateTargetLine();
+    void updatePreview();
     void beginPlay(CardSlot&, std::optional<game::ActorId>);
     [[nodiscard]] CardSlot* cardAt(cocos2d::Vec2);
     [[nodiscard]] CardSlot* findCard(game::CardInstanceId);
@@ -53,6 +56,10 @@ private:
     std::vector<CardSlot> cards_;
     std::unordered_set<game::CardInstanceId> knownCards_;
     cocos2d::DrawNode* targetLine_ = nullptr;
+    cocos2d::DrawNode* preview_ = nullptr;
+    cocos2d::Label* previewTitle_ = nullptr;
+    cocos2d::Label* previewText_ = nullptr;
+    bool inputEnabled_ = false;
     ResolveTarget resolveTarget_;
     TargetPosition targetPosition_;
     PlayCard playCard_;

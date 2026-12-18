@@ -77,11 +77,11 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
             players[i].maxHp=game::characterMaxHp(config.characters[i]);
             players[i].deckIds=config.startingDeck(i,registry);
         }
-        session->submit({1,0,"setup",1},session::StartCoopBattle{players,config.seed});
+        session->submit(session->nextContext(1),session::StartCoopBattle{players,config.seed});
     }else{
         std::optional<std::vector<std::string>> deck;
         if(config.hasCustomDeck(0))deck=config.customDecks.front();
-        session->submit({1,0,"setup",1},session::StartAdventure{config.characters.front(),config.seed,std::move(deck)});
+        session->submit(session->nextContext(1),session::StartAdventure{config.characters.front(),config.seed,std::move(deck)});
     }
     return GameSessionScene::create(std::move(session), sessions);
 }

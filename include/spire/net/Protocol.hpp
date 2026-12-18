@@ -11,7 +11,7 @@
 
 namespace spire::net {
 
-inline constexpr std::uint32_t protocolVersion = 1;
+inline constexpr std::uint32_t protocolVersion = 2;
 inline constexpr std::uint32_t maxMessageBytes = 1u << 20;
 enum class MessageKind : std::uint8_t { Request = 1, Update = 2, Hello = 3 };
 
@@ -36,7 +36,10 @@ class FrameBuffer {
 public:
     void append(std::span<const std::uint8_t>);
     [[nodiscard]] std::optional<std::vector<std::uint8_t>> next();
+    [[nodiscard]] bool failed() const noexcept { return failed_; }
+    void reset() { failed_ = false; data_.clear(); }
 private:
+    bool failed_ = false;
     std::vector<std::uint8_t> data_;
 };
 
