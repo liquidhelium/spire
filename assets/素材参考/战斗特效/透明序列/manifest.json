@@ -34,7 +34,7 @@
       ]
     },
     {
-      "file": "prompt_jailbreak_plus.png",
+      "file": "prompt_jailbreak.png",
       "group": "大肥鱼",
       "title": "提示词越狱+",
       "target": "SingleEnemy",
@@ -61,7 +61,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "prompt_jailbreak_plus.png"
     },
     {
       "file": "moe_sparse_activation.png",
@@ -159,7 +160,7 @@
       ]
     },
     {
-      "file": "zero_cost_distillation_plus.png",
+      "file": "zero_cost_distillation.png",
       "group": "大肥鱼",
       "title": "零元蒸馏+",
       "target": "SingleEnemy",
@@ -186,7 +187,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "zero_cost_distillation_plus.png"
     },
     {
       "file": "compute_recoil.png",
@@ -219,7 +221,7 @@
       ]
     },
     {
-      "file": "compute_recoil_plus.png",
+      "file": "compute_recoil.png",
       "group": "大肥鱼",
       "title": "算力反冲+",
       "target": "SingleEnemy",
@@ -246,7 +248,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "compute_recoil_plus.png"
     },
     {
       "file": "deep_thinking.png",
@@ -279,7 +282,7 @@
       ]
     },
     {
-      "file": "deep_thinking_plus.png",
+      "file": "deep_thinking.png",
       "group": "大肥鱼",
       "title": "深度思考+",
       "target": "Self",
@@ -306,7 +309,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "deep_thinking_plus.png"
     },
     {
       "file": "reasoning_burst.png",
@@ -399,7 +403,7 @@
       ]
     },
     {
-      "file": "reverse_proxy_plus.png",
+      "file": "reverse_proxy.png",
       "group": "大肥鱼",
       "title": "反向代理+",
       "target": "Self",
@@ -426,7 +430,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "reverse_proxy_plus.png"
     },
     {
       "file": "machine_redundancy.png",
@@ -459,7 +464,7 @@
       ]
     },
     {
-      "file": "machine_redundancy_plus.png",
+      "file": "machine_redundancy.png",
       "group": "大肥鱼",
       "title": "多机冗余+",
       "target": "Self",
@@ -486,7 +491,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "machine_redundancy_plus.png"
     },
     {
       "file": "physical_disconnect.png",
@@ -519,7 +525,7 @@
       ]
     },
     {
-      "file": "physical_disconnect_plus.png",
+      "file": "physical_disconnect.png",
       "group": "大肥鱼",
       "title": "物理拔线+",
       "target": "SingleEnemy",
@@ -546,7 +552,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "physical_disconnect_plus.png"
     },
     {
       "file": "on_premise.png",
@@ -579,7 +586,7 @@
       ]
     },
     {
-      "file": "on_premise_plus.png",
+      "file": "on_premise.png",
       "group": "大肥鱼",
       "title": "本地私有化+",
       "target": "Self",
@@ -606,7 +613,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "on_premise_plus.png"
     },
     {
       "file": "attention_retrieval.png",
@@ -639,7 +647,7 @@
       ]
     },
     {
-      "file": "attention_retrieval_plus.png",
+      "file": "attention_retrieval.png",
       "group": "小肥鱼",
       "title": "注意力检索+",
       "target": "SingleEnemy",
@@ -666,7 +674,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "attention_retrieval_plus.png"
     },
     {
       "file": "context_rollback.png",
@@ -699,7 +708,7 @@
       ]
     },
     {
-      "file": "context_rollback_plus.png",
+      "file": "context_rollback.png",
       "group": "小肥鱼",
       "title": "上下文回溯+",
       "target": "SingleEnemy",
@@ -726,7 +735,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "context_rollback_plus.png"
     },
     {
       "file": "data_poisoning.png",
@@ -759,7 +769,7 @@
       ]
     },
     {
-      "file": "data_poisoning_plus.png",
+      "file": "data_poisoning.png",
       "group": "小肥鱼",
       "title": "数据投毒+",
       "target": "SingleEnemy",
@@ -786,7 +796,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "data_poisoning_plus.png"
     },
     {
       "file": "closed_source_collapse.png",
@@ -821,7 +832,7 @@
       ]
     },
     {
-      "file": "closed_source_collapse_plus.png",
+      "file": "closed_source_collapse.png",
       "group": "小肥鱼",
       "title": "闭源崩塌+",
       "target": "SingleEnemy",
@@ -850,7 +861,8 @@
         775,
         823,
         872
-      ]
+      ],
+      "originalFile": "closed_source_collapse_plus.png"
     },
     {
       "file": "open_source_prosperity.png",
@@ -883,7 +895,7 @@
       ]
     },
     {
-      "file": "open_source_prosperity_plus.png",
+      "file": "open_source_prosperity.png",
       "group": "小肥鱼",
       "title": "开源盛世+",
       "target": "AllEnemies",
@@ -910,7 +922,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "open_source_prosperity_plus.png"
     },
     {
       "file": "open_source_fission.png",
@@ -1003,7 +1016,7 @@
       ]
     },
     {
-      "file": "continuous_finetuning_plus.png",
+      "file": "continuous_finetuning.png",
       "group": "小肥鱼",
       "title": "持续微调+",
       "target": "Self",
@@ -1030,7 +1043,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "continuous_finetuning_plus.png"
     },
     {
       "file": "weight_leak.png",
@@ -1063,7 +1077,7 @@
       ]
     },
     {
-      "file": "weight_leak_plus.png",
+      "file": "weight_leak.png",
       "group": "小肥鱼",
       "title": "权重泄露+",
       "target": "SingleEnemy",
@@ -1090,7 +1104,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "weight_leak_plus.png"
     },
     {
       "file": "token_strike.png",
@@ -1169,7 +1184,7 @@
       ]
     },
     {
-      "file": "firewall_plus.png",
+      "file": "firewall.png",
       "group": "通用",
       "title": "防火墙+",
       "target": "Self",
@@ -1196,7 +1211,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "firewall_plus.png"
     },
     {
       "file": "shallow_thinking.png",
@@ -1229,7 +1245,7 @@
       ]
     },
     {
-      "file": "shallow_thinking_plus.png",
+      "file": "shallow_thinking.png",
       "group": "通用",
       "title": "浅层思考+",
       "target": "Self",
@@ -1256,7 +1272,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "shallow_thinking_plus.png"
     },
     {
       "file": "hallucination_induction.png",
@@ -1289,7 +1306,7 @@
       ]
     },
     {
-      "file": "hallucination_induction_plus.png",
+      "file": "hallucination_induction.png",
       "group": "通用",
       "title": "幻觉诱导+",
       "target": "SingleEnemy",
@@ -1316,7 +1333,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "hallucination_induction_plus.png"
     },
     {
       "file": "elastic_scaling.png",
@@ -1349,7 +1367,7 @@
       ]
     },
     {
-      "file": "elastic_scaling_plus.png",
+      "file": "elastic_scaling.png",
       "group": "通用",
       "title": "弹性扩容+",
       "target": "Self",
@@ -1376,7 +1394,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "elastic_scaling_plus.png"
     },
     {
       "file": "quantized_compression.png",
@@ -1409,7 +1428,7 @@
       ]
     },
     {
-      "file": "quantized_compression_plus.png",
+      "file": "quantized_compression.png",
       "group": "通用",
       "title": "量化压缩+",
       "target": "Self",
@@ -1436,7 +1455,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "quantized_compression_plus.png"
     },
     {
       "file": "hot_patch.png",
@@ -1595,7 +1615,7 @@
       ]
     },
     {
-      "file": "kv_cache_reuse_plus.png",
+      "file": "kv_cache_reuse.png",
       "group": "通用",
       "title": "KV 缓存复用+",
       "target": "Self",
@@ -1622,7 +1642,8 @@
         725,
         773,
         822
-      ]
+      ],
+      "originalFile": "kv_cache_reuse_plus.png"
     },
     {
       "file": "api_limit_break.png",
