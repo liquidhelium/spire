@@ -128,6 +128,7 @@ template<> void Writer::write(const RequestContext& v) {
     integer(v.sequence);
     text(v.scopeId);
     integer(v.playerId);
+    text(v.battleId);
 }
 template<> void Writer::write(const PlayerSetupView& v) {
     integer(v.id);
@@ -264,6 +265,7 @@ template<> void Writer::write(const GameSnapshot& v) {
     list(v.enemies);
     list(v.hand);
     list(v.discard);
+    list(v.drawPile);
     counts(v.drawCounts);
     counts(v.exhaustCounts);
     list(v.hp);
@@ -328,6 +330,38 @@ template<> void Writer::write(const session::BuyOffer& v) {
     boolean(v.deckIndex.has_value());
     if (v.deckIndex) integer<std::uint64_t>(*v.deckIndex);
 }
+template<> void Writer::write(const LanSeatState& v) {
+    integer(v.seatId);
+    boolean(v.occupied);
+    boolean(v.connected);
+    text(v.playerName);
+    boolean(v.character.has_value());
+    if (v.character) enumeration(*v.character);
+    boolean(v.ready);
+    boolean(v.returnConfirmed);
+}
+template<> void Writer::write(const LanRoomCommand& v) {
+    enumeration(v.kind);
+    boolean(v.character.has_value());
+    if (v.character) enumeration(*v.character);
+    boolean(v.ready);
+}
+template<> void Writer::write(const LanRoomState& v) {
+    integer(v.roomRevision);
+    integer(v.matchNumber);
+    enumeration(v.phase);
+    integer(v.assignedSeatId);
+    text(v.activeBattleId);
+    integer(v.activeSeed);
+    write(v.seats[0]);
+    write(v.seats[1]);
+    text(v.statusNotice);
+}
+template<> void Writer::write(const LanRoomError& v) {
+    enumeration(v.code);
+    integer(v.expectedVersion);
+    text(v.message);
+}
 
 template<> std::string Reader::read<std::string>() { return text(); }
 template<> int Reader::read<int>() { return integer<int>(); }
@@ -342,6 +376,7 @@ template<> RequestContext Reader::read<RequestContext>() {
     v.sequence = integer<std::uint64_t>();
     v.scopeId = text();
     v.playerId = integer<ActorId>();
+    v.battleId = text();
     return v;
 }
 template<> PlayerSetupView Reader::read<PlayerSetupView>() {
@@ -505,6 +540,7 @@ template<> GameSnapshot Reader::read<GameSnapshot>() {
     v.enemies = list<EnemyView>();
     v.hand = list<CardView>();
     v.discard = list<CardView>();
+    v.drawPile = list<CardView>();
     v.drawCounts = counts();
     v.exhaustCounts = counts();
     v.hp = list<int>();
@@ -559,6 +595,44 @@ template<> Update Reader::read<Update>() {
     v.snapshot = read<GameSnapshot>();
     return v;
 }
+template<> LanSeatState Reader::read<LanSeatState>() {
+    LanSeatState v;
+    v.seatId = integer<ActorId>();
+    v.occupied = boolean();
+    v.connected = boolean();
+    v.playerName = text();
+    if (boolean()) v.character = enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);
+    v.ready = boolean();
+    v.returnConfirmed = boolean();
+    return v;
+}
+template<> LanRoomCommand Reader::read<LanRoomCommand>() {
+    LanRoomCommand v;
+    v.kind = enumeration(LanRoomCommandKind::SelectCharacter, LanRoomCommandKind::LeaveRoom);
+    if (boolean()) v.character = enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);
+    v.ready = boolean();
+    return v;
+}
+template<> LanRoomState Reader::read<LanRoomState>() {
+    LanRoomState v;
+    v.roomRevision = integer<std::uint64_t>();
+    v.matchNumber = integer<std::uint64_t>();
+    v.phase = enumeration(LanRoomPhase::Idle, LanRoomPhase::Result);
+    v.assignedSeatId = integer<ActorId>();
+    v.activeBattleId = text();
+    v.activeSeed = integer<std::uint64_t>();
+    v.seats[0] = read<LanSeatState>();
+    v.seats[1] = read<LanSeatState>();
+    v.statusNotice = text();
+    return v;
+}
+template<> LanRoomError Reader::read<LanRoomError>() {
+    LanRoomError v;
+    v.code = enumeration(LanRoomErrorCode::None, LanRoomErrorCode::PeerLeft);
+    v.expectedVersion = integer<std::uint32_t>();
+    v.message = text();
+    return v;
+}
 
 Request readRequest(Reader& r) {
     const auto index = r.integer<std::uint8_t>();
@@ -610,11 +684,37 @@ std::vector<std::uint8_t> MessageCodec::encode(const WireMessage& message) {
     w.integer(message.sequence);
     w.text(message.hello);
     w.write(message.context);
-    w.boolean(message.request.has_value());
-    if (message.request) w.variant(*message.request);
-    w.boolean(message.update.has_value());
-    if (message.update) w.write(*message.update);
+    if (message.kind == MessageKind::Request || message.kind == MessageKind::Update || message.kind == MessageKind::Hello) {
+        w.boolean(message.request.has_value());
+        if (message.request) w.variant(*message.request);
+        w.boolean(message.update.has_value());
+        if (message.update) w.write(*message.update);
+    } else if (message.kind == MessageKind::RoomCommand) {
+        w.boolean(message.roomCommand.has_value());
+        if (message.roomCommand) w.write(*message.roomCommand);
+    } else if (message.kind == MessageKind::RoomState) {
+        w.boolean(message.roomState.has_value());
+        if (message.roomState) w.write(*message.roomState);
+    } else if (message.kind == MessageKind::RoomError) {
+        w.boolean(message.roomError.has_value());
+        if (message.roomError) w.write(*message.roomError);
+    }
     return w.data;
+}
+
+std::vector<std::uint8_t> MessageCodec::encodeFrame(const WireMessage& message) {
+    const auto bytes = encode(message);
+    std::vector<std::uint8_t> frame(4);
+    const auto length = static_cast<std::uint32_t>(bytes.size());
+    for (unsigned i = 0; i < 4; ++i) frame[i] = static_cast<std::uint8_t>(length >> (i * 8));
+    frame.insert(frame.end(), bytes.begin(), bytes.end());
+    return frame;
+}
+
+std::optional<std::uint32_t> MessageCodec::peekVersion(std::span<const std::uint8_t> bytes) {
+    if (bytes.size() < 4) return std::nullopt;
+    Reader r{bytes.first(4)};
+    return r.integer<std::uint32_t>();
 }
 
 std::optional<WireMessage> MessageCodec::decode(std::span<const std::uint8_t> bytes) {
@@ -622,15 +722,27 @@ std::optional<WireMessage> MessageCodec::decode(std::span<const std::uint8_t> by
     Reader r{bytes};
     if (r.integer<std::uint32_t>() != protocolVersion) return std::nullopt;
     WireMessage m;
-    m.kind = r.enumeration(MessageKind::Request, MessageKind::Hello);
+    m.kind = r.enumeration(MessageKind::Request, MessageKind::Pong);
     m.requestId = r.integer<std::uint64_t>();
     m.sequence = r.integer<std::uint64_t>();
     m.hello = r.text();
     m.context = r.read<RequestContext>();
-    if (!r.ok || r.boolean() != (m.kind == MessageKind::Request)) return std::nullopt;
-    if (m.kind == MessageKind::Request) m.request = readRequest(r);
-    if (!r.ok || r.boolean() != (m.kind == MessageKind::Update)) return std::nullopt;
-    if (m.kind == MessageKind::Update) m.update = r.read<Update>();
+    if (!r.ok) return std::nullopt;
+    if (m.kind == MessageKind::Request || m.kind == MessageKind::Update || m.kind == MessageKind::Hello) {
+        if (r.boolean() != (m.kind == MessageKind::Request)) return std::nullopt;
+        if (m.kind == MessageKind::Request) m.request = readRequest(r);
+        if (!r.ok || r.boolean() != (m.kind == MessageKind::Update)) return std::nullopt;
+        if (m.kind == MessageKind::Update) m.update = r.read<Update>();
+    } else if (m.kind == MessageKind::RoomCommand) {
+        if (!r.boolean()) return std::nullopt;
+        m.roomCommand = r.read<LanRoomCommand>();
+    } else if (m.kind == MessageKind::RoomState) {
+        if (!r.boolean()) return std::nullopt;
+        m.roomState = r.read<LanRoomState>();
+    } else if (m.kind == MessageKind::RoomError) {
+        if (!r.boolean()) return std::nullopt;
+        m.roomError = r.read<LanRoomError>();
+    }
     if (!r.ok || r.pos != bytes.size()) return std::nullopt;
     return m;
 }

@@ -6,6 +6,9 @@
 #include <functional>
 #include <memory>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace spire::net {
 
@@ -25,10 +28,24 @@ public:
     virtual void connect(std::string_view host, std::uint16_t port) = 0;
     virtual void close() = 0;
     [[nodiscard]] virtual std::shared_ptr<IConnection> connection() const = 0;
+    [[nodiscard]] virtual std::uint16_t boundPort() const { return 0; }
     std::function<void(std::span<const std::uint8_t>)> onMessage;
     std::function<void(bool)> onConnectionChanged;
+    std::function<std::vector<std::uint8_t>()> onRejectExtraConnection;
+};
+
+struct LocalNetworkInterface {
+    std::string name;
+    std::string ipv4;
+    bool isVirtual = false;
+    bool isPhysicalLan = false;
 };
 
 [[nodiscard]] std::unique_ptr<ITransport> createTcpTransport();
+[[nodiscard]] std::vector<LocalNetworkInterface> rankLocalNetworkInterfaces(
+    std::vector<LocalNetworkInterface> raw);
+[[nodiscard]] std::vector<LocalNetworkInterface> detectLocalNetworkInterfaces();
+[[nodiscard]] std::vector<std::string> detectLocalIPv4Addresses();
+[[nodiscard]] bool isValidConnectIPv4(std::string_view host, bool allowLoopback = true);
 
 } // namespace spire::net

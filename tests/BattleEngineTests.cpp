@@ -2942,9 +2942,11 @@ int main() {
     int runSessionTests(int& registered);
     int runTransportTests(int& registered);
     int runAct1RulesTests(int& registered);
+    int runLanCoopTests(int& registered);
     passed += runSessionTests(total);
     passed += runTransportTests(total);
     passed += runAct1RulesTests(total);
+    passed += runLanCoopTests(total);
 
     std::cout << "Summary: " << passed << "/" << total << " tests passed.\n";
     return passed == total ? 0 : 1;

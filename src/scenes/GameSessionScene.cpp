@@ -6,6 +6,7 @@
 #include "scenes/BattleSkin.hpp"
 #include "scenes/CombatHud.hpp"
 #include "scenes/HandView.hpp"
+#include "scenes/LanLobbyScene.hpp"
 #include "scenes/MainMenuScene.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/StationView.hpp"
@@ -83,9 +84,28 @@ GameSessionScene* GameSessionScene::create(std::shared_ptr<session::IGameSession
     delete scene; return nullptr;
 }
 
-bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> session) {
+GameSessionScene* GameSessionScene::createForLan(std::shared_ptr<net::LanRoomController> lan, session::SessionFactory sessions) {
+    if (!lan || !lan->activeSession()) return nullptr;
+    auto* scene = new (std::nothrow) GameSessionScene();
+    if (scene) scene->sessions_ = std::move(sessions);
+    auto session = lan->activeSession();
+    if (scene && scene->sessions_ && scene->initWithSession(std::move(session), std::move(lan))) {
+        scene->autorelease();
+        return scene;
+    }
+    delete scene;
+    return nullptr;
+}
+
+bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> session,
+                                       std::shared_ptr<net::LanRoomController> lan) {
     if (!Scene::init() || !session) return false;
-    session_ = std::move(session); snapshot_ = session_->snapshot();
+    session_ = std::move(session);
+    lan_ = std::move(lan);
+    if (lan_) {
+        lastLanRoomRevision_ = lan_->view().roomRevision;
+    }
+    snapshot_ = session_->snapshot();
     lastMotionBattleId_ = snapshot_.battleId;
     lastMotionEventEnd_ = snapshot_.eventEnd;
     background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create();
@@ -221,6 +241,42 @@ void GameSessionScene::showError(session::SessionError error, const std::string&
 }
 
 void GameSessionScene::update(float dt) {
+    if (lan_) {
+        // Always poll non-blocking network I/O BEFORE any motion early return.
+        lan_->poll(dt);
+        const auto lv = lan_->view();
+        if (lv.phase == net::LanRoomPhase::Lobby && !lv.disconnected) {
+            if (auto* lobby = LanLobbyScene::create(sessions_, lan_)) {
+                Director::getInstance()->replaceScene(lobby);
+            }
+            return;
+        }
+        if (lv.disconnected) {
+            if (!lanDisconnectShown_) {
+                lanDisconnectShown_ = true;
+                pendingRequest_.reset();
+                lanTimeoutWarned_ = false;
+                motionRemaining_ = 0.0f;
+                hand_->reset();
+                refresh();
+            }
+            return;
+        }
+        if (pendingRequest_) {
+            pendingRequest_->elapsed += dt;
+            if (pendingRequest_->elapsed >= 8.0f && !lanTimeoutWarned_) {
+                lanTimeoutWarned_ = true;
+                showError(session::SessionError::InvalidRequest, "等待主机确认超时，可点击右上角退出房间");
+                refresh();
+            }
+        }
+        if (lv.roomRevision != lastLanRoomRevision_) {
+            lastLanRoomRevision_ = lv.roomRevision;
+            if (lv.phase == net::LanRoomPhase::Result && motionRemaining_ <= 0.0f) {
+                refresh();
+            }
+        }
+    }
     if (motionRemaining_ > 0) {
         motionRemaining_ -= dt;
         if (motionRemaining_ > 0) return;
@@ -229,6 +285,24 @@ void GameSessionScene::update(float dt) {
     const auto updates = session_->drainUpdates();
     for (const auto& update : updates) {
         mergeLog(update.snapshot);
+        if (pendingRequest_) {
+            const bool matchedSelf = update.context.playerId == pendingRequest_->playerId
+                && update.context.id == pendingRequest_->requestId;
+            const bool battleChanged = update.snapshot.battleId != snapshot_.battleId;
+            const bool battleFinished = update.snapshot.battlePhase == game::BattlePhase::Victory
+                || update.snapshot.battlePhase == game::BattlePhase::Defeat;
+            if (matchedSelf) {
+                if (update.accepted && pendingRequest_->card && hud_) {
+                    hud_->animateCardEffect(*pendingRequest_->card, pendingRequest_->previousHp,
+                                            pendingRequest_->playerId, update.snapshot);
+                }
+                pendingRequest_.reset();
+                lanTimeoutWarned_ = false;
+            } else if (battleChanged || battleFinished) {
+                pendingRequest_.reset();
+                lanTimeoutWarned_ = false;
+            }
+        }
         if (!update.accepted) {
             hand_->reset();
             showError(update.error, update.message);
@@ -275,8 +349,13 @@ void GameSessionScene::update(float dt) {
     if (hud_) hud_->setTarget(hand_->selectedTarget());
 }
 
-void GameSessionScene::submit(session::Request request) {
+void GameSessionScene::submit(session::Request request, std::optional<session::CardView> playedCard,
+                              std::unordered_map<game::ActorId, int> previousHp) {
     if (submitting_ || motionRemaining_ > 0) return;
+    if (lan_) {
+        const auto lv = lan_->view();
+        if (pendingRequest_ || lv.disconnected || lv.phase != net::LanRoomPhase::InBattle) return;
+    }
     if (mapView_) {
         mapScrollY_ = mapView_->scrollY();
         mapSelectedNodeId_ = mapView_->selectedNodeId();
@@ -284,8 +363,23 @@ void GameSessionScene::submit(session::Request request) {
     submitting_ = true;
     const auto player = std::holds_alternative<session::SelectCard>(request) && snapshot_.selection
         ? snapshot_.selection->playerId : activePlayerId_;
-    session_->submit(session_->nextContext(player), std::move(request));
-    submitting_ = false; update(0);
+    const auto context = session_->nextContext(player);
+    if (lan_) {
+        pendingRequest_ = PendingRequest{
+            .playerId = context.playerId,
+            .requestId = context.id,
+            .card = std::move(playedCard),
+            .previousHp = std::move(previousHp),
+            .elapsed = 0.0f,
+        };
+        lanTimeoutWarned_ = false;
+    }
+    session_->submit(context, std::move(request));
+    submitting_ = false;
+    update(0);
+    if (lan_ && pendingRequest_) {
+        refresh();
+    }
 }
 
 void GameSessionScene::selectPlayer(game::ActorId id) {
@@ -313,12 +407,20 @@ void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game
         previousHp[snapshot_.battlePlayers[i].id] = snapshot_.hp[i];
     for (const auto& enemy : snapshot_.enemies) previousHp[enemy.id] = enemy.hp;
     const auto requestTarget = card.target == game::TargetType::Self ? std::nullopt : target;
+    if (lan_) {
+        submit(session::PlayCard{card.uid, requestTarget}, card, std::move(previousHp));
+        return;
+    }
     const auto previousRevision = snapshot_.revision;
     submit(session::PlayCard{card.uid, requestTarget});
     if (hud_ && snapshot_.revision != previousRevision) hud_->animateCardEffect(card, previousHp, activePlayerId_, snapshot_);
 }
 
 bool GameSessionScene::canAct() const {
+    if (lan_) {
+        const auto lv = lan_->view();
+        if (pendingRequest_ || lv.disconnected || lv.phase != net::LanRoomPhase::InBattle) return false;
+    }
     return modal_ == ModalKind::None && CombatHud::canAct(snapshot_, activePlayerId_);
 }
 
@@ -368,10 +470,15 @@ void GameSessionScene::refresh() {
 
     const auto goHome = [this](Ref*) {
         audio::AudioManager::instance().playSfx("back");
+        if (lan_) {
+            lan_->leaveRoom();
+            if (auto* scene = LanLobbyScene::create(sessions_, lan_)) Director::getInstance()->replaceScene(scene);
+            return;
+        }
         session_->disconnect();
         if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
     };
-    auto* home = skin::key("主菜单", {104, 40}, goHome);
+    auto* home = skin::key(lan_ ? "退出房间" : "主菜单", {104, 40}, goHome);
     home->setPosition({1086, 785});
     menu->addChild(home);
 
@@ -392,6 +499,17 @@ void GameSessionScene::refresh() {
         });
         log->setPosition({866, 785});
         menu->addChild(log);
+    }
+
+    if (battle) {
+        auto* drawBtn = skin::key("抽牌堆", {92, 40}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("click");
+            modal_ = ModalKind::DrawPile;
+            drawPilePage_ = 0;
+            refresh();
+        });
+        drawBtn->setPosition({758, 785});
+        menu->addChild(drawBtn);
     }
 
     switch (snapshot_.phase) {
@@ -434,6 +552,30 @@ void GameSessionScene::renderModal() {
     auto* menu = Menu::create();
     menu->setPosition(Vec2::ZERO);
     pageRoot.addChild(menu, 2);
+
+    if (isLanDisconnected()) {
+        const auto lv = lan_->view();
+        skin::heading(pageRoot, "LAN  //  DISCONNECTED", "联机连接已中断");
+        auto* box = skin::layer(pageRoot);
+        skin::plate(*box, {576, 420}, {724, 264}, 19, Color4F(skin::alert));
+        skin::plate(*box, {576, 420}, {720, 260}, 18, skin::panel);
+        box->drawSolidRect({234, 546}, {918, 550}, Color4F(skin::alert));
+        const std::string reason = lv.disconnectReason.empty() ? "网络连接已关闭" : lv.disconnectReason;
+        skin::caption(pageRoot, reason, {576, 466}, 23, 660, skin::white, 72);
+        skin::caption(pageRoot, "当前对局已停止，请返回大厅重新建房或加入。", {576, 404}, 17, 660, skin::muted);
+        addKey(*menu, "返回联机大厅", {456, 336}, {214, 52}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("confirm");
+            lan_->clearDisconnectNotice();
+            if (auto* scene = LanLobbyScene::create(sessions_, lan_)) Director::getInstance()->replaceScene(scene);
+        }, true);
+        addKey(*menu, "返回主菜单", {696, 336}, {190, 52}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("back");
+            lan_->leaveRoom();
+            if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
+        });
+        return;
+    }
+
     if (modal_ != ModalKind::None) {
         addKey(*menu, "关闭  /  ESC", {1026,779}, {148,46}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("close");
@@ -519,11 +661,18 @@ void GameSessionScene::renderModal() {
 
     const bool log = modal_ == ModalKind::Log;
     const bool deck = modal_ == ModalKind::Deck;
-    const auto deckCards = deck ? session::deckCards(snapshot_) : std::vector<CardView>{};
-    const auto& cards = log || deck ? deckCards : snapshot_.selection->candidates;
+    const bool drawPile = modal_ == ModalKind::DrawPile;
+    std::vector<CardView> viewCards;
+    if (deck) {
+        viewCards = session::deckCards(snapshot_);
+    } else if (drawPile) {
+        std::copy_if(snapshot_.drawPile.begin(), snapshot_.drawPile.end(), std::back_inserter(viewCards),
+                     [this](const CardView& c) { return c.ownerId == activePlayerId_; });
+    }
+    const auto& cards = (log || deck || drawPile) ? viewCards : snapshot_.selection->candidates;
     const auto count = log ? logLines_.size() : cards.size();
     const std::size_t size = log ? 14 : 10;
-    auto& page = log ? logPage_ : deck ? deckPage_ : selectionPage_;
+    auto& page = log ? logPage_ : deck ? deckPage_ : drawPile ? drawPilePage_ : selectionPage_;
     const auto [pages, start, shown] = session::pageRange(count, size, page);
     page = start / size;
     if (pages > 1) {
@@ -549,27 +698,34 @@ void GameSessionScene::renderModal() {
     }
 
     bool allowed = false;
+    const bool readOnlyCards = deck || drawPile;
     if (deck) {
         skin::heading(pageRoot, "INVENTORY  //  DECK", "冒险牌组");
+    } else if (drawPile) {
+        skin::heading(pageRoot, "BATTLE  //  DRAW PILE (UNORDERED)", "抽牌堆（无序展示）");
+        if (cards.empty()) skin::caption(pageRoot, "抽牌堆为空", {576,389}, 23, 580, skin::muted);
     } else {
         const auto& selection = *snapshot_.selection;
         skin::heading(pageRoot, "BATTLE  //  SELECT", std::string(session::selectionTitle(selection.kind)));
         addKey(*menu, "战斗日志", {1026,779}, {148,46}, [this](Ref*) { modal_ = ModalKind::Log; logPage_ = 0; refresh(); });
         const auto& ids = snapshot_.controlledPlayers;
-        allowed = std::ranges::find(ids, selection.playerId) != ids.end();
-        if (!allowed) {
+        const bool ownsSelection = std::ranges::find(ids, selection.playerId) != ids.end();
+        allowed = ownsSelection && !pendingRequest_;
+        if (!ownsSelection) {
             const auto index = playerIndex(snapshot_, selection.playerId);
             const auto name = index < snapshot_.battlePlayers.size() ? snapshot_.battlePlayers[index].name : "队友";
             skin::caption(pageRoot, "等待 " + name + " 选牌", {576,781}, 18, 510, skin::lime);
+        } else if (pendingRequest_) {
+            skin::caption(pageRoot, "已提交选牌，等待主机确认...", {576,781}, 18, 510, skin::cyan);
         }
     }
-    const bool large = !deck && shown <= 4;
+    const bool large = !readOnlyCards && shown <= 4;
     const Size cardSize = large ? Size{220,330} : Size{174,261};
     for (std::size_t i = 0; i < shown; ++i) {
         const auto& card = cards[start+i];
         const float offset = static_cast<float>(i%5) - (std::min<std::size_t>(shown,5)-1)*.5f;
         const Vec2 center{576 + offset*(large ? 261 : 215), shown <= 5 ? 385.f : 523.f - 292*(i/5)};
-        if (deck) {
+        if (readOnlyCards) {
             auto* face = battleui::cardFace(card, cardSize, true);
             face->setPosition(center);
             pageRoot.addChild(face);
@@ -623,8 +779,48 @@ void GameSessionScene::renderBattle() {
     }
     hud_ = CombatHud::create(); content_->addChild(hud_, 1);
     CombatHud::PlayerSelected selected;
-    if (!anyModalOpen()) selected = [this](game::ActorId id) { if (!hand_->isPlaying() && motionRemaining_ <= 0) selectPlayer(id); };
+    if (!lan_ && !anyModalOpen()) {
+        selected = [this](game::ActorId id) { if (!hand_->isPlaying() && motionRemaining_ <= 0) selectPlayer(id); };
+    }
     hud_->render(snapshot_, activePlayerId_, std::move(selected));
+
+    if (lan_) {
+        const auto lv = lan_->view();
+        // Keep strictly left of BattleSkin::roundPlate (x >= 461) and above BattleSkin::health labels (y <= 732).
+        auto* strip = DrawNode::create();
+        skin::plate(*strip, {236.0f, 780.0f}, {418.0f, 58.0f}, 9.0f, Color4F(skin::cyan));
+        skin::plate(*strip, {236.0f, 780.0f}, {414.0f, 54.0f}, 8.0f, skin::panel);
+        strip->drawSolidRect({36.0f, 753.0f}, {118.0f, 755.0f}, Color4F(skin::lime));
+        content_->addChild(strip, 2);
+
+        std::string header = std::string("LAN  //  ")
+            + (lv.role == net::LanRole::Host ? "房主 P1" : "访客 P2")
+            + " · " + (snapshot_.battleId.empty() ? "-" : snapshot_.battleId);
+        if (pendingRequest_) header += " · 确认中...";
+        auto* hdr = skin::caption(*content_, header, {40.0f, 793.0f}, 13.5f, 392.0f, skin::cyan, 20.0f);
+        hdr->setAnchorPoint({0.0f, 0.5f});
+        hdr->setHorizontalAlignment(TextHAlignment::LEFT);
+        hdr->setLocalZOrder(4);
+
+        std::ostringstream oss;
+        for (std::size_t i = 0; i < snapshot_.battlePlayers.size() && i < 2; ++i) {
+            if (i > 0) oss << "   |   ";
+            const auto& bp = snapshot_.battlePlayers[i];
+            const bool isSelf = (bp.id == activePlayerId_);
+            const int hp = i < snapshot_.hp.size() ? snapshot_.hp[i] : 0;
+            const int en = i < snapshot_.energy.size() ? snapshot_.energy[i] : 0;
+            const int maxEn = i < snapshot_.maxEnergy.size() ? snapshot_.maxEnergy[i] : bp.maxEnergy;
+            const bool ended = i < snapshot_.endedTurn.size() ? snapshot_.endedTurn[i] : false;
+            const std::string turnState = hp <= 0 ? "阵亡" : (ended ? "已结束" : "行动中");
+            oss << (isSelf ? "[本机]" : "[队友]") << " P" << (i + 1)
+                << " 能" << en << "/" << maxEn
+                << " " << turnState;
+        }
+        auto* row = skin::caption(*content_, oss.str(), {40.0f, 767.0f}, 12.5f, 392.0f, skin::white, 20.0f);
+        row->setAnchorPoint({0.0f, 0.5f});
+        row->setHorizontalAlignment(TextHAlignment::LEFT);
+        row->setLocalZOrder(4);
+    }
 
     if (snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.relics.empty()) {
         for (std::size_t i = 0; i < snapshot_.relics.size(); ++i) {
@@ -641,6 +837,45 @@ void GameSessionScene::renderBattle() {
     const bool won = snapshot_.battlePhase == game::BattlePhase::Victory;
     const bool finished = won || snapshot_.battlePhase == game::BattlePhase::Defeat;
     if (finished && snapshot_.mode == session::GameMode::StandaloneBattle) {
+        if (lan_) {
+            const auto lv = lan_->view();
+            const Color4F accent(won ? skin::lime : skin::alert);
+            auto* panel = DrawNode::create();
+            skin::plate(*panel, {576.0f, 268.0f}, {664.0f, 248.0f}, 17.0f, accent);
+            skin::plate(*panel, {576.0f, 268.0f}, {660.0f, 244.0f}, 16.0f, skin::panel);
+            panel->drawSolidRect({264.0f, 386.0f}, {888.0f, 390.0f}, accent);
+            content_->addChild(panel, 3);
+
+            auto* title = skin::caption(*content_, won ? "合作战斗胜利！" : "合作战斗失败",
+                                        {576.0f, 348.0f}, 36.0f, 520.0f, won ? skin::lime : skin::alert);
+            title->setLocalZOrder(4);
+            auto* sub = skin::caption(*content_, "战斗编号：" + snapshot_.battleId + " · 双方确认后将返回房间并清空准备",
+                                      {576.0f, 300.0f}, 16.0f, 610.0f, skin::muted);
+            sub->setLocalZOrder(4);
+
+            const std::string p1Ack = lv.seats[0].returnConfirmed ? "P1 已确认返回" : "P1 等待确认";
+            const std::string p2Ack = lv.seats[1].returnConfirmed ? "P2 已确认返回" : "P2 等待确认";
+            auto* ackLbl = skin::caption(*content_, p1Ack + "　｜　" + p2Ack, {576.0f, 260.0f}, 18.0f, 560.0f, skin::cyan);
+            ackLbl->setLocalZOrder(4);
+
+            const std::string confirmText = lv.canConfirmReturn ? "返回房间（再战）" : "已确认 · 等待队友...";
+            auto* backRoom = skin::key(confirmText, {236, 52}, [this](Ref*) {
+                audio::AudioManager::instance().playSfx("confirm");
+                lan_->confirmReturnToLobby();
+                refresh();
+            }, true, lv.canConfirmReturn);
+            backRoom->setPosition({446, 194});
+            menu->addChild(backRoom);
+
+            auto* leaveBtn = skin::key("离开房间", {196, 52}, [this](Ref*) {
+                audio::AudioManager::instance().playSfx("back");
+                lan_->leaveRoom();
+                if (auto* scene = LanLobbyScene::create(sessions_, lan_)) Director::getInstance()->replaceScene(scene);
+            });
+            leaveBtn->setPosition({706, 194});
+            menu->addChild(leaveBtn);
+            return;
+        }
         skin::caption(*content_, won ? "战斗胜利" : "战斗失败", {576,576}, 40, 460, won ? skin::lime : skin::alert);
         auto* restart = skin::key("重新开始", {200, 56}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("confirm");
