@@ -8,7 +8,7 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
+#include "platform/Viewport.hpp"
 
 #include <algorithm>
 #include <array>
@@ -82,7 +82,7 @@ bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::Session
     skin::heading(*root_, "03 // DECK BUILDER", "自选开局卡牌");
     root_->addChild(content_);
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }), this);
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }), this);
     refresh();
     return true;
 }
@@ -90,10 +90,7 @@ bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::Session
 void DeckBuilderScene::onEnter() { Scene::onEnter(); layout(); }
 
 void DeckBuilderScene::layout() {
-    const Size canvas = Director::getInstance()->getOpenGLView()->getFrameSize();
-    background_->setContentSize(canvas);
-    root_->setScale(std::min(canvas.width / width, canvas.height / height));
-    root_->setPosition({canvas.width / 2, canvas.height / 2});
+    platform::layout(*root_, *background_);
 }
 
 void DeckBuilderScene::scheduleRefresh(std::function<Scene*()> nextScene) {

@@ -1,5 +1,6 @@
 #include "scenes/MainMenuScene.hpp"
 
+#include "platform/Viewport.hpp"
 #include "scenes/AudioManager.hpp"
 #include "scenes/MainMenuDecorations.hpp"
 #include "scenes/ModeSelectScene.hpp"
@@ -9,11 +10,10 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
-#include "base/CCEventListenerMouse.h"
-#include "base/CCEventMouse.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
 
 #include <algorithm>
+#include <new>
+#include <utility>
 
 namespace spire {
 namespace {
@@ -44,12 +44,6 @@ float distanceRemaining(float elapsed, float duration) {
     return remaining * remaining * remaining;
 }
 
-Vec2 cursorPosition(Event* event) {
-    const auto* mouse = static_cast<EventMouse*>(event);
-    // The desktop GL view already dispatches the cursor in bottom-left coordinates.
-    return {mouse->getCursorX(), mouse->getCursorY()};
-}
-
 } // namespace
 
 MainMenuScene* MainMenuScene::create(session::SessionFactory sessions) {
@@ -69,16 +63,23 @@ bool MainMenuScene::init() {
     background_ = LayerGradient::create({0, 0, 0, 255}, {61, 1, 70, 255});
     decor_ = MainMenuDecorations::create();
     title_ = Sprite::create("main-menu/title.png");
-    menu_ = Node::create();
-    if (!background_ || !decor_ || !title_ || !menu_) {
+    root_ = Node::create();
+    auto* menu = Node::create();
+    if (!background_ || !decor_ || !title_ || !root_ || !menu) {
         return false;
     }
 
+    root_->setContentSize({designWidth, designHeight});
+    root_->setAnchorPoint({.5f, .5f});
+    menu->setPosition(designWidth - menuRightInset, 0.f);
+    title_->setPositionX(titleLeftInset);
+    title_->setScale(assetScale);
     title_->setAnchorPoint({0.0f, 1.0f});
     addChild(background_);
-    addChild(decor_);
-    addChild(title_);
-    addChild(menu_);
+    background_->addChild(decor_);
+    addChild(root_);
+    root_->addChild(title_);
+    root_->addChild(menu);
 
     for (std::size_t i = 0; i < items_.size(); ++i) {
         auto* item = Sprite::create(itemTextures[i]);
@@ -88,49 +89,40 @@ bool MainMenuScene::init() {
         item->setAnchorPoint({1.0f, 0.0f});
         item->setPosition(0.0f, rowBottoms[i]);
         item->setScale(assetScale);
-        menu_->addChild(item);
+        menu->addChild(item);
         items_[i] = item;
     }
 
-    auto* mouse = EventListenerMouse::create();
-    mouse->onMouseMove = [this](Event* event) {
-        const int item = itemAt(cursorPosition(event));
+    const auto hover = [this](Vec2 point) {
+        const int item = itemAt(point);
         if (hovered_ != item) {
             hovered_ = item;
             if (hovered_ >= 0) audio::AudioManager::instance().playSfx("hover", 0.7f, 80);
             updateMenuColors();
         }
     };
-    mouse->onMouseDown = [this](Event* event) {
-        if (static_cast<EventMouse*>(event)->getMouseButton() == EventMouse::MouseButton::BUTTON_LEFT) {
-            hovered_ = pressed_ = itemAt(cursorPosition(event));
+    input_.bind(*menu, {
+        .press = [this](Vec2 point) {
+            hovered_ = pressed_ = itemAt(point);
             updateMenuColors();
-        }
-    };
-    mouse->onMouseUp = [this](Event* event) {
-        if (static_cast<EventMouse*>(event)->getMouseButton() == EventMouse::MouseButton::BUTTON_LEFT) {
-            hovered_ = itemAt(cursorPosition(event));
-            if (pressed_ >= 0 && pressed_ == hovered_) {
-                clicked_ = pressed_;
-                audio::AudioManager::instance().playSfx("confirm");
-                if (clicked_ == 0) {
-                    if (auto* next = ModeSelectScene::create(sessions_)) {
-                        Director::getInstance()->replaceScene(next);
-                        return;
-                    }
-                }
+            return pressed_ >= 0;
+        },
+        .move = hover,
+        .release = [this](Vec2) {
+            const bool confirmed = hovered_ == pressed_;
+            if (confirmed) clicked_ = pressed_;
+            clearPointerState();
+            if (!confirmed) return;
+            audio::AudioManager::instance().playSfx("confirm");
+            if (clicked_ == 0) {
+                if (auto* next = ModeSelectScene::create(sessions_)) Director::getInstance()->replaceScene(next);
             }
-            pressed_ = -1;
-            updateMenuColors();
-        }
-    };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
+        },
+        .cancel = [this] { clearPointerState(); },
+        .hover = hover,
+    });
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }), this);
-    for (const auto& name : {GLViewImpl::EVENT_WINDOW_UNFOCUSED, std::string(cursorLeftWindow)}) {
-        _eventDispatcher->addEventListenerWithSceneGraphPriority(
-            EventListenerCustom::create(name, [this](EventCustom*) { clearPointerState(); }), this);
-    }
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }), this);
 
     return true;
 }
@@ -140,7 +132,8 @@ void MainMenuScene::onEnter() {
     audio::AudioManager::instance().playSceneBgm(audio::BgmScene::MainMenu);
     entranceTime_ = 0.0f;
     decor_->beginEntrance();
-    // GLFW can resize the window before scene-graph listeners become active.
+    input_.cancel();
+    // The viewport can change before scene-graph listeners become active.
     layout();
     scheduleUpdate();
 }
@@ -154,37 +147,28 @@ void MainMenuScene::update(float dt) {
 }
 
 void MainMenuScene::layout() {
-    using namespace cocos2d;
-    const Size canvas = Director::getInstance()->getOpenGLView()->getFrameSize();
-    const float widthScale = canvas.width / designWidth;
-    const float heightScale = canvas.height / designHeight;
-    const float uiScale = std::min(widthScale, heightScale);
-    background_->setContentSize(canvas);
-    // Cover the background; keep the title and menu anchored to the window.
-    decor_->layout(canvas, uiScale, std::max(widthScale, heightScale));
-    title_->setPositionX(titleLeftInset * uiScale);
-    title_->setScale(assetScale * uiScale); // Logo and shadow share the same sprite.
-    menu_->setPosition(canvas.width - menuRightInset * uiScale, 0.0f);
-    menu_->setScale(uiScale);
+    const float uiScale = platform::layout(*root_, *background_);
+    const auto canvas = background_->getContentSize();
+    decor_->layout(canvas, uiScale, std::max(canvas.width / designWidth, canvas.height / designHeight));
+    // Start the entrance beyond the full backdrop, even with wide safe-area margins.
+    const auto topRight = background_->convertToWorldSpace({canvas.width, canvas.height});
+    entranceMargin_ = root_->convertToNodeSpace(topRight) - cocos2d::Vec2{designWidth, designHeight};
     placeEntranceItems();
-    clearPointerState();
 }
 
 void MainMenuScene::placeEntranceItems() {
-    const float uiScale = menu_->getScale();
-    const float titleTravel = titleTopInset + title_->getContentSize().height * assetScale + 2.0f;
+    const float titleTravel = entranceMargin_.y + titleTopInset + title_->getContentSize().height * assetScale + 2.0f;
     const float titleOffset = titleTravel * distanceRemaining(entranceTime_, titleSlideDuration);
-    title_->setPositionY(background_->getContentSize().height + (titleOffset - titleTopInset) * uiScale);
+    title_->setPositionY(designHeight + titleOffset - titleTopInset);
 
     for (std::size_t i = 0; i < items_.size(); ++i) {
         auto* item = items_[i];
-        const float travel = menuRightInset + item->getContentSize().width * assetScale + 2.0f;
+        const float travel = entranceMargin_.x + menuRightInset + item->getContentSize().width * assetScale + 2.0f;
         item->setPositionX(travel * distanceRemaining(entranceTime_ - itemDelay(i), menuSlideDuration));
     }
 }
 
 int MainMenuScene::itemAt(cocos2d::Vec2 position) const {
-    const auto local = menu_->convertToNodeSpace(position);
     for (std::size_t i = 0; i < items_.size(); ++i) {
         if (entranceTime_ < itemDelay(i) + menuSlideDuration) {
             continue;
@@ -193,7 +177,7 @@ int MainMenuScene::itemAt(cocos2d::Vec2 position) const {
         hit.origin -= cocos2d::Vec2{12.0f, 10.0f};
         hit.size.width += 24.0f;
         hit.size.height += 20.0f;
-        if (hit.containsPoint(local)) {
+        if (hit.containsPoint(position)) {
             return static_cast<int>(i);
         }
     }

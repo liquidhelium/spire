@@ -9,7 +9,7 @@
 #include "2d/CCLabel.h"
 #include "2d/CCSprite.h"
 #include "platform/CCFileUtils.h"
-#include <Windows.h>
+#include "platform/Viewport.hpp"
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -144,11 +144,7 @@ void intent(Node& parent, Vec2 pos, const std::string& text) {
 }
 
 bool reducedMotion() {
-    static const bool reduce = [] {
-        BOOL animate = TRUE;
-        return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
-    }();
-    return reduce;
+    return platform::prefersReducedMotion();
 }
 
 void playPose(Sprite& actor, Pose pose) {

@@ -6,7 +6,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <vector>
 
 namespace spire::audio {
 
@@ -46,7 +45,7 @@ public:
     // Applies per-cue cooldown throttling (default 55ms) and overlap limiting.
     void playSfx(std::string_view cueId, float volumeScale = 1.0f, int minIntervalMs = 55);
 
-    // Switches scene BGM/ambient with crossfade semantics. Same scene is a no-op (never restarts on redraw).
+    // Redrawing the same scene must not restart its track.
     void playSceneBgm(BgmScene scene);
     void stopBgm();
     void stopAll();
@@ -66,7 +65,7 @@ public:
 
 private:
     AudioManager() = default;
-    void applyMusicGain();
+    [[nodiscard]] float musicGain() const;
 
     struct SfxEntry {
         std::string file;
@@ -76,10 +75,8 @@ private:
     bool loaded_ = false;
     std::unordered_map<std::string, SfxEntry> sfxMap_;
     std::unordered_map<std::string, std::chrono::steady_clock::time_point> lastPlayed_;
-    std::unordered_map<std::string, std::vector<int>> activeCueIds_;
 
     BgmScene currentScene_ = BgmScene::None;
-    int currentBgmAudioId_ = -1;
     float currentTrackGain_ = 1.0f;
     bool usingFallbackAmbient_ = false;
     float musicVolume_ = 0.55f;

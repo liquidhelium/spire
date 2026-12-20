@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scenes/PointerInput.hpp"
 #include "spire/session/GameSession.hpp"
 #include "2d/CCNode.h"
 #include <functional>
@@ -47,6 +48,7 @@ private:
     };
 
     void updateStatusTooltip(cocos2d::Vec2 localPos);
+    void clearStatusTooltip();
 
     std::unordered_map<game::ActorId, cocos2d::Sprite*> actors_;
     std::unordered_map<game::ActorId, battleui::TimelineSprite*> animatedActors_;
@@ -59,6 +61,8 @@ private:
     std::vector<StatusBadgeHit> statusHits_;
 
     battleui::VfxOverlay* vfx_ = nullptr;
+    PointerInput input_;
+    const StatusBadgeHit* tooltipHit_ = nullptr;
     cocos2d::Node* tooltipNode_ = nullptr;
     cocos2d::Node* targetGlow_ = nullptr;
     game::ActorId glowTargetId_ = game::kInvalidActorId;

@@ -10,6 +10,14 @@ add_rules("mode.debug","mode.release")
 includes("packages/cocos2d-x/xmake.lua")
 add_requires("cocos2d-x 4.0.0",{system=false,build=true,configs={runtimes="MD"}})
 
+-- A separate task leaves the desktop configuration and package cache untouched.
+task("apk")
+    set_menu {usage = "xmake apk", description = "Build and verify the offline Android arm64 APK."}
+    on_run(function()
+        os.execv("python", {path.join(os.projectdir(), "android", "build.py")})
+    end)
+task_end()
+
 target("spire_game")
     set_kind("static")
     set_languages("cxx20")

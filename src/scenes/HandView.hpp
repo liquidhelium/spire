@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scenes/PointerInput.hpp"
 #include "spire/session/GameSession.hpp"
 #include "2d/CCNode.h"
 #include <functional>
@@ -7,7 +8,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace cocos2d { class DrawNode; class Event; }
+namespace cocos2d { class DrawNode; }
 namespace spire {
 
 class HandView final : public cocos2d::Node {
@@ -22,8 +23,11 @@ public:
     void setHandlers(ResolveTarget, TargetPosition, PlayCard);
     void setCards(std::vector<session::CardView>, bool interactive);
     void reset();
-    void setResolving(bool value) { resolving_ = value; }
-    void cancelGesture();
+    void setResolving(bool value) {
+        resolving_ = value;
+        if (value) cancelGesture();
+    }
+    void cancelGesture() { input_.cancel(); }
     [[nodiscard]] bool isPlaying() const { return playing_; }
     [[nodiscard]] std::optional<game::ActorId> selectedTarget() const {
         if (!selectedCardId_ || selectedTargetId_ == game::kInvalidActorId) return std::nullopt;
@@ -47,10 +51,9 @@ private:
     CardSlot* hoverAt(cocos2d::Vec2);
     void updateCards(float);
     void updateTargetLine();
-    void beginPlay(game::CardInstanceId, std::optional<game::ActorId>);
+    void beginPlay(CardSlot&, std::optional<game::ActorId>);
     [[nodiscard]] CardSlot* cardAt(cocos2d::Vec2);
     [[nodiscard]] CardSlot* findCard(game::CardInstanceId);
-    [[nodiscard]] cocos2d::Vec2 pointerPosition(cocos2d::Event*) const;
     [[nodiscard]] static bool needsTarget(game::TargetType);
 
     std::vector<CardSlot> cards_;
@@ -64,10 +67,9 @@ private:
     game::ActorId selectedTargetId_ = game::kInvalidActorId;
     game::CardInstanceId pressedCardId_ = 0;
     cocos2d::Vec2 pointer_;
-    cocos2d::Vec2 pointerDown_;
+    PointerInput input_;
     cocos2d::Vec2 grabOffset_;
     bool dragging_ = false;
     bool playing_ = false;
-    bool pendingPlay_ = false;
 };
 } // namespace spire

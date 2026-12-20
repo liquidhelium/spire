@@ -7,9 +7,6 @@
 #include "2d/CCActionInstant.h"
 #include "2d/CCActionInterval.h"
 #include "2d/CCDrawNode.h"
-#include "base/CCEventDispatcher.h"
-#include "base/CCEventListenerMouse.h"
-#include "base/CCEventMouse.h"
 
 #include <algorithm>
 #include <cmath>
@@ -111,7 +108,6 @@ void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayC
 
 void HandView::reset() {
     targetLine_->stopAllActions();
-    pendingPlay_ = false;
     playing_ = false;
     setCards({}, false);
     knownCards_.clear();
@@ -123,12 +119,7 @@ void HandView::setCards(std::vector<session::CardView> cards, bool interactive) 
         if (slot.node) slot.node->removeFromParent();
     }
     cards_.clear();
-    selectedCardId_ = 0;
-    selectedTargetId_ = game::kInvalidActorId;
-    pressedCardId_ = 0;
-    dragging_ = false;
-    if (!pendingPlay_) playing_ = false;
-    targetLine_->clear();
+    cancelGesture();
 
     const std::size_t count = cards.size();
     cards_.reserve(count);
@@ -174,66 +165,52 @@ HandView::CardSlot* HandView::hoverAt(Vec2 point) {
     return hit;
 }
 
-void HandView::cancelGesture() {
-    if (playing_) return;
-    dragging_ = false;
-    pressedCardId_ = selectedCardId_ = 0;
-    selectedTargetId_ = game::kInvalidActorId;
-    targetLine_->clear();
-    for (auto& card : cards_) card.hovered = false;
-}
-
 void HandView::setupInput() {
-    auto* mouse = EventListenerMouse::create();
-    mouse->onMouseMove = [this](Event* event) {
-        if (playing_ || !isVisible() || resolving_) return;
-        pointer_ = pointerPosition(event);
-        if (!dragging_ && pressedCardId_ && pointer_.distanceSquared(pointerDown_) > 36.f) {
-            if (auto* card = findCard(pressedCardId_)) {
-                dragging_ = true;
-                card->node->setLocalZOrder(1200);
-                card->glow->setVisible(true);
-                if (needsTarget(card->card.target)) selectedCardId_ = pressedCardId_;
-                for (auto& slot : cards_) slot.hovered = false;
-            }
-        }
-        if (!dragging_) hoverAt(pointer_);
-    };
-    mouse->onMouseDown = [this](Event* event) {
-        if (playing_ || !isVisible() || resolving_) return;
-        const auto button = static_cast<EventMouse*>(event)->getMouseButton();
-        if (button == EventMouse::MouseButton::BUTTON_RIGHT) { cancelGesture(); return; }
-        if (button != EventMouse::MouseButton::BUTTON_LEFT) return;
-        cancelGesture();
-        pointer_ = pointerDown_ = pointerPosition(event);
-        if (auto* card = hoverAt(pointer_); card && card->playable) {
+    input_.bind(*this, {
+        .press = [this](Vec2 point) {
+            if (playing_ || resolving_) return false;
+            auto* card = hoverAt(point);
+            if (!card) return false;
+            // Unaffordable cards can still be held up to read.
             pressedCardId_ = card->card.uid;
-            grabOffset_ = card->node->getPosition() - pointer_;
-        }
-    };
-    mouse->onMouseUp = [this](Event* event) {
-        if (playing_ || !isVisible() || resolving_ ||
-            static_cast<EventMouse*>(event)->getMouseButton() != EventMouse::MouseButton::BUTTON_LEFT) return;
-        pointer_ = pointerPosition(event);
-        auto* card = findCard(pressedCardId_);
-        if (card && dragging_ && overBattlefield(pointer_)) {
-            const auto type = card->card.target;
-            const auto target = needsTarget(type) && resolveTarget_ ? resolveTarget_(pointer_, type) : std::nullopt;
-            if (!needsTarget(type) || target) {
-                beginPlay(card->card.uid, target);
-                return;
+            grabOffset_ = card->node->getPosition() - point;
+            return true;
+        },
+        .move = [this](Vec2 point) {
+            pointer_ = point;
+            if (dragging_ || !input_.dragged()) return;
+            auto* card = findCard(pressedCardId_);
+            if (!card || !card->playable) return;
+            dragging_ = true;
+            card->node->setLocalZOrder(1200);
+            card->glow->setVisible(true);
+            if (needsTarget(card->card.target)) selectedCardId_ = pressedCardId_;
+            card->hovered = false;
+        },
+        .release = [this](Vec2 point) {
+            if (dragging_ && overBattlefield(point)) {
+                auto& card = *findCard(pressedCardId_);
+                const auto type = card.card.target;
+                const bool targeted = needsTarget(type);
+                const auto target = targeted && resolveTarget_ ? resolveTarget_(point, type) : std::nullopt;
+                if (!targeted || target) {
+                    beginPlay(card, target);
+                    return;
+                }
             }
-        }
-        const bool wasDragging = dragging_;
-        cancelGesture();
-        if (!wasDragging) hoverAt(pointer_);
-    };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
-}
-
-Vec2 HandView::pointerPosition(Event* event) const {
-    const auto* mouse = static_cast<EventMouse*>(event);
-    return convertToNodeSpace({mouse->getCursorX(), mouse->getCursorY()});
+            cancelGesture();
+        },
+        .cancel = [this] {
+            dragging_ = false;
+            pressedCardId_ = selectedCardId_ = 0;
+            selectedTargetId_ = game::kInvalidActorId;
+            targetLine_->clear();
+            for (auto& card : cards_) card.hovered = false;
+        },
+        .hover = [this](Vec2 point) {
+            if (!playing_ && !resolving_) hoverAt(point);
+        },
+    });
 }
 
 HandView::CardSlot* HandView::findCard(game::CardInstanceId uid) {
@@ -300,9 +277,12 @@ void HandView::updateCards(float dt) {
             continue;
         }
         Vec2 target = card.restPosition;
-        const float scale = card.hovered ? 1.14f : 1.f;
+        const bool preview = card.hovered && card.card.uid == pressedCardId_;
+        const float scale = preview ? 1.32f : card.hovered ? 1.14f : 1.f;
         const float rotation = card.hovered ? 0.f : card.restRotation;
-        if (card.hovered) target.y += 32.f;
+        // Hold the entire face above the finger, not under it.
+        if (preview) target.y = battleui::kDropY + cardSize.height * scale * .5f;
+        else if (card.hovered) target.y += 32.f;
         card.node->setPosition(card.node->getPosition() + (target - card.node->getPosition()) * blend);
         card.node->setScale(card.node->getScale() + (scale - card.node->getScale()) * blend);
         card.node->setRotation(card.node->getRotation() + (rotation - card.node->getRotation()) * blend);
@@ -338,31 +318,20 @@ void HandView::updateTargetLine() {
     drawTargetPath(targetLine_, card->node->getPosition(), targetPosition_(selectedTargetId_));
 }
 
-void HandView::beginPlay(game::CardInstanceId uid, std::optional<game::ActorId> target) {
-    if (playing_) return;
-    auto* card = findCard(uid);
-    if (!card || (needsTarget(card->card.target) && !target)) return;
-
-    const session::CardView view = card->card;
-    auto* node = card->node;
+void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
+    auto* node = card.node;
     playing_ = true;
-    pendingPlay_ = true;
-    selectedCardId_ = 0;
-    selectedTargetId_ = game::kInvalidActorId;
-    pressedCardId_ = 0;
-    dragging_ = false;
-    targetLine_->clear();
+    cancelGesture();
 
     node->setLocalZOrder(1500);
-    const Vec2 destination = targetPosition_ ? targetPosition_(target) : card->restPosition + Vec2{0, 110};
+    const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
     auto* movement = Spawn::create(MoveTo::create(0.18f, destination), RotateTo::create(0.18f, 0.0f),
         ScaleTo::create(0.18f, 0.72f), FadeTo::create(0.18f, 90), nullptr);
     node->runAction(EaseSineOut::create(movement));
 
     targetLine_->stopAllActions();
     targetLine_->runAction(Sequence::create(DelayTime::create(0.18f),
-        CallFunc::create([this, view, target] {
-            pendingPlay_ = false;
+        CallFunc::create([this, view = card.card, target] {
             playing_ = false;
             if (auto* played = findCard(view.uid)) played->node->setVisible(false);
             const auto play = playCard_;

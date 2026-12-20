@@ -1,5 +1,6 @@
 #include "scenes/CombatHud.hpp"
 
+#include "platform/Viewport.hpp"
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/AudioManager.hpp"
 #include "scenes/BattleMotionPlan.hpp"
@@ -15,8 +16,6 @@
 #include "2d/CCMenu.h"
 #include "2d/CCMenuItem.h"
 #include "2d/CCSprite.h"
-#include "base/CCEventDispatcher.h"
-#include "base/CCEventListenerMouse.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,7 +29,7 @@ constexpr float kWidth = 1152.0f;
 using battleui::kGroundY;
 
 Label* label(Node& parent, const std::string& text, float size, Vec2 pos, Color4B color = {235, 239, 248, 255}) {
-    auto* node = Label::createWithSystemFont(text, "Microsoft YaHei", size);
+    auto* node = Label::createWithSystemFont(text, platform::fontName(), size);
     node->setPosition(pos);
     node->setTextColor(color);
     node->setHorizontalAlignment(TextHAlignment::CENTER);
@@ -156,11 +155,21 @@ CombatHud* CombatHud::create() {
 
 bool CombatHud::init() {
     if (!Node::init()) return false;
-    auto* mouse = EventListenerMouse::create();
-    mouse->onMouseMove = [this](EventMouse* event) {
-        updateStatusTooltip(convertToNodeSpace({event->getCursorX(), event->getCursorY()}));
-    };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
+    const auto inspect = [this](Vec2 point) { updateStatusTooltip(point); };
+    input_.bind(*this, {
+        .press = [this](Vec2 point) {
+            updateStatusTooltip(point);
+            return tooltipNode_ != nullptr;
+        },
+        .move = inspect,
+        .release = [this](Vec2) {
+            // Leave a tapped badge readable after the finger lifts.
+            if (tooltipNode_) tooltipNode_->runAction(Sequence::create(DelayTime::create(3.5f),
+                CallFunc::create([this] { clearStatusTooltip(); }), nullptr));
+        },
+        .cancel = [this] { clearStatusTooltip(); },
+        .hover = inspect,
+    });
     return true;
 }
 
@@ -174,35 +183,43 @@ bool CombatHud::canAct(const session::GameSnapshot& snapshot, game::ActorId id) 
     return false;
 }
 
+void CombatHud::clearStatusTooltip() {
+    if (tooltipNode_) tooltipNode_->removeFromParent();
+    tooltipNode_ = nullptr;
+    tooltipHit_ = nullptr;
+}
+
 void CombatHud::updateStatusTooltip(Vec2 localPos) {
-    if (tooltipNode_) {
-        tooltipNode_->removeFromParent();
-        tooltipNode_ = nullptr;
-    }
     for (const auto& hit : statusHits_) {
         if (!hit.bounds.containsPoint(localPos)) continue;
+        if (tooltipHit_ == &hit) {
+            tooltipNode_->stopAllActions();
+            return;
+        }
+        clearStatusTooltip();
+        tooltipHit_ = &hit;
         tooltipNode_ = Node::create();
         addChild(tooltipNode_, 40);
-        const float w = 248.0f;
-        const float h = 64.0f;
-        const float x = std::clamp(localPos.x - w * 0.5f, 16.0f, kWidth - w - 16.0f);
-        const float y = std::clamp(hit.bounds.getMaxY() + 10.0f, 355.0f, 740.0f);
+        constexpr float w = 320.f;
+        constexpr float h = 94.f;
+        const float x = std::clamp(hit.bounds.getMidX() - w * .5f, 16.f, kWidth - w - 16.f);
+        // Leave the player-switch buttons above the badges unobstructed.
+        const float y = hit.bounds.getMinY() - h - 10.f;
         auto* draw = DrawNode::create();
         const Color4F border = hit.positive ? Color4F{0.34f, 0.94f, 0.72f, 1.0f} : Color4F{0.72f, 0.56f, 0.62f, 0.92f};
         draw->drawSolidRect({x, y}, {x + w, y + h}, {0.03f, 0.08f, 0.14f, 0.96f});
         draw->drawRect({x, y}, {x + w, y + h}, border);
         tooltipNode_->addChild(draw);
-        auto* title = label(*tooltipNode_, hit.title, 13.5f, {x + w * 0.5f, y + h - 16.0f},
-                            hit.positive ? Color4B{140, 250, 200, 255} : Color4B{228, 174, 184, 255});
-        title->setDimensions(w - 16.0f, 20.0f);
-        auto* desc = label(*tooltipNode_, hit.description, 12.0f, {x + w * 0.5f, y + 22.0f}, {226, 236, 246, 255});
-        desc->setDimensions(w - 16.0f, 34.0f);
-        desc->setOverflow(Label::Overflow::SHRINK);
-        break;
+        skin::caption(*tooltipNode_, hit.title, {x + w * .5f, y + h - 21.f}, 19.f, w - 20.f,
+                      hit.positive ? Color4B{140, 250, 200, 255} : Color4B{228, 174, 184, 255});
+        skin::body(*tooltipNode_, hit.description, {x + 12.f, y + 30.f}, 16.f, {w - 24.f, 54.f}, {226, 236, 246, 255});
+        return;
     }
+    clearStatusTooltip();
 }
 
 void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId activePlayer, PlayerSelected selected) {
+    input_.cancel();
     stopAllActions();
     removeAllChildren();
     actors_.clear();
@@ -215,7 +232,6 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
     livingPlayers_.clear();
     statusHits_.clear();
     targetGlow_ = nullptr;
-    tooltipNode_ = nullptr;
     glowTargetId_ = game::kInvalidActorId;
 
     auto& catalog = assets::Act1AssetCatalog::instance();
@@ -263,7 +279,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
                 count->setAlignment(TextHAlignment::CENTER, TextVAlignment::CENTER);
                 count->setOverflow(Label::Overflow::SHRINK);
                 statusHits_.push_back(StatusBadgeHit{
-                    .bounds = bounds,
+                    .bounds = {bx - step * .5f, y - 21.f, step, 42.f},
                     .title = std::string(game::toDisplayName(entry.type)) + " (" + std::to_string(entry.stacks) + " 层 · " +
                              (positive ? "增益" : "减益") + ")",
                     .description = assets::Act1AssetCatalog::statusTooltip(entry.type),

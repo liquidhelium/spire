@@ -1,5 +1,6 @@
 #pragma once
 
+#include "scenes/PointerInput.hpp"
 #include "spire/session/GameSession.hpp"
 #include "2d/CCNode.h"
 
@@ -53,9 +54,7 @@ private:
 
     float scrollY_ = 0.0f;
     float maxScrollY_ = 0.0f;
-    bool dragging_ = false;
-    bool movedDuringDrag_ = false;
-    cocos2d::Vec2 dragStartLocal_;
+    PointerInput input_;
     float dragStartScrollY_ = 0.0f;
 };
 

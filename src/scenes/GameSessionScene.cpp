@@ -1,5 +1,6 @@
 #include "scenes/GameSessionScene.hpp"
 
+#include "platform/Viewport.hpp"
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/Act1MapView.hpp"
 #include "scenes/AudioManager.hpp"
@@ -24,7 +25,6 @@
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
 #include "base/CCEventListenerKeyboard.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -111,7 +111,10 @@ bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> se
         [this](const CardView& card, std::optional<game::ActorId> target) { completeCardPlay(card, target); });
     if (!snapshot_.controlledPlayers.empty()) activePlayerId_ = snapshot_.controlledPlayers.front();
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }), this);
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) {
+            hand_->cancelGesture();
+            layout();
+        }), this);
     scheduleUpdate(); refresh(); return true;
 }
 
@@ -127,12 +130,11 @@ void GameSessionScene::onExit() {
 }
 
 void GameSessionScene::layout() {
-    const auto frame = Director::getInstance()->getOpenGLView()->getFrameSize();
-    const float scale = std::min(frame.width / kWidth, frame.height / kHeight);
-    background_->setContentSize(frame); root_->setScale(scale); root_->setPosition(frame / 2);
+    const float scale = platform::layout(*root_, *background_);
+    const auto frame = background_->getContentSize();
     // Extend the backdrop through the side margins without stretching the playable canvas.
     const bool arena = snapshot_.phase == game::RunPhase::InBattle && !anyModalOpen();
-    const float floorHeight = (frame.height - kHeight * scale) / 2 + 210 * scale;
+    const float floorHeight = root_->getPositionY() - background_->getPositionY() + (210.f - kHeight * .5f) * scale;
     gradient_->setContentSize({frame.width, arena ? floorHeight : frame.height});
 }
 
@@ -435,7 +437,7 @@ void GameSessionScene::renderModal() {
     menu->setPosition(Vec2::ZERO);
     pageRoot.addChild(menu, 2);
     if (modal_ != ModalKind::None) {
-        addKey(*menu, "关闭  /  ESC", {1026,779}, {148,46}, [this](Ref*) {
+        addKey(*menu, platform::touchFirst() ? "关闭" : "关闭  /  ESC", {1026,779}, {148,46}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("close");
             modal_ = ModalKind::None;
             refresh();

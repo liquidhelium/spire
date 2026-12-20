@@ -1,16 +1,12 @@
 #include "scenes/Act1MapView.hpp"
 
+#include "platform/Viewport.hpp"
 #include "scenes/AudioManager.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "2d/CCClippingRectangleNode.h"
 #include "2d/CCDrawNode.h"
 #include "2d/CCLabel.h"
 #include "2d/CCMenu.h"
-#include "base/CCEventDispatcher.h"
-#include "base/CCEventListenerMouse.h"
-#include "base/CCEventListenerTouch.h"
-#include "base/CCEventMouse.h"
-#include "base/CCTouch.h"
 
 #include <algorithm>
 #include <cmath>
@@ -44,7 +40,7 @@ const Color4B kLime{200, 255, 0, 255};
 void text(Node& parent, const std::string& value, float size, Vec2 pos,
           Color4B color = kInk, Size wrap = {}) {
     const bool mono = std::all_of(value.begin(), value.end(), [](unsigned char c) { return c < 128; });
-    auto* label = Label::createWithSystemFont(value, mono ? "Consolas" : "Microsoft YaHei", size * 2);
+    auto* label = Label::createWithSystemFont(value, platform::fontName(mono), size * 2);
     label->setScale(.5f);
     label->setAnchorPoint({0, wrap.width > 0 ? 1.f : .5f});
     label->setPosition(pos);
@@ -291,52 +287,30 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
         text(*inspectorRoot_, "点击节点查看敌人、奖励与下一站路线", 16, {0,613});
     }
 
-    auto* mouseListener = EventListenerMouse::create();
-    mouseListener->onMouseScroll = [this](EventMouse* event) {
-        if (dragging_ || (isBlocked_ && isBlocked_())) return;
-        const Vec2 local = convertToNodeSpace({event->getCursorX(), event->getCursorY()});
-        if (!kViewport.containsPoint(local)) return;
-        applyScroll(scrollY_ - event->getScrollY() * 64.0f);
-    };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(mouseListener, this);
-
-    auto* touchListener = EventListenerTouchOneByOne::create();
-    touchListener->setSwallowTouches(true);
-    touchListener->onTouchBegan = [this](Touch* touch, Event*) -> bool {
-        if (dragging_ || (isBlocked_ && isBlocked_())) return false;
-        const Vec2 local = convertToNodeSpace(touch->getLocation());
-        if (!kViewport.containsPoint(local)) return false;
-        dragging_ = true;
-        movedDuringDrag_ = false;
-        dragStartLocal_ = local;
-        dragStartScrollY_ = scrollY_;
-        return true;
-    };
-    touchListener->onTouchMoved = [this](Touch* touch, Event*) {
-        if (!dragging_) return;
-        const Vec2 local = convertToNodeSpace(touch->getLocation());
-        const float dy = local.y - dragStartLocal_.y;
-        const float dx = local.x - dragStartLocal_.x;
-        if (std::abs(dy) > 7.0f || std::abs(dx) > 7.0f) {
-            movedDuringDrag_ = true;
-        }
-        if (movedDuringDrag_) applyScroll(dragStartScrollY_ - dy);
-    };
-    touchListener->onTouchEnded = [this](Touch* touch, Event*) {
-        if (!dragging_) return;
-        dragging_ = false;
-        if (movedDuringDrag_ || (isBlocked_ && isBlocked_())) return;
-        const Vec2 canvasPt = canvas_->convertToNodeSpace(touch->getLocation());
-        for (const auto& node : nodes_) {
-            if (canvasPt.distanceSquared(nodeCanvasPos(node)) <= 46.f * 46.f) {
-                audio::AudioManager::instance().playSfx("select");
-                if (selectedNodeId_ != node.id) showPreview(node);
-                break;
+    input_.bind(*this, {
+        .press = [this](Vec2 point) {
+            if (!kViewport.containsPoint(point) || (isBlocked_ && isBlocked_())) return false;
+            dragStartScrollY_ = scrollY_;
+            return true;
+        },
+        .move = [this](Vec2 point) {
+            if (input_.dragged()) applyScroll(dragStartScrollY_ + point.y - input_.start().y);
+        },
+        .release = [this](Vec2 point) {
+            if (input_.dragged() || !kViewport.containsPoint(point) || (isBlocked_ && isBlocked_())) return;
+            const Vec2 canvasPt = point - canvas_->getPosition();
+            for (const auto& node : nodes_) {
+                if (canvasPt.distanceSquared(nodeCanvasPos(node)) <= 46.f * 46.f) {
+                    audio::AudioManager::instance().playSfx("select");
+                    if (selectedNodeId_ != node.id) showPreview(node);
+                    break;
+                }
             }
-        }
-    };
-    touchListener->onTouchCancelled = [this](Touch*, Event*) { dragging_ = false; };
-    _eventDispatcher->addEventListenerWithSceneGraphPriority(touchListener, this);
+        },
+        .scroll = [this](Vec2 point, float delta) {
+            if (kViewport.containsPoint(point) && !(isBlocked_ && isBlocked_())) applyScroll(scrollY_ - delta * 64.f);
+        },
+    });
 
     return true;
 }
@@ -434,7 +408,8 @@ void Act1MapView::showPreview(const session::MapNodeView& node) {
         }
     }
 
-    text(panel, "滚轮或拖拽浏览地图，点击节点预览", 15, {0,145}, kMuted);
+    text(panel, platform::touchFirst() ? "滑动浏览地图，轻触节点预览" : "滚轮或拖拽浏览地图，点击节点预览",
+         15, {0,145}, kMuted);
     auto* menu = Menu::create();
     menu->setPosition(Vec2::ZERO);
     panel.addChild(menu, 2);

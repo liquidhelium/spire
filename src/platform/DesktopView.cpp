@@ -1,31 +1,40 @@
-#include "spire/platform/DesktopView.hpp"
+#include "platform/Viewport.hpp"
 
 #include "platform/desktop/CCGLViewImpl-desktop.h"
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
-#include <utility>
+#include <Windows.h>
 
 namespace spire::platform {
 
-class DesktopView final : public IDesktopView {
-public:
-    explicit DesktopView(cocos2d::GLViewImpl* view):view_(view){}
-    ViewSize size()const override {int w=0,h=0;glfwGetWindowSize(view_->getWindow(),&w,&h);return{w,h};}
-    void setResizeHandler(std::function<void(ViewSize)> handler)override{
-        resize_ = std::move(handler);
-        glfwSetWindowUserPointer(view_->getWindow(),this);
-        glfwSetWindowSizeCallback(view_->getWindow(),[](GLFWwindow* window,int w,int h){if(auto* self=static_cast<DesktopView*>(glfwGetWindowUserPointer(window));self&&self->resize_)self->resize_({w,h});});
-    }
-    void setCursorLeaveHandler(std::function<void()> handler)override{
-        leave_ = std::move(handler);
-        glfwSetCursorEnterCallback(view_->getWindow(),[](GLFWwindow* window,int entered){if(auto* self=static_cast<DesktopView*>(glfwGetWindowUserPointer(window));self&&!entered&&self->leave_)self->leave_();});
-    }
-    void close()override {glfwSetWindowShouldClose(view_->getWindow(),GLFW_TRUE);}
-private:
-    cocos2d::GLViewImpl* view_;
-    std::function<void(ViewSize)> resize_;
-    std::function<void()> leave_;
-};
+bool initializeView() {
+    auto attrs = cocos2d::GLView::getGLContextAttrs();
+    attrs.multisamplingCount = 4;
+    cocos2d::GLView::setGLContextAttrs(attrs);
+    auto* view = cocos2d::GLViewImpl::createWithRect("Spire", {0, 0, 1152, 819}, 1.f, true);
+    if (!view) return false;
+    glEnable(GL_MULTISAMPLE);
+    cocos2d::Director::getInstance()->setOpenGLView(view);
+    auto* window = view->getWindow();
+    auto resize = [](GLFWwindow*, int w, int h) { resizeView(static_cast<float>(w), static_cast<float>(h)); };
+    int width, height;
+    glfwGetWindowSize(window, &width, &height);
+    resize(window, width, height);
+    glfwSetWindowSizeCallback(window, resize);
+    glfwSetCursorEnterCallback(window, [](GLFWwindow*, int entered) {
+        if (!entered) cocos2d::Director::getInstance()->getEventDispatcher()->dispatchCustomEvent(inputCancelled);
+    });
+    return true;
+}
 
-std::unique_ptr<IDesktopView> createDesktopView(cocos2d::GLViewImpl* view){return std::make_unique<DesktopView>(view);}
+const char* fontName(bool monospace) { return monospace ? "Consolas" : "Microsoft YaHei"; }
+bool touchFirst() { return false; }
+
+bool prefersReducedMotion() {
+    static const bool reduced = [] {
+        BOOL animate = TRUE;
+        return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animate, 0) && !animate;
+    }();
+    return reduced;
+}
 } // namespace spire::platform

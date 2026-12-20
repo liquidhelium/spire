@@ -11,7 +11,7 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
+#include "platform/Viewport.hpp"
 
 #include <algorithm>
 #include <string>
@@ -143,7 +143,7 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
     root_->addChild(content_);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }),
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }),
         this);
 
     refresh();
@@ -157,11 +157,7 @@ void CharacterSelectScene::onEnter() {
 }
 
 void CharacterSelectScene::layout() {
-    const Size canvas = Director::getInstance()->getOpenGLView()->getFrameSize();
-    const float scale = std::min(canvas.width / kLogicalWidth, canvas.height / kLogicalHeight);
-    background_->setContentSize(canvas);
-    root_->setScale(scale);
-    root_->setPosition({canvas.width * 0.5f, canvas.height * 0.5f});
+    platform::layout(*root_, *background_);
 }
 
 void CharacterSelectScene::scheduleRefresh(std::function<Scene*()> nextScene) {

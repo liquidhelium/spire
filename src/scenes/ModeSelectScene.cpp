@@ -1,5 +1,6 @@
 #include "scenes/ModeSelectScene.hpp"
 
+#include "platform/Viewport.hpp"
 #include "scenes/CharacterSelectScene.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/MainMenuScene.hpp"
@@ -8,9 +9,7 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
 
-#include <algorithm>
 #include <string>
 
 namespace spire {
@@ -120,7 +119,7 @@ bool ModeSelectScene::init() {
     root_->addChild(menu);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }),
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }),
         this);
 
     return true;
@@ -132,11 +131,7 @@ void ModeSelectScene::onEnter() {
 }
 
 void ModeSelectScene::layout() {
-    const Size canvas = Director::getInstance()->getOpenGLView()->getFrameSize();
-    const float scale = std::min(canvas.width / kLogicalWidth, canvas.height / kLogicalHeight);
-    background_->setContentSize(canvas);
-    root_->setScale(scale);
-    root_->setPosition({canvas.width * 0.5f, canvas.height * 0.5f});
+    platform::layout(*root_, *background_);
 }
 
 } // namespace spire
