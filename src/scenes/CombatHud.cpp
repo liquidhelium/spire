@@ -26,7 +26,7 @@ namespace {
 using namespace cocos2d;
 using session::CardView;
 constexpr float kWidth = 1152.0f;
-constexpr float kGroundY = 451.0f;
+using battleui::kGroundY;
 
 Label* label(Node& parent, const std::string& text, float size, Vec2 pos, Color4B color = {235, 239, 248, 255}) {
     auto* node = Label::createWithSystemFont(text, "Microsoft YaHei", size);
@@ -38,7 +38,7 @@ Label* label(Node& parent, const std::string& text, float size, Vec2 pos, Color4
 }
 
 float actorX(std::size_t index, std::size_t count, bool enemy) {
-    const float left = count <= 1 ? 288.f : 151.f + static_cast<float>(index) * 268.f / static_cast<float>(count - 1);
+    const float left = count <= 1 ? 234.f : 151.f + static_cast<float>(index) * 268.f / static_cast<float>(count - 1);
     return enemy ? kWidth - left : left;
 }
 
@@ -131,9 +131,8 @@ Node* makeAnimatedReticle(Node& parent, Vec2 center, Size size) {
     auto* draw = DrawNode::create();
     marker->addChild(draw);
     auto stroke = [&](Vec2 a, Vec2 b) {
-        draw->drawSegment(a, b, 6.0f, {1.0f, 0.22f, 0.04f, 0.22f});
-        draw->drawSegment(a, b, 3.0f, {1.0f, 0.36f, 0.06f, 0.90f});
-        draw->drawSegment(a, b, 1.5f, {1.0f, 0.98f, 0.80f, 1.0f});
+        draw->drawSegment(a, b, 7.0f, {.78f, 1, 0, .22f});
+        draw->drawSegment(a, b, 3.0f, {.78f, 1, 0, 1});
     };
     for (float dx : {-1.0f, 1.0f}) {
         for (float dy : {-1.0f, 1.0f}) {
@@ -158,7 +157,7 @@ bool CombatHud::init() {
     if (!Node::init()) return false;
     auto* mouse = EventListenerMouse::create();
     mouse->onMouseMove = [this](EventMouse* event) {
-        updateStatusTooltip(convertToNodeSpace(event->getLocationInView()));
+        updateStatusTooltip(convertToNodeSpace({event->getCursorX(), event->getCursorY()}));
     };
     _eventDispatcher->addEventListenerWithSceneGraphPriority(mouse, this);
     return true;
@@ -221,13 +220,13 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
     auto& catalog = assets::Act1AssetCatalog::instance();
     catalog.ensureLoaded();
 
-    // Boss Dario Phase 2 crimson console alert overlay!
+    // Preserve the phase warning over the battle gradient.
     const bool darioPhase2 = std::any_of(snapshot.enemies.begin(), snapshot.enemies.end(),
         [](const auto& e) { return e.archetypeId == "boss_dario" && e.phase >= 2; });
     if (darioPhase2) {
         auto* redTint = LayerColor::create({128, 14, 22, 54}, kWidth, 819.0f);
         addChild(redTint, -3);
-        label(*this, "⚠ 总控室警报 · 达里奥二阶段 ⚠", 15.0f, {576.0f, 738.0f}, {255, 118, 124, 245});
+        label(*this, "总控室警报 · 达里奥二阶段", 15.0f, {576.0f, 738.0f}, {255, 118, 124, 245});
     }
 
     auto* menu = Menu::create();
@@ -239,9 +238,9 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
     };
 
     auto renderStatusRow = [&](float centerX, const std::vector<game::StatusEntry>& statuses, const std::string& extraText) {
-        const float y = 374.0f;
+        const float y = 615.f;
         if (!statuses.empty()) {
-            const float step = 46.0f;
+            const float step = 50.f;
             const float startX = centerX - static_cast<float>(statuses.size() - 1) * step * 0.5f;
             auto* chipDraw = DrawNode::create();
             addChild(chipDraw, 3);
@@ -249,20 +248,21 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
                 const auto& entry = statuses[s];
                 const float bx = startX + static_cast<float>(s) * step;
                 const bool positive = assets::Act1AssetCatalog::isPositiveStatus(entry.type);
-                const Color4F bg = positive ? Color4F{0.06f, 0.22f, 0.24f, 0.92f} : Color4F{0.16f, 0.14f, 0.18f, 0.90f};
-                const Color4F bd = positive ? Color4F{0.34f, 0.92f, 0.78f, 1.0f} : Color4F{0.62f, 0.52f, 0.58f, 0.88f};
-                chipDraw->drawSolidRect({bx - 19.0f, y - 14.0f}, {bx + 19.0f, y + 14.0f}, bg);
-                chipDraw->drawRect({bx - 19.0f, y - 14.0f}, {bx + 19.0f, y + 14.0f}, bd);
+                const Color4F bg = positive ? Color4F{.03f, .19f, .22f, 1} : Color4F{.13f, .07f, .26f, 1};
+                const Color4F bd = positive ? Color4F{.0f, 1, .93f, 1} : Color4F{.77f, .58f, 1, 1};
+                const Rect bounds{bx - 23, y - 14, 46, 28};
+                chipDraw->drawSolidRect(bounds.origin, {bx + 23, y + 14}, bg);
+                chipDraw->drawRect(bounds.origin, {bx + 23, y + 14}, bd);
                 if (auto* icon = catalog.createIconSprite(assets::Act1AssetCatalog::statusIconKey(entry.type), 24)) {
-                    icon->setPosition({bx - 6.0f, y});
-                    icon->setScale(0.82f);
-                    if (!positive) icon->setColor({214, 198, 206});
-                    addChild(icon, 4);
+                    icon->setPosition({bx - 10, y});
+                    chipDraw->addChild(icon);
                 }
-                label(*this, std::to_string(entry.stacks), 12.5f, {bx + 11.0f, y - 1.0f},
-                      positive ? Color4B{150, 252, 214, 255} : Color4B{226, 186, 196, 255});
+                auto* count = label(*chipDraw, std::to_string(entry.stacks), 15, {bx + 11, y});
+                count->setDimensions(22, 24);
+                count->setAlignment(TextHAlignment::CENTER, TextVAlignment::CENTER);
+                count->setOverflow(Label::Overflow::SHRINK);
                 statusHits_.push_back(StatusBadgeHit{
-                    .bounds = Rect{bx - 19.0f, y - 14.0f, 38.0f, 28.0f},
+                    .bounds = bounds,
                     .title = std::string(game::toDisplayName(entry.type)) + " (" + std::to_string(entry.stacks) + " 层 · " +
                              (positive ? "增益" : "减益") + ")",
                     .description = assets::Act1AssetCatalog::statusTooltip(entry.type),
@@ -271,7 +271,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
             }
         }
         if (!extraText.empty()) {
-            label(*this, extraText, 13.5f, {centerX, statuses.empty() ? 374.0f : 349.0f}, {190, 224, 248, 255});
+            label(*this, extraText, 13.5f, {centerX, statuses.empty() ? y : y-25}, {190, 224, 248, 255});
         }
     };
 
@@ -286,7 +286,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
             actors_[player.id] = sprite;
             actorCenters_[player.id] = sprite->getPosition();
         }
-        const auto width = coop ? 255.f : 286.f;
+        const auto width = coop ? 240.f : 348.f;
         battleui::health(*this, x, width, player.name, valueAt(snapshot.hp, i), valueAt(snapshot.maxHp, i),
                          valueAt(snapshot.playerBlocks, i), coop && active);
         const bool alive = valueAt(snapshot.hp, i) > 0;
@@ -300,14 +300,14 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
                 {127, 40}, [selected, id = player.id](Ref*) {
                     if (selected) selected(id);
                 }, false, canAct(snapshot, player.id));
-            choose->setPosition({x, 680});
+            choose->setPosition({x - width/2 + 64, battleui::kHealthY - 34});
             menu->addChild(choose);
             if (!active && canAct(snapshot, player.id)) {
                 auto* plate = MenuItem::create([selected, id = player.id](Ref*) {
                     if (selected) selected(id);
                 });
                 plate->setContentSize({width, 46});
-                plate->setPosition({x, 417});
+                plate->setPosition({x, battleui::kHealthY + 14});
                 menu->addChild(plate);
             }
         }
@@ -320,6 +320,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
     }
 
     const bool multiple = snapshot.enemies.size() > 1;
+    const float enemyWidth = multiple ? 240.f : 348.f;
     for (std::size_t i = 0; i < snapshot.enemies.size(); ++i) {
         const auto& enemy = snapshot.enemies[i];
         const float x = actorX(i, snapshot.enemies.size(), true);
@@ -359,18 +360,16 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
         }
 
         if (enemy.alive() && snapshot.battlePhase == game::BattlePhase::PlayerTurn) {
-            const float iy = multiple ? 684.0f : 714.0f;
-            const std::string text = formatIntentText(enemy.intent);
-            battleui::intent(*this, {x + 14.0f, iy}, text);
+            const Vec2 anchor{x - enemyWidth/2, battleui::kHealthY - 33};
+            battleui::intent(*this, anchor + Vec2{34, 0}, formatIntentText(enemy.intent));
             if (auto* icon = catalog.createIconSprite(assets::Act1AssetCatalog::intentIconKey(enemy.intent.kind), 64)) {
                 icon->setScale(0.46f);
-                const float badgeW = text.size() > 11 ? 125.0f : 95.0f;
-                icon->setPosition({x + 14.0f - badgeW * 0.5f - 18.0f, iy});
+                icon->setPosition(anchor + Vec2{14, 0});
                 addChild(icon, 5);
             }
         }
 
-        battleui::health(*this, x, multiple ? 246.f : 286.f, enemy.name, enemy.hp, enemy.maxHp, enemy.block);
+        battleui::health(*this, x, enemyWidth, enemy.name, enemy.hp, enemy.maxHp, enemy.block);
         renderStatusRow(x, enemy.statuses, "");
     }
 
@@ -559,10 +558,10 @@ float CombatHud::playMotion(const session::GameSnapshot& before, const session::
                       : posStatus ? "buff" : "debuff", 0.85f);
         } else if (e.type == CardMoved && e.toPile == game::PileType::Exhaust) {
             sfx.playSfx("exhaust", 0.85f);
-            if (vfx_) vfx_->playV3("exhaust", {619.0f, 220.0f}, 0.55f, 0.0f);
+            if (vfx_) vfx_->playV3("exhaust", {576.0f, 220.0f}, 0.55f, 0.0f);
         } else if (e.type == CardUpgraded) {
             sfx.playSfx("upgrade", 0.90f);
-            if (vfx_) vfx_->playV3("upgrade", {619.0f, 220.0f}, 0.58f, 0.0f);
+            if (vfx_) vfx_->playV3("upgrade", {576.0f, 220.0f}, 0.58f, 0.0f);
         } else if (e.type == DeckShuffled) {
             sfx.playSfx("shuffle", 0.80f);
         } else if (e.type == ActorDied) {

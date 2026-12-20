@@ -10,6 +10,7 @@
 
 namespace cocos2d {
 class LayerColor;
+class LayerGradient;
 class Node;
 }
 namespace spire {
@@ -67,6 +68,7 @@ private:
     float motionRemaining_ = 0.0f;
     bool submitting_ = false;
     cocos2d::LayerColor* background_ = nullptr;
+    cocos2d::LayerGradient* gradient_ = nullptr;
     cocos2d::Node* root_ = nullptr;
     cocos2d::Node* content_ = nullptr;
     Act1MapView* mapView_ = nullptr;

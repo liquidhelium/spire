@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace cocos2d { class DrawNode; class Event; class Label; }
+namespace cocos2d { class DrawNode; class Event; }
 namespace spire {
 
 class HandView final : public cocos2d::Node {
@@ -36,6 +36,7 @@ private:
         cocos2d::DrawNode* glow = nullptr;
         session::CardView card;
         cocos2d::Vec2 restPosition;
+        float restRotation = 0.0f;
         float dealElapsed = 0.0f;
         bool hovered = false;
         bool playable = false;
@@ -43,11 +44,7 @@ private:
     };
 
     void setupInput();
-    void scrollTo(float value);
-    void drawSlider();
-    void lift(CardSlot&);
-    void restore(CardSlot&);
-    void hoverAt(cocos2d::Vec2);
+    CardSlot* hoverAt(cocos2d::Vec2);
     void updateCards(float);
     void updateTargetLine();
     void beginPlay(game::CardInstanceId, std::optional<game::ActorId>);
@@ -58,13 +55,6 @@ private:
 
     std::vector<CardSlot> cards_;
     std::unordered_set<game::CardInstanceId> knownCards_;
-    cocos2d::Node* viewport_ = nullptr;
-    cocos2d::DrawNode* slider_ = nullptr;
-    cocos2d::Label* range_ = nullptr;
-    float offset_ = 0;
-    float maxOffset_ = 0;
-    float grab_ = 0;
-    bool sliding_ = false;
     bool resolving_ = false;
     cocos2d::DrawNode* targetLine_ = nullptr;
     ResolveTarget resolveTarget_;

@@ -71,10 +71,6 @@ MenuItemSprite* button(Size size, const std::string& text, float fontSize, const
     item->setEnabled(enabled); if (!enabled) item->setOpacity(125); return item;
 }
 
-std::string cardText(const CardView& card) {
-    return card.name + "\n" + (card.isXCost ? "X" : std::to_string(card.cost)) + " 费\n" + card.description;
-}
-
 void fit(Sprite* sprite, Size size) {
     if (!sprite) return;
     const auto original = sprite->getContentSize();
@@ -83,13 +79,13 @@ void fit(Sprite* sprite, Size size) {
 }
 
 MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& callback, bool enabled = true) {
-    auto* sprite = Sprite::create(card.artPath);
-    if (!sprite) return button(size, cardText(card), 16, callback, enabled);
-    sprite->getTexture()->setAntiAliasTexParameters();
-    auto* item = MenuItem::create(callback); item->setContentSize(size); item->setEnabled(enabled);
-    fit(sprite, size); sprite->setPosition({size.width / 2, size.height / 2});
-    if (!enabled) sprite->setOpacity(110);
-    item->addChild(sprite); return item;
+    auto* item = MenuItem::create(callback);
+    item->setContentSize(size);
+    item->setEnabled(enabled);
+    auto* face = battleui::cardFace(card, size, enabled);
+    face->setPosition({size.width / 2, size.height / 2});
+    item->addChild(face);
+    return item;
 }
 
 std::string formatVisitedRoute(const session::GameSnapshot& snap) {
@@ -126,7 +122,9 @@ bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> se
     lastMotionBattleId_ = snapshot_.battleId;
     lastMotionEventEnd_ = snapshot_.eventEnd;
     background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create();
-    if (!background_ || !root_ || !content_ || !hand_) return false;
+    gradient_ = LayerGradient::create();
+    if (!background_ || !gradient_ || !root_ || !content_ || !hand_) return false;
+    background_->addChild(gradient_);
     mergeLog(snapshot_);
 
     auto* keyboard = EventListenerKeyboard::create();
@@ -165,6 +163,9 @@ void GameSessionScene::layout() {
     const auto frame = Director::getInstance()->getOpenGLView()->getFrameSize();
     const float scale = std::min(frame.width / kWidth, frame.height / kHeight);
     background_->setContentSize(frame); root_->setScale(scale); root_->setPosition(frame / 2);
+    // Extend the backdrop through the side margins without stretching the playable canvas.
+    const float floorHeight = (frame.height - kHeight * scale) / 2 + 210 * scale;
+    gradient_->setContentSize({frame.width, snapshot_.phase == game::RunPhase::InBattle ? floorHeight : frame.height});
 }
 
 void GameSessionScene::syncBgm() {
@@ -318,7 +319,7 @@ void GameSessionScene::selectPlayer(game::ActorId id) {
 }
 
 std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, game::TargetType type) const {
-    if (point.y < 180.0f || !hud_) return std::nullopt;
+    if (point.y < battleui::kDropY || !hud_) return std::nullopt;
     if (type == game::TargetType::Self) return activePlayerId_;
     if (type == game::TargetType::SingleEnemy) return hud_->nearestLivingEnemy(point.x);
     if (type == game::TargetType::SingleAlly) return hud_->nearestLivingPlayer(point.x);
@@ -367,20 +368,24 @@ void GameSessionScene::refresh() {
     root_->removeChildByName("session-modal");
 
     const bool battle = snapshot_.phase == game::RunPhase::InBattle;
-    const bool isBoss = battle && std::any_of(snapshot_.enemies.begin(), snapshot_.enemies.end(),
-                                              [](const auto& e) { return e.archetypeId == "boss_dario"; });
-    std::string background = "backgrounds/bg_ui_command.png";
-    if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";
-    if (battle) background = isBoss ? "backgrounds/bg_battle_boss.png" : "backgrounds/battle_station.png";
-
-    if (!root_->getChildByName(background)) {
-        if (auto* previous = root_->getChildByTag(kBackdrop)) previous->removeFromParent();
-        if (auto* sprite = Sprite::create(background)) {
+    const bool map = snapshot_.phase == game::RunPhase::ChoosingNode;
+    const Color3B navy{0, 0, 60};
+    background_->setColor(battle ? navy : Color3B{8, 11, 19});
+    gradient_->setVisible(map || battle);
+    if (map || battle) {
+        gradient_->setStartColor(battle ? navy : Color3B{64, 0, 64});
+        gradient_->setEndColor(battle ? Color3B{82, 102, 0} : Color3B{0, 8, 140});
+    }
+    layout();
+    auto* backdrop = root_->getChildByTag(kBackdrop);
+    if (map || battle) {
+        if (backdrop) backdrop->removeFromParent();
+    } else if (!backdrop) {
+        if (auto* sprite = Sprite::create("backgrounds/bg_ui_command.png")) {
             const auto size = sprite->getContentSize();
             sprite->setScale(kWidth / size.width, kHeight / size.height);
             sprite->setPosition({kWidth / 2, kHeight / 2});
-            sprite->setName(background);
-            if (!battle) sprite->addChild(LayerColor::create({5, 8, 16, 102}, size.width, size.height));
+            sprite->addChild(LayerColor::create({5, 8, 16, 102}, size.width, size.height));
             root_->addChild(sprite, -2, kBackdrop);
         }
     }
@@ -394,28 +399,29 @@ void GameSessionScene::refresh() {
         session_->disconnect();
         if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
     };
-    MenuItem* home = battle ? battleui::key("主菜单", {106, 40}, goHome)
-                            : button({104, 40}, "主菜单", 15, goHome);
-    home->setPosition(battle ? Vec2{1086, 785} : Vec2{1076, 772});
+    const auto navKey = [map, battle](const std::string& title, Size size, const ccMenuCallback& action) {
+        return map || battle ? battleui::key(title, size, action) : button(size, title, 15, action);
+    };
+    auto* home = navKey("主菜单", {104, 40}, goHome);
+    home->setPosition(map || battle ? Vec2{1086, 785} : Vec2{1076, 772});
     menu->addChild(home);
 
-    auto* audioBtn = button({84, 40}, "音量", 15, [this](Ref*) {
+    auto* audioBtn = navKey("音量", {84, 40}, [this](Ref*) {
         audio::AudioManager::instance().playSfx("click");
         modal_ = ModalKind::Audio;
         refresh();
     });
-    audioBtn->setPosition(battle ? Vec2{976, 785} : Vec2{966, 772});
+    audioBtn->setPosition(map || battle ? Vec2{976, 785} : Vec2{966, 772});
     menu->addChild(audioBtn);
 
     if (snapshot_.phase == game::RunPhase::InBattle || !logLines_.empty()) {
-        auto* log = button({104, 40}, "战斗日志", 15, [this](Ref*) {
+        auto* log = navKey("战斗日志", {104, 40}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("click");
             modal_ = ModalKind::Log;
             logPage_ = 0;
             refresh();
         });
-        log->setPosition(battle ? Vec2{866, 785} : Vec2{966, 722});
-        if (!battle) log->setPosition({1076, 722});
+        log->setPosition(map || battle ? Vec2{866, 785} : Vec2{1076, 722});
         menu->addChild(log);
     }
 
@@ -668,7 +674,6 @@ void GameSessionScene::renderBattle() {
     if (!anyModalOpen()) selected = [this](game::ActorId id) { if (!hand_->isPlaying() && motionRemaining_ <= 0) selectPlayer(id); };
     hud_->render(snapshot_, activePlayerId_, std::move(selected));
 
-    // Display owned relics strip cleanly at top-left in adventure battles!
     if (snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.relics.empty()) {
         for (std::size_t i = 0; i < snapshot_.relics.size(); ++i) {
             if (auto* icon = Sprite::create(snapshot_.relics[i].iconPath)) {
@@ -686,29 +691,29 @@ void GameSessionScene::renderBattle() {
     const bool finished = won || snapshot_.battlePhase == game::BattlePhase::Defeat;
     if (finished && snapshot_.mode == session::GameMode::StandaloneBattle) {
         label(*content_, won ? "战斗胜利" : "战斗失败", 40, {576, 695});
-        auto* restart = button({200, 56}, "重新开始", 21, [this](Ref*) {
+        auto* restart = battleui::key("重新开始", {200, 56}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("confirm");
             const auto& players = snapshot_.battlePlayers;
             if (players.size() == 2) submit(session::StartCoopBattle{{players[0], players[1]}, snapshot_.seed});
             else if (players.size() == 1) submit(session::StartBattle{players.front(), snapshot_.seed});
-        });
+        }, true);
         restart->setPosition({576, 204}); menu->addChild(restart);
         return;
     }
-    auto* end = battleui::key("结束回合", {157, 166}, [this](Ref*) {
+    auto* end = battleui::key("结束回合", {124, 50}, [this](Ref*) {
         if (!hand_->isPlaying() && canAct()) {
             audio::AudioManager::instance().playSfx("end_turn");
             submit(session::EndTurn{});
         }
     }, true, canAct());
-    end->setPosition({1068, 210});
+    end->setPosition({1076, 225});
     menu->addChild(end);
     if (finished) {
         end->setVisible(false);
-        auto* next = button({240, 64}, won ? "领取战利品 / 继续" : "查看结算", 22, [this](Ref*) {
+        auto* next = battleui::key(won ? "领取战利品 / 继续" : "查看结算", {228, 56}, [this](Ref*) {
             audio::AudioManager::instance().playSfx("confirm");
             submit(session::ContinueAfterBattle{});
-        });
+        }, true);
         next->setPosition({576, 480}); menu->addChild(next);
     }
 }

@@ -10,6 +10,10 @@ bool reducedMotion();
 void playPose(cocos2d::Sprite&, Pose);
 
 // Positions are in the 1152 x 819 battle canvas. Card faces draw about their local origin.
+inline constexpr float kGroundY = 336.f;
+inline constexpr float kHealthY = 690.f;
+inline constexpr float kDropY = 285.f;
+
 cocos2d::Node* cardFace(const session::CardView&, cocos2d::Size, bool playable);
 cocos2d::MenuItem* key(const std::string&, cocos2d::Size, const cocos2d::ccMenuCallback&,
                        bool primary = false, bool enabled = true);

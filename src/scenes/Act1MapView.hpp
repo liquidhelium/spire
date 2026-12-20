@@ -1,12 +1,13 @@
 #pragma once
 
 #include "spire/session/GameSession.hpp"
-#include "2d/CCClippingRectangleNode.h"
 #include "2d/CCNode.h"
 
 #include <functional>
 #include <optional>
-#include <string>
+#include <vector>
+
+namespace cocos2d { class DrawNode; }
 
 namespace spire {
 
@@ -36,20 +37,18 @@ private:
                           float savedScrollY,
                           std::optional<int> savedSelectedId);
     void buildMapCanvas();
-    void rebuildInspector();
+    void showPreview(const session::MapNodeView& node);
     void applyScroll(float newScrollY);
-    [[nodiscard]] cocos2d::Vec2 nodeCanvasPos(const session::MapNodeView& node) const;
     [[nodiscard]] const session::MapNodeView* findNode(int id) const;
 
-    session::GameSnapshot snapshot_;
+    std::vector<session::MapNodeView> nodes_;
     EnterCallback onEnterNode_;
-    SimpleCallback onOpenDeck_;
-    SimpleCallback onOpenRelics_;
     ModalBlockCheck isBlocked_;
     std::optional<int> selectedNodeId_;
 
-    cocos2d::ClippingRectangleNode* clip_ = nullptr;
     cocos2d::Node* canvas_ = nullptr;
+    cocos2d::DrawNode* focus_ = nullptr;
+    cocos2d::Node* scrollThumb_ = nullptr;
     cocos2d::Node* inspectorRoot_ = nullptr;
 
     float scrollY_ = 0.0f;
