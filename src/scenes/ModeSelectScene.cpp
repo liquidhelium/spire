@@ -1,15 +1,10 @@
 #include "scenes/ModeSelectScene.hpp"
 
 #include "scenes/CharacterSelectScene.hpp"
-#include "scenes/DebugBattleConfig.hpp"
+#include "scenes/ScreenSkin.hpp"
 #include "scenes/MainMenuScene.hpp"
 
-#include "2d/CCDrawNode.h"
-#include "2d/CCLabel.h"
-#include "2d/CCLayer.h"
 #include "2d/CCMenu.h"
-#include "2d/CCMenuItem.h"
-#include "2d/CCSprite.h"
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
@@ -26,39 +21,56 @@ using namespace cocos2d;
 constexpr float kLogicalWidth = 1152.0f;
 constexpr float kLogicalHeight = 819.0f;
 
-Label* addLabel(Node& parent, const std::string& text, float size, Vec2 pos,
-                Color3B color = {235, 239, 248}) {
-    auto* label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
-    label->setPosition(pos);
-    label->setTextColor(Color4B(color));
-    label->setHorizontalAlignment(TextHAlignment::CENTER);
-    parent.addChild(label);
-    return label;
+// Each wing is folded about the same diagonal as the menu's fractured strokes.
+void wing(DrawNode& art, Vec2 tip, float span, Color4B accent) {
+    auto point = [&](float x, float y) { return tip - Vec2{x, y} * span; };
+    const auto fold = point(.51f, .55f);
+    const Vec2 upper[]{tip, point(1, .37f), fold};
+    const Vec2 lower[]{tip, fold, point(.34f, 1)};
+    const Vec2 tail[]{fold, point(.71f, .73f), point(.42f, .79f)};
+    art.drawSolidPoly(tail, 3, Color4F(skin::ink));
+    art.drawSolidPoly(upper, 3, Color4F(skin::white));
+    art.drawSolidPoly(lower, 3, Color4F(accent));
+    art.drawSegment(point(.65f, .62f), point(.98f, .95f), 1.5f, Color4F(accent));
+    art.drawSegment(point(.71f, .62f), point(.86f, .77f), 1, Color4F(skin::white));
 }
 
-Node* makeButtonFace(Size size, Color4F fill, Color4F border,
-                     const std::string& title, const std::string& subtitle) {
-    auto* face = DrawNode::create();
-    face->setContentSize(size);
-    face->drawSolidRect({0.0f, 0.0f}, {size.width, size.height}, fill);
-    face->drawRect({0.0f, 0.0f}, {size.width, size.height}, border);
-    if (subtitle.empty()) {
-        addLabel(*face, title, 24.0f, {size.width * 0.5f, size.height * 0.5f});
+Node* field(bool coop, bool pressed) {
+    auto* art = DrawNode::create();
+    art->setContentSize({504, 426});
+    const Vec2 base[]{{0, 30}, {30, 0}, {504, 0}, {504, 396}, {474, 426}, {0, 426}};
+    art->drawSolidPoly(base, 6, pressed ? Color4F{.06f, .19f, .53f, 1} : skin::panel);
+    const Vec2 flash[]{{0, 190}, {273, 190}, {504, 421}, {504, 426}, {0, 426}};
+    art->drawSolidPoly(flash, 5, coop ? Color4F{.32f, .07f, .88f, 1} : Color4F{.04f, .12f, .97f, 1});
+    return art;
+}
+
+MenuItem* modePoster(BattleMode mode, const ccMenuCallback& callback) {
+    const bool coop = mode == BattleMode::Coop;
+    const auto accent = coop ? skin::cyan : skin::lime;
+    auto* item = MenuItemSprite::create(field(coop, false), field(coop, true), callback);
+    auto* art = skin::layer(*item);
+    for (float dx : {0.f, 12.f, 16.f})
+        art->drawSegment({279 + dx, 168}, {504, 393 - dx}, dx == 0 ? 3.f : .8f, {.1f, .28f, 1, 1});
+    art->drawSolidRect({256, 216}, {334, 220}, Color4F(skin::ink));
+    art->drawSolidRect({265, 222}, {298, 224}, Color4F(accent));
+    if (coop) {
+        wing(*art, {382, 398}, 120, accent);
+        wing(*art, {476, 340}, 139, accent);
     } else {
-        addLabel(*face, title, 28.0f, {size.width * 0.5f, size.height * 0.64f});
-        addLabel(*face, subtitle, 16.0f, {size.width * 0.5f, size.height * 0.30f}, {182, 198, 224});
+        wing(*art, {467, 398}, 201, accent);
     }
-    return face;
-}
-
-MenuItemSprite* makeRectButton(Size size, Color4F normalFill, Color4F selectedFill, Color4F border,
-                               const std::string& title, const std::string& subtitle,
-                               const ccMenuCallback& callback) {
-    return MenuItemSprite::create(
-        makeButtonFace(size, normalFill, border, title, subtitle),
-        makeButtonFace(size, selectedFill, border, title, subtitle),
-        nullptr,
-        callback);
+    skin::code(*item, coop ? "LOCAL CO-OP" : "SOLO", {34, 388}, 20, accent);
+    skin::caption(*item, coop ? "2P" : "1P", {27, 283}, 146, 220, skin::white, 177)
+        ->setAnchorPoint({0, .5f});
+    skin::caption(*item, coop ? "双人调试" : "单人冒险", {32, 128}, 44, 300)
+        ->setAnchorPoint({0, .5f});
+    skin::body(*item, coop ? "本地合作，同步回合战斗测试" : "探索第一章分支路线，战后选牌",
+               {35, 62}, 20, {357, 44});
+    skin::plate(*art, {441, 89}, {65, 65}, 6, Color4F(accent));
+    for (float y : {74.f, 104.f})
+        art->drawSegment({435, y}, {450, 89}, 3, Color4F(skin::ink));
+    return item;
 }
 
 } // namespace
@@ -76,7 +88,7 @@ bool ModeSelectScene::init() {
         return false;
     }
 
-    background_ = LayerColor::create({18, 22, 34, 255});
+    background_ = skin::backdrop();
     root_ = Node::create();
     if (!background_ || !root_) {
         return false;
@@ -85,59 +97,23 @@ bool ModeSelectScene::init() {
     root_->setAnchorPoint({0.5f, 0.5f});
     addChild(background_);
     addChild(root_);
-    if (auto* art = Sprite::create("backgrounds/bg_ui_command.png")) {
-        const auto size = art->getContentSize();
-        art->setScale(std::max(kLogicalWidth / size.width, kLogicalHeight / size.height));
-        art->setPosition({kLogicalWidth / 2, kLogicalHeight / 2});
-        root_->addChild(art, -2);
-    }
-    root_->addChild(LayerColor::create({5, 8, 16, 110}, kLogicalWidth, kLogicalHeight), -1);
+    skin::traces(*root_);
+    skin::heading(*root_, "01 // MODE", "模式选择");
 
-    addLabel(*root_, "模式选择", 40.0f, {kLogicalWidth * 0.5f, 675.0f});
-    addLabel(*root_, "选择单人冒险 (1P) 或双人合作调试 (2P) 进入角色选择界面。",
-             19.0f, {kLogicalWidth * 0.5f, 622.0f}, {172, 186, 210});
-
-    auto* soloBtn = makeRectButton(
-        {360.0f, 150.0f},
-        {0.16f, 0.25f, 0.42f, 1.0f},
-        {0.23f, 0.36f, 0.58f, 1.0f},
-        {0.42f, 0.65f, 0.96f, 1.0f},
-        "单人冒险 (1P)",
-        "体验第一章分支路线与战后选牌",
-        [this](Ref*) {
-            if (auto* next = CharacterSelectScene::create(BattleMode::Solo, sessions_)) {
+    auto choose = [this](BattleMode mode, Vec2 pos) {
+        auto* item = modePoster(mode, [this, mode](Ref*) {
+            if (auto* next = CharacterSelectScene::create(mode, sessions_))
                 Director::getInstance()->replaceScene(next);
-            }
         });
-    soloBtn->setPosition({356.0f, 415.0f});
-
-    auto* coopBtn = makeRectButton(
-        {360.0f, 150.0f},
-        {0.20f, 0.30f, 0.28f, 1.0f},
-        {0.28f, 0.43f, 0.39f, 1.0f},
-        {0.45f, 0.88f, 0.72f, 1.0f},
-        "双人调试 (2P)",
-        "本地双人同步回合战斗测试台",
-        [this](Ref*) {
-            if (auto* next = CharacterSelectScene::create(BattleMode::Coop, sessions_)) {
-                Director::getInstance()->replaceScene(next);
-            }
-        });
-    coopBtn->setPosition({796.0f, 415.0f});
-
-    auto* backBtn = makeRectButton(
-        {240.0f, 56.0f},
-        {0.22f, 0.23f, 0.30f, 1.0f},
-        {0.32f, 0.34f, 0.44f, 1.0f},
-        {0.55f, 0.58f, 0.70f, 1.0f},
-        "返回主菜单",
-        "",
-        [this](Ref*) {
-            if (auto* next = MainMenuScene::create(sessions_)) {
-                Director::getInstance()->replaceScene(next);
-            }
-        });
-    backBtn->setPosition({kLogicalWidth * 0.5f, 175.0f});
+        item->setPosition(pos);
+        return item;
+    };
+    auto* soloBtn = choose(BattleMode::Solo, {304, 428});
+    auto* coopBtn = choose(BattleMode::Coop, {848, 374});
+    auto* backBtn = skin::key("返回主菜单", {188, 54}, [this](Ref*) {
+        if (auto* next = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(next);
+    });
+    backBtn->setPosition({146, 66});
 
     auto* menu = Menu::create(soloBtn, coopBtn, backBtn, nullptr);
     menu->setPosition(Vec2::ZERO);

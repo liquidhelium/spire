@@ -1,4 +1,5 @@
 #include "scenes/BattleSkin.hpp"
+#include "scenes/ScreenSkin.hpp"
 
 #include "scenes/BattleMotionPlan.hpp"
 #include "2d/CCActionEase.h"
@@ -9,7 +10,6 @@
 #include "2d/CCSprite.h"
 #include "platform/CCFileUtils.h"
 #include <Windows.h>
-#include <cstdlib>
 #include <algorithm>
 #include <cmath>
 #include <string_view>
@@ -17,53 +17,7 @@
 namespace spire::battleui {
 namespace {
 using namespace cocos2d;
-
-const Color4B ink{2, 4, 52, 255};
-const Color4B white{241, 245, 255, 255};
-const Color4B lime{200, 255, 0, 255};
-const Color4B cyan{0, 255, 238, 255};
-const Color4F panel{.025f, .035f, .21f, 1};
-
-Label* caption(Node& parent, const std::string& text, Vec2 center, float font, float width,
-               Color4B color = white, float maxHeight = 0, float atlasSize = 48.f) {
-    // Cocos caches glyphs by font and size. Keep card names and costs separate
-    // from the large changing vocabulary of effect descriptions.
-    static const std::string bold = []() -> std::string {
-        char windows[260]{};
-        std::size_t length = 0;
-        if (getenv_s(&length, windows, sizeof windows, "WINDIR") != 0 || !length) return {};
-        auto path = std::string(windows) + "/Fonts/msyhbd.ttc";
-        std::replace(path.begin(), path.end(), '\\', '/');
-        return FileUtils::getInstance()->isFileExist(path) ? path : std::string{};
-    }();
-    auto* label = bold.empty() ? nullptr : Label::createWithTTF(text, bold, atlasSize);
-    const float naturalScale = label ? font / atlasSize : .5f;
-    if (!label) label = Label::createWithSystemFont(text, "Microsoft YaHei", font * 2);
-    label->setHorizontalAlignment(TextHAlignment::CENTER);
-    label->setTextColor(color);
-    const Size actual = label->getContentSize();
-    float scale = std::min(naturalScale, width / std::max(1.f, actual.width));
-    if (maxHeight > 0) scale = std::min(scale, maxHeight / std::max(1.f, actual.height));
-    label->setScale(scale);
-    label->setPosition(center);
-    parent.addChild(label);
-    return label;
-}
-
-DrawNode* layer(Node& parent, int z = 0) {
-    auto* draw = DrawNode::create();
-    parent.addChild(draw, z);
-    return draw;
-}
-
-void plate(DrawNode& draw, Vec2 center, Size size, float cut, Color4F color) {
-    float w = size.width / 2, h = size.height / 2;
-    if (w <= 0 || h <= 0) return;
-    float c = std::min({cut, w, h});
-    Vec2 corners[]{{-w+c,-h}, {w-c,-h}, {w,-h+c}, {w,h-c}, {w-c,h}, {-w+c,h}, {-w,h-c}, {-w,-h+c}};
-    for (auto& p : corners) p += center;
-    draw.drawSolidPoly(corners, 8, color);
-}
+using namespace skin;
 
 // Chinese descriptions include runtime values. Prefer line breaks between effects.
 std::string effectText(std::string_view source, int columns) {
@@ -89,24 +43,6 @@ std::string effectText(std::string_view source, int columns) {
         used += units;
     }
     return result;
-}
-
-Node* keyFace(const std::string& title, Size size, bool primary, bool pressed) {
-    auto* face = Node::create();
-    face->setContentSize(size);
-    face->setCascadeOpacityEnabled(true);
-    const Vec2 center{size.width/2, size.height/2};
-    auto* draw = layer(*face);
-    const auto accent = pressed ? cyan : lime;
-    if (primary) {
-        plate(*draw, center, size, 7, Color4F(accent));
-    } else {
-        plate(*draw, center, size, 5, pressed ? Color4F{0, .44f, .62f, .6f} : Color4F{.2f, .28f, .74f, .19f});
-        draw->drawSolidRect({8, 0}, {size.width-8, 1}, {.36f, .72f, 1, .64f});
-    }
-    caption(*face, title, center + Vec2{0, pressed ? -2.f : 0.f}, primary ? 20.f : 16.f,
-            size.width - 14, primary ? ink : white, size.height - 8);
-    return face;
 }
 
 void pile(Node& parent, float x, const std::string& title, std::size_t count) {
@@ -150,21 +86,14 @@ Node* cardFace(const session::CardView& card, Size size, bool playable) {
     auto* trim = layer(*node);
     plate(*trim, costPos, {.25f*w, .17f*h}, 6, panel);
     plate(*trim, costPos, {.22f*w, .15f*h}, 4, playable ? Color4F(lime) : Color4F{.61f,.65f,.73f,1});
-    caption(*node, card.isXCost ? "X" : std::to_string(card.cost), costPos, w*.16f, .21f*w, ink, 0, 52);
+    caption(*node, card.isXCost ? "X" : std::to_string(card.cost), costPos, w*.16f, .21f*w, ink);
     caption(*node, card.name, {0, -.13f*h}, w*.129f, .88f*w,
-            card.definitionId.ends_with('+') ? lime : white, 0, 36);
+            card.definitionId.ends_with('+') ? lime : white);
     trim->drawSolidRect({-.42f*w,-.208f*h}, {.42f*w,-.208f*h+1}, {.26f,.51f,.75f,.8f});
     const auto description = effectText(card.description, card.description.size() > 78 ? 12 : 9);
-    caption(*node, description, {0, -.34f*h}, w*.099f, .88f*w, {212,228,255,255}, .215f*h, 28);
+    caption(*node, description, {0, -.34f*h}, w*.099f, .88f*w, {212,228,255,255}, .215f*h);
     if (!playable) plate(*layer(*node), {}, size, 8, {.02f,.02f,.12f,.29f});
     return node;
-}
-
-MenuItem* key(const std::string& title, Size size, const ccMenuCallback& callback, bool primary, bool enabled) {
-    auto* item = MenuItemSprite::create(keyFace(title, size, primary, false), keyFace(title, size, primary, true), callback);
-    item->setEnabled(enabled);
-    if (!enabled) item->setOpacity(145);
-    return item;
 }
 
 void roundPlate(Node& parent, int round) {

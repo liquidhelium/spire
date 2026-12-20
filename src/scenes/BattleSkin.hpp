@@ -15,8 +15,6 @@ inline constexpr float kHealthY = 690.f;
 inline constexpr float kDropY = 285.f;
 
 cocos2d::Node* cardFace(const session::CardView&, cocos2d::Size, bool playable);
-cocos2d::MenuItem* key(const std::string&, cocos2d::Size, const cocos2d::ccMenuCallback&,
-                       bool primary = false, bool enabled = true);
 void roundPlate(cocos2d::Node&, int round);
 void console(cocos2d::Node&, int energy, int maxEnergy, std::size_t draw, std::size_t discard,
              std::size_t exhausted);

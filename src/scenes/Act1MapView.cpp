@@ -1,7 +1,7 @@
 #include "scenes/Act1MapView.hpp"
 
 #include "scenes/AudioManager.hpp"
-#include "scenes/BattleSkin.hpp"
+#include "scenes/ScreenSkin.hpp"
 #include "2d/CCClippingRectangleNode.h"
 #include "2d/CCDrawNode.h"
 #include "2d/CCLabel.h"
@@ -238,7 +238,7 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
     tools->setPosition(Vec2::ZERO);
     addChild(tools, 4);
     const auto tool = [this, tools](float x, const std::string& title, SimpleCallback open) {
-        auto* item = battleui::key(title, {106,40}, [this, open = std::move(open)](Ref*) {
+        auto* item = skin::key(title, {106,40}, [this, open = std::move(open)](Ref*) {
             if (isBlocked_ && isBlocked_()) return;
             audio::AudioManager::instance().playSfx("click");
             if (open) open();
@@ -440,7 +440,7 @@ void Act1MapView::showPreview(const session::MapNodeView& node) {
     panel.addChild(menu, 2);
     const char* title = node.available ? "确认进入该站点" : node.completed ? "该站点已完成"
                       : node.missed ? "已错过该分支" : "尚未解锁该站点";
-    auto* enter = battleui::key(title, {kInspectorW,54}, [this, id = node.id](Ref*) {
+    auto* enter = skin::key(title, {kInspectorW,54}, [this, id = node.id](Ref*) {
         if (isBlocked_ && isBlocked_()) return;
         audio::AudioManager::instance().playSfx("connect");
         // Preserve previews across modals, but focus the next open route after travelling.

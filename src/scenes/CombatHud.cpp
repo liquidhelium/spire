@@ -4,6 +4,7 @@
 #include "scenes/AudioManager.hpp"
 #include "scenes/BattleMotionPlan.hpp"
 #include "scenes/BattleSkin.hpp"
+#include "scenes/ScreenSkin.hpp"
 #include "scenes/TimelineSprite.hpp"
 #include "scenes/VfxOverlay.hpp"
 #include "2d/CCActionInstant.h"
@@ -296,7 +297,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
                         !alive ? "已阵亡" : valueAt(snapshot.endedTurn, i) ? "已结束回合" : "");
 
         if (coop && selected && !snapshot.selection) {
-            auto* choose = battleui::key(valueAt(snapshot.endedTurn, i) ? "已结束" : active ? "行动中" : "切换角色",
+            auto* choose = skin::key(valueAt(snapshot.endedTurn, i) ? "已结束" : active ? "行动中" : "切换角色",
                 {127, 40}, [selected, id = player.id](Ref*) {
                     if (selected) selected(id);
                 }, false, canAct(snapshot, player.id));

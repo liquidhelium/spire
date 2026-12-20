@@ -4,12 +4,9 @@
 #include "scenes/GameSessionScene.hpp"
 #include "scenes/DeckBuilderScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
+#include "scenes/ScreenSkin.hpp"
 
-#include "2d/CCDrawNode.h"
-#include "2d/CCLabel.h"
-#include "2d/CCLayer.h"
 #include "2d/CCMenu.h"
-#include "2d/CCMenuItem.h"
 #include "2d/CCSprite.h"
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
@@ -27,39 +24,56 @@ using namespace cocos2d;
 constexpr float kLogicalWidth = 1152.0f;
 constexpr float kLogicalHeight = 819.0f;
 
-Label* addLabel(Node& parent, const std::string& text, float size, Vec2 pos,
-                Color3B color = {235, 239, 248}) {
-    auto* label = Label::createWithSystemFont(text, "Microsoft YaHei", size);
-    label->setPosition(pos);
-    label->setTextColor(Color4B(color));
-    label->setHorizontalAlignment(TextHAlignment::CENTER);
-    parent.addChild(label);
-    return label;
+Node* heroField(bool big, bool selected, bool compact, bool pressed) {
+    const float h = compact ? 174.f : 370.f;
+    const float slash = compact ? 176.f : 236.f;
+    auto* art = DrawNode::create();
+    art->setContentSize({504, h});
+    skin::plate(*art, {252, h / 2}, {504, h}, 10,
+                pressed ? Color4F{.06f, .24f, .58f, 1} : skin::panel);
+    const Vec2 band[]{{0, 10}, {10, 0}, {slash * .46f, 0}, {slash, h}, {0, h}};
+    const auto hue = big ? Color4F{.02f, .19f, 1, 1} : Color4F{.39f, .07f, .93f, 1};
+    art->drawSolidPoly(band, 5, hue);
+    art->drawSegment({slash * .46f + 10, 2}, {slash + 10, h - 2}, 1.5f, hue);
+    art->drawSolidRect({0, h * .32f}, {slash * .73f, h * .32f + 4}, Color4F(skin::ink));
+    art->drawSolidRect({0, h * .32f + 6}, {39, h * .32f + 8}, Color4F(skin::cyan));
+    if (selected) art->drawSolidRect({10, 0}, {494, 4}, Color4F(skin::lime));
+    return art;
 }
 
-Node* makeButtonFace(Size size, Color4F fill, Color4F border,
-                     const std::string& title, const std::string& subtitle) {
-    auto* face = DrawNode::create();
-    face->setContentSize(size);
-    face->drawSolidRect({0.0f, 0.0f}, {size.width, size.height}, fill);
-    face->drawRect({0.0f, 0.0f}, {size.width, size.height}, border);
-    if (subtitle.empty()) {
-        addLabel(*face, title, 22.0f, {size.width * 0.5f, size.height * 0.5f});
-    } else {
-        addLabel(*face, title, 26.0f, {size.width * 0.5f, size.height * 0.72f});
-        addLabel(*face, subtitle, 16.0f, {size.width * 0.5f, size.height * 0.34f}, {190, 206, 230});
+MenuItem* heroCard(CharacterId id, const std::string& deck, bool selected, bool compact,
+                   const ccMenuCallback& callback) {
+    const bool big = id == CharacterId::BigFatFish;
+    auto* item = MenuItemSprite::create(heroField(big, selected, compact, false),
+                                       heroField(big, selected, compact, true), callback);
+    const float h = item->getContentSize().height;
+    const float x = compact ? 181.f : 247.f;
+    const float nameY = h - (compact ? 34.f : 69.f);
+    const float roleY = compact ? 105.f : 238.f;
+    const float ruleY = compact ? 80.f : 151.f;
+    auto* trim = skin::layer(*item);
+    trim->drawSolidRect({x, ruleY}, {483, ruleY + 1}, skin::line);
+    skin::caption(*item, toDisplayName(id), {x, nameY}, compact ? 28.f : 42.f, 142)
+        ->setAnchorPoint({0, .5f});
+    skin::plate(*trim, {448, nameY}, {70, 31}, 4, selected ? Color4F(skin::lime) : skin::line);
+    skin::caption(*item, selected ? "已选" : "选择", {448, nameY}, 16, 62, selected ? skin::ink : skin::white);
+    skin::body(*item, big ? "叠加算力，护盾反击" : "施加幻觉，引爆敌群", {x, roleY},
+               compact ? 16.f : 21.f, {compact ? 150.f : 233.f, 36}, skin::white);
+    skin::code(*item, "HP " + std::to_string(characterMaxHp(id)) + "   EN 3",
+               compact ? Vec2{352, roleY} : Vec2{x, 192}, compact ? 18.f : 22.f);
+    if (!compact) skin::code(*item, "STARTER DECK", {x, 123}, 16);
+    skin::body(*item, deck, {x, compact ? 42.f : 74.f}, compact ? 16.f : 17.f, {484 - x, 62});
+
+    // Crop the transparent staging area so both silhouettes share a baseline.
+    const auto path = big ? "characters/big_fat_fish/idle.png" : "characters/small_fat_fish/skill.png";
+    const Rect crop = big ? Rect{100, 36, 456, 560} : Rect{251, 153, 324, 443};
+    if (auto* hero = Sprite::create(path, crop)) {
+        hero->setAnchorPoint({.5f, 0});
+        hero->setPosition(compact ? Vec2{86, 10} : Vec2{119, 40});
+        hero->setScale((compact ? 156.f : 283.f) / crop.size.height);
+        item->addChild(hero);
     }
-    return face;
-}
-
-MenuItemSprite* makeRectButton(Size size, Color4F normalFill, Color4F selectedFill, Color4F border,
-                               const std::string& title, const std::string& subtitle,
-                               const ccMenuCallback& callback) {
-    return MenuItemSprite::create(
-        makeButtonFace(size, normalFill, border, title, subtitle),
-        makeButtonFace(size, selectedFill, border, title, subtitle),
-        nullptr,
-        callback);
+    return item;
 }
 
 } // namespace
@@ -112,7 +126,7 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
     sessions_ = std::move(sessions);
     config_.normalizePlayerSlots();
 
-    background_ = LayerColor::create({18, 22, 34, 255});
+    background_ = skin::backdrop();
     root_ = Node::create();
     content_ = Node::create();
     if (!background_ || !root_ || !content_) {
@@ -122,13 +136,10 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
     root_->setAnchorPoint({0.5f, 0.5f});
     addChild(background_);
     addChild(root_);
-    if (auto* art = Sprite::create("backgrounds/bg_char_select.png")) {
-        const auto size = art->getContentSize();
-        art->setScale(std::max(kLogicalWidth / size.width, kLogicalHeight / size.height));
-        art->setPosition({kLogicalWidth / 2, kLogicalHeight / 2});
-        root_->addChild(art, -2);
-    }
-    root_->addChild(LayerColor::create({5, 8, 16, 110}, kLogicalWidth, kLogicalHeight), -1);
+    skin::traces(*root_);
+    skin::heading(*root_, "02 // CHARACTER", "角色选择");
+    skin::caption(*root_, config_.mode == BattleMode::Solo ? "1P   /   单人冒险" : "2P   /   本地双人调试",
+                  {1100, 726}, 22, 340, skin::cyan)->setAnchorPoint({1, .5f});
     root_->addChild(content_);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
@@ -168,51 +179,29 @@ void CharacterSelectScene::scheduleRefresh(std::function<Scene*()> nextScene) {
 void CharacterSelectScene::refresh() {
     content_->removeAllChildren();
 
-    const std::string modeLabel = config_.mode == BattleMode::Solo ? "模式：单人冒险 (1P)" : "模式：本地双人调试 (2P)";
-    addLabel(*content_, "角色选择", 38.0f, {kLogicalWidth * 0.5f, 735.0f});
-    addLabel(*content_, modeLabel, 20.0f, {kLogicalWidth * 0.5f, 688.0f}, {150, 214, 232});
-
+    const bool coop = config_.mode == BattleMode::Coop;
     auto* menu = Menu::create();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu);
 
     static const auto registry = game::CardRegistry::createOfficialRegistry();
-    auto addHeroCard = [&](CharacterId preset, float x, float y, bool isSelected, const ccMenuCallback& cb) {
-        const Color4F fill = isSelected ? Color4F{0.20f, 0.34f, 0.54f, 1.0f} : Color4F{0.13f, 0.17f, 0.26f, 1.0f};
-        const Color4F pressed = {0.26f, 0.42f, 0.65f, 1.0f};
-        const Color4F border = isSelected ? Color4F{0.56f, 1.0f, 0.20f, 1.0f} : Color4F{0.38f, 0.45f, 0.60f, 1.0f};
-        std::string title = toDisplayName(preset);
-        if (isSelected) {
-            title += " [已选]";
+    for (const auto id : {CharacterId::BigFatFish, CharacterId::SmallFatFish}) {
+        const bool big = id == CharacterId::BigFatFish;
+        const auto deck = game::formatDeckSummary(registry, game::starterDeck(id), 2);
+        for (std::size_t player = 0; player < config_.characters.size(); ++player) {
+            auto* item = heroCard(id, deck, config_.characters[player] == id, coop, [this, player, id](Ref*) {
+                if (refreshPending_ || config_.characters[player] == id) return;
+                config_.characters[player] = id;
+                scheduleRefresh();
+            });
+            item->setPosition(coop ? Vec2{player == 0 ? 304.f : 848.f, big ? 533.f : 345.f}
+                                   : Vec2{big ? 304.f : 848.f, 460});
+            menu->addChild(item);
         }
-        const auto deckText = game::formatDeckSummary(registry, game::starterDeck(preset), 2);
-        std::string summary = preset == CharacterId::BigFatFish ? "叠加算力，护盾反击" : "施加幻觉，引爆敌群";
-        summary += "  |  生命 " + std::to_string(characterMaxHp(preset)) + " / 能量 3\n" + deckText;
-        auto* btn = makeRectButton({340.0f, 170.0f}, fill, pressed, border,
-                                   title, summary, cb);
-        btn->setPosition({x, y});
-        menu->addChild(btn);
-    };
-
-    const auto hero = [&](std::size_t player, CharacterId id, float x, float y) {
-        addHeroCard(id, x, y, config_.characters[player] == id, [this, player, id](Ref*) {
-            if (refreshPending_) return;
-            config_.characters[player] = id;
-            scheduleRefresh();
-        });
-    };
-    const bool coop = config_.mode == BattleMode::Coop;
+    }
     if (coop) {
-        for (std::size_t i = 0; i < 2; ++i) {
-            const float x = i == 0 ? 330.0f : 822.0f;
-            addLabel(*content_, i == 0 ? "玩家 1 角色" : "玩家 2 角色", 20, {x, 628});
-            hero(i, CharacterId::BigFatFish, x, 520);
-            hero(i, CharacterId::SmallFatFish, x, 332);
-        }
-    } else {
-        addLabel(*content_, "选择冒险角色", 22, {576, 615});
-        hero(0, CharacterId::BigFatFish, 366, 495);
-        hero(0, CharacterId::SmallFatFish, 786, 495);
+        skin::code(*content_, "P1 // PLAYER 01", {52, 649}, 19);
+        skin::code(*content_, "P2 // PLAYER 02", {596, 649}, 19);
     }
 
     std::string status = "开局牌组：";
@@ -222,19 +211,17 @@ void CharacterSelectScene::refresh() {
         status += config_.hasCustomDeck(i) ? " · 自选 " + std::to_string(config_.customDecks[i].size()) + " 张"
                                           : config_.useTrialDeck ? " · 试玩 16 张" : " · 标准 10 张";
     }
-    addLabel(*content_, status, 19, {576, coop ? 219.0f : 287.0f}, {168, 224, 238});
-    auto control = [&](const std::string& title, float x, float y, float width, Color4F fill, const ccMenuCallback& cb) {
-        auto* item = makeRectButton({width, 54}, fill, {0.27f, 0.40f, 0.53f, 1}, {0.54f, 0.70f, 0.79f, 1}, title, "", cb);
-        item->setPosition({x, y});
+    skin::caption(*content_, status, {52, 220}, 19, 1048, skin::cyan)->setAnchorPoint({0, .5f});
+    auto control = [&](const std::string& title, Vec2 center, Size size, const ccMenuCallback& cb, bool primary = false) {
+        auto* item = skin::key(title, size, cb, primary);
+        item->setPosition(center);
         menu->addChild(item);
     };
-    const auto neutral = Color4F{0.18f, 0.22f, 0.32f, 1};
-    const float editY = coop ? 158.0f : 220.0f;
-    control("自选开局卡牌", coop ? 227.0f : 412.0f, editY, 286, {0.10f, 0.39f, 0.39f, 1}, [this](Ref*) {
+    control("自选开局卡牌", {206, 161}, {308, 48}, [this](Ref*) {
         scheduleRefresh([this] { return DeckBuilderScene::create(config_, sessions_); });
     });
     if (coop) {
-        control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", 580, editY, 350, neutral, [this](Ref*) {
+        control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", {576, 161}, {372, 48}, [this](Ref*) {
             if (refreshPending_) return;
             audio::AudioManager::instance().playSfx("click");
             config_.useTrialDeck = !config_.useTrialDeck;
@@ -243,7 +230,7 @@ void CharacterSelectScene::refresh() {
     } else {
         const std::string presetLabel = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
             ? "中央营火：豆包（默认）" : "中央营火：V7 随机";
-        control(presetLabel, 576.0f, 152.0f, 290.0f, neutral, [this](Ref*) {
+        control(presetLabel, {576, 161}, {372, 48}, [this](Ref*) {
             if (refreshPending_) return;
             audio::AudioManager::instance().playSfx("click");
             config_.merchantPreset = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
@@ -252,18 +239,18 @@ void CharacterSelectScene::refresh() {
             scheduleRefresh();
         });
     }
-    control("重置为标准 10 张", coop ? 921.0f : 736.0f, editY, 260, neutral, [this](Ref*) {
+    control("重置为标准 10 张", {946, 161}, {308, 48}, [this](Ref*) {
         if (refreshPending_) return;
         for (auto& deck : config_.customDecks) deck.clear();
         config_.useTrialDeck = false;
         scheduleRefresh();
     });
-    control("返回", 396, 73, 240, neutral, [this](Ref*) {
+    control("返回", {146, 66}, {188, 54}, [this](Ref*) {
         scheduleRefresh([this] { return ModeSelectScene::create(sessions_); });
     });
-    control(coop ? "进入双人调试" : "开始冒险", 736, 73, 300, {0.18f, 0.44f, 0.28f, 1}, [this](Ref*) {
+    control(coop ? "进入双人调试" : "开始冒险", {958, 66}, {284, 54}, [this](Ref*) {
         scheduleRefresh([this] { return createOpeningScene(config_, sessions_); });
-    });
+    }, true);
 }
 
 } // namespace spire

@@ -2,11 +2,10 @@
 
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/AudioManager.hpp"
+#include "scenes/ScreenSkin.hpp"
 #include "scenes/TimelineSprite.hpp"
 #include "2d/CCActionInstant.h"
 #include "2d/CCActionInterval.h"
-#include "2d/CCDrawNode.h"
-#include "2d/CCLabel.h"
 #include "2d/CCMenu.h"
 #include "2d/CCMenuItem.h"
 #include "2d/CCSprite.h"
@@ -18,57 +17,75 @@ namespace spire {
 namespace {
 using namespace cocos2d;
 
-Label* mkLabel(Node& parent, const std::string& text, float fontSize, Vec2 pos,
-               Color4B color = {234, 242, 250, 255}, Vec2 anchor = {0.5f, 0.5f},
-               TextHAlignment align = TextHAlignment::CENTER, int zOrder = 5) {
-    auto* lbl = Label::createWithSystemFont(text, "Microsoft YaHei", fontSize);
-    lbl->setAnchorPoint(anchor);
-    lbl->setPosition(pos);
-    lbl->setTextColor(color);
-    lbl->setHorizontalAlignment(align);
-    parent.addChild(lbl, zOrder);
-    return lbl;
+constexpr float shelfLeft = 468, shelfWidth = 632;
+
+void key(Menu& menu, Vec2 at, Size size, const std::string& label, const ccMenuCallback& callback,
+         bool primary = false, bool enabled = true) {
+    auto* item = skin::key(label, size, callback, primary, enabled);
+    item->setPosition(at);
+    menu.addChild(item);
 }
 
-void drawPanel(DrawNode& draw, Vec2 origin, Size size, float cut, Color4F fill, Color4F border) {
-    const float x = origin.x;
-    const float y = origin.y;
-    const float w = size.width;
-    const float h = size.height;
-    const float c = std::min({cut, w * 0.4f, h * 0.4f});
-    const Vec2 pts[] = {
-        {x + c, y}, {x + w - c, y}, {x + w, y + c}, {x + w, y + h - c},
-        {x + w - c, y + h}, {x + c, y + h}, {x, y + h - c}, {x, y + c},
-    };
-    draw.drawSolidPoly(pts, 8, fill);
-    for (int i = 0; i < 8; ++i) {
-        draw.drawSegment(pts[i], pts[(i + 1) % 8], 1.2f, border);
+void shelfHeading(Node& root, const std::string& title, const std::string& hint) {
+    skin::caption(root, title, {shelfLeft, 645}, 24, 200)->setAnchorPoint({0, .5f});
+    skin::caption(root, hint, {1100, 645}, 15, 430, skin::muted)->setAnchorPoint({1, .5f});
+}
+
+void drawStage(Node& root) {
+    auto* d = skin::layer(root);
+    const Color4F blue{.1f, .12f, 1, .95f};
+    d->drawSolidCircle({236, 435}, 153, 0, 76, {.12f, .06f, .86f, .72f});
+    const Vec2 slash[]{{31, 307}, {120, 307}, {426, 587}, {337, 587}};
+    d->drawSolidPoly(slash, 4, blue);
+    d->drawSegment({45, 345}, {313, 593}, 2, blue);
+    d->drawSegment({222, 296}, {428, 487}, 1, blue);
+    d->drawSolidRect({297, 554}, {440, 561}, Color4F(skin::ink));
+    d->drawSolidRect({341, 557}, {427, 560}, blue);
+    d->drawSolidRect({57, 328}, {104, 332}, Color4F(skin::cyan));
+    d->drawSegment({72, 525}, {94, 547}, 4, Color4F(skin::lime));
+    d->drawSegment({72, 547}, {94, 525}, 4, Color4F(skin::lime));
+    d->drawSolidCircle({239, 274}, 180, 0, 64, 1, .09f, {.01f, .01f, .16f, .64f});
+}
+
+void artwork(Node& root, const std::string& path, Vec2 center, Size bounds, bool cropCard = false) {
+    auto* image = Sprite::create(path);
+    if (!image) return;
+    if (cropCard) {
+        // Use the illustration window for thumbnails; keep cost and rarity in the full preview.
+        const auto sheet = image->getContentSize();
+        image->setTextureRect({sheet.width*.048f, sheet.height*.137f, sheet.width*.904f, sheet.height*.534f});
     }
+    const auto size = image->getContentSize();
+    image->setScale(std::min(bounds.width / size.width, bounds.height / size.height));
+    image->setPosition(center);
+    root.addChild(image);
 }
 
-MenuItemSprite* mkButton(Size size, const std::string& text, float fontSize, const ccMenuCallback& cb,
-                         bool enabled = true,
-                         Color4F fill = {0.07f, 0.17f, 0.27f, 0.96f},
-                         Color4F border = {0.26f, 0.80f, 0.96f, 1.0f}) {
-    auto makeFace = [&](Color4F bg, Color4F edge) {
-        auto* n = Node::create();
-        n->setContentSize(size);
-        auto* d = DrawNode::create();
-        drawPanel(*d, Vec2::ZERO, size, 8.0f, bg, edge);
-        n->addChild(d);
-        auto* l = mkLabel(*n, text, fontSize, {size.width * 0.5f, size.height * 0.5f});
-        l->setDimensions(size.width - 14.0f, size.height - 6.0f);
-        l->setVerticalAlignment(TextVAlignment::CENTER);
-        l->setOverflow(Label::Overflow::SHRINK);
-        return n;
-    };
-    auto* item = MenuItemSprite::create(
-        makeFace(fill, border),
-        makeFace({fill.r + 0.08f, fill.g + 0.10f, fill.b + 0.12f, 1.0f}, {0.82f, 0.96f, 1.0f, 1.0f}),
-        nullptr, cb);
-    item->setEnabled(enabled);
-    if (!enabled) item->setOpacity(118);
-    return item;
+void offerArt(Node& root, const session::StationOfferView& offer, Vec2 center, Size bounds, bool thumbnail) {
+    if (!offer.artPath.empty()) {
+        artwork(root, offer.artPath, center, bounds, thumbnail && offer.kind == game::OfferKind::Card);
+        return;
+    }
+    // Services have no card or relic art. Mark them as a stack of operation cards.
+    const float side = std::min(bounds.width, bounds.height);
+    auto* d = skin::layer(root);
+    const Size card{side * .63f, side * .82f};
+    skin::plate(*d, center - Vec2{side * .1f, -side * .07f}, card, side * .07f, {.14f, .18f, 1, 1});
+    const auto front = center + Vec2{side * .06f, -side * .05f};
+    skin::plate(*d, front, card, side * .07f, Color4F(skin::cyan));
+    const char* mark = offer.kind == game::OfferKind::RemoveCard ? "−"
+                     : offer.kind == game::OfferKind::UpgradeCard ? "+" : "?";
+    skin::caption(root, mark, front, side * .56f, card.width, skin::ink);
+}
+
+Node* tileFace(Size size, bool available, bool pressed) {
+    auto* d = DrawNode::create();
+    d->setContentSize(size);
+    const auto fill = pressed ? Color4F{.06f, .25f, .62f, .96f}
+                    : available ? Color4F{.065f, .08f, .39f, .88f} : skin::panel;
+    skin::plate(*d, {size.width / 2, size.height / 2}, size, 6, fill);
+    d->drawSolidRect({0, 9}, {3, size.height - 9}, available ? Color4F(skin::cyan) : skin::line);
+    return d;
 }
 
 std::string merchantOpenClip(game::MerchantId m) {
@@ -84,14 +101,12 @@ std::string merchantRecommendClip(game::MerchantId m) {
     return m == game::MerchantId::WhiteDragon ? "appraise" : "recommend";
 }
 
-std::string campfireStateBadge(const session::StationView& st) {
-    if (st.isVault) {
-        return st.freeRelicChoices.empty() ? "遗物仓 · 自由交易与精炼" : "遗物仓 · 请先领取免费遗物";
-    }
+const char* stationStatus(const session::StationView& st) {
+    if (st.isVault) return st.freeRelicChoices.empty() ? "联合商店已开放" : "领取赠礼后开放交易";
     switch (st.campfireState) {
-    case game::CampfireState::Undecided: return "未选择 · 交易与休整互斥";
-    case game::CampfireState::Traded: return "已交易 · 可继续消费，已禁用休整";
-    case game::CampfireState::Rested: return "已休整 · 本站已停止交易";
+    case game::CampfireState::Undecided: return "交易与休整只能二选一";
+    case game::CampfireState::Traded: return "已交易，可继续购买";
+    case game::CampfireState::Rested: return "休整完成，交易已结束";
     }
     return "";
 }
@@ -124,7 +139,11 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
                                    SimpleCallback onOpenDeck,
                                    bool playEntranceClip) {
     if (!Node::init() || !snapshot.station.has_value()) return false;
-    snapshot_ = snapshot;
+    station_ = *snapshot.station;
+    gold_ = snapshot.gold;
+    hp_ = snapshot.heroHp;
+    maxHp_ = snapshot.heroMaxHp;
+    heroName_ = snapshot.heroName;
     onClaimRelic_ = std::move(onClaimRelic);
     onBuyOffer_ = std::move(onBuyOffer);
     onRest_ = std::move(onRest);
@@ -132,75 +151,41 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
     onOpenDeck_ = std::move(onOpenDeck);
     setContentSize({1152.0f, 819.0f});
 
-    const auto& st = *snapshot_.station;
-
-    // 1. Top status bar
-    auto* topDraw = DrawNode::create();
-    drawPanel(*topDraw, {22.0f, 740.0f}, {864.0f, 64.0f}, 10.0f,
-              {0.04f, 0.09f, 0.15f, 0.94f}, {0.96f, 0.64f, 0.24f, 0.90f});
-    addChild(topDraw, 1);
-
-    mkLabel(*this, st.title + " · " + game::toDisplayName(st.primaryMerchant), 19.0f,
-            {40.0f, 772.0f}, {255, 232, 186, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-
+    const auto& st = station_;
+    skin::heading(*this, st.isVault ? "ST // RELIC VAULT" : "ST // CAMPFIRE", st.title);
     auto& catalog = assets::Act1AssetCatalog::instance();
-    if (auto* hpIcon = catalog.createIconSprite("03-resources/hp", 24)) {
-        hpIcon->setPosition({390.0f, 772.0f});
-        addChild(hpIcon, 2);
+    if (auto* hp = catalog.createIconSprite("03-resources/hp", 28)) {
+        hp->setPosition({606, 727});
+        addChild(hp);
     }
-    mkLabel(*this, std::to_string(snapshot_.heroHp) + "/" + std::to_string(snapshot_.heroMaxHp),
-            17.0f, {408.0f, 772.0f}, {255, 134, 142, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-
-    if (auto* goldIcon = catalog.createIconSprite("03-resources/gold", 24)) {
-        goldIcon->setPosition({512.0f, 772.0f});
-        addChild(goldIcon, 2);
+    skin::code(*this, std::to_string(hp_) + "/" + std::to_string(maxHp_), {630, 727}, 21, skin::white);
+    if (auto* gold = catalog.createIconSprite("03-resources/gold", 28)) {
+        gold->setPosition({741, 727});
+        addChild(gold);
     }
-    mkLabel(*this, std::to_string(snapshot_.gold) + " 金",
-            18.0f, {530.0f, 772.0f}, {255, 218, 92, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
+    skin::caption(*this, std::to_string(gold_) + " 金", {763, 727}, 20, 85, skin::lime)->setAnchorPoint({0, .5f});
+    skin::caption(*this, "付费遗物 " + std::to_string(snapshot.paidRelicsPurchased) + "/1    新增遗物 " +
+                  std::to_string(snapshot.newRelicsAcquired) + "/3", {1100, 727}, 16, 243, skin::muted)
+        ->setAnchorPoint({1, .5f});
 
-    mkLabel(*this, "付费遗物 " + std::to_string(snapshot_.paidRelicsPurchased) + "/1 · 新增遗物 " +
-            std::to_string(snapshot_.newRelicsAcquired) + "/3",
-            14.0f, {618.0f, 772.0f}, {180, 220, 240, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-
-    // 2. Left Merchant Stage (x: 22..458, y: 22..726)
-    auto* stageDraw = DrawNode::create();
-    drawPanel(*stageDraw, {22.0f, 22.0f}, {436.0f, 704.0f}, 12.0f,
-              {0.03f, 0.08f, 0.14f, 0.93f}, {0.26f, 0.74f, 0.92f, 0.85f});
-    // Floor ellipse under merchant(s)
-    stageDraw->drawSolidCircle({240.0f, 268.0f}, 145.0f, 0.0f, 40, {0.10f, 0.28f, 0.42f, 0.28f});
-    addChild(stageDraw, 1);
-
-    // Status banner at top of stage
-    auto* badgeDraw = DrawNode::create();
-    drawPanel(*badgeDraw, {40.0f, 668.0f}, {400.0f, 40.0f}, 6.0f,
-              {0.12f, 0.20f, 0.28f, 0.92f}, {0.96f, 0.70f, 0.26f, 0.92f});
-    addChild(badgeDraw, 2);
-    mkLabel(*this, campfireStateBadge(st), 14.5f, {240.0f, 688.0f}, {255, 232, 174, 255});
-
+    drawStage(*this);
+    skin::caption(*this, st.isVault ? "GPT 白龙娘  ×  Gemini 猫娘" : game::toDisplayName(st.primaryMerchant),
+                  {52, 645}, 24, 382)->setAnchorPoint({0, .5f});
+    const auto merchant = [this](game::MerchantId id, Vec2 baseline, float height) {
+        auto* sprite = battleui::TimelineSprite::createAnimated(assets::Act1AssetCatalog::merchantActorId(id), height);
+        if (sprite) {
+            sprite->setPosition(baseline);
+            addChild(sprite, 2);
+        }
+        return sprite;
+    };
     if (st.isVault) {
-        primarySprite_ = battleui::TimelineSprite::createAnimated("merchant_white_dragon", 285.0f);
-        if (primarySprite_) {
-            primarySprite_->setPosition({144.0f, 272.0f});
-            addChild(primarySprite_, 3);
-        }
-        secondarySprite_ = battleui::TimelineSprite::createAnimated("merchant_cat_girl", 285.0f);
-        if (secondarySprite_) {
-            secondarySprite_->setPosition({336.0f, 272.0f});
-            addChild(secondarySprite_, 3);
-        }
-        mkLabel(*this, "GPT 白龙娘", 14.0f, {144.0f, 248.0f}, {168, 228, 255, 255});
-        mkLabel(*this, "Gemini 猫娘", 14.0f, {336.0f, 248.0f}, {255, 212, 160, 255});
+        primarySprite_ = merchant(game::MerchantId::WhiteDragon, {148, 335}, 284);
+        secondarySprite_ = merchant(game::MerchantId::CatGirl, {331, 275}, 265);
     } else {
-        const std::string actorId = assets::Act1AssetCatalog::merchantActorId(st.primaryMerchant);
-        primarySprite_ = battleui::TimelineSprite::createAnimated(actorId, 340.0f);
-        if (primarySprite_) {
-            primarySprite_->setPosition({240.0f, 270.0f});
-            addChild(primarySprite_, 3);
-        }
-        mkLabel(*this, game::toDisplayName(st.primaryMerchant), 16.0f, {240.0f, 246.0f}, {182, 236, 255, 255});
+        primarySprite_ = merchant(st.primaryMerchant, {239, 269}, 377);
     }
 
-    // Play entrance or last action merchant animation!
     if (playEntranceClip) {
         if (st.isVault) {
             if (primarySprite_) primarySprite_->playSequence("welcome", "ledger");
@@ -215,73 +200,41 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
         playMerchantReaction(st.lastMerchantSpeaker, st.lastMerchantClip, isPaidPurchase);
     }
 
-    // Feedback dialogue box below merchant
-    auto* msgDraw = DrawNode::create();
-    drawPanel(*msgDraw, {38.0f, 114.0f}, {404.0f, 118.0f}, 8.0f,
-              {0.05f, 0.11f, 0.19f, 0.95f}, {0.28f, 0.68f, 0.88f, 0.78f});
-    addChild(msgDraw, 2);
+    skin::caption(*this, stationStatus(st), {52, 227}, 20, 382, skin::lime)->setAnchorPoint({0, .5f});
+    const char* welcome = st.isVault
+        ? "可购买遗物、卡牌，或花 50 金精炼卡牌。前方总控室：达里奥 210 HP，降至 105 HP 时转阶段。"
+        : "欢迎光临深海营火补给站。查看商品或余额不足不影响休整。首次成交后不能休整；休整后本站停止交易。";
+    skin::body(*this, st.lastFeedback.empty() ? welcome : st.lastFeedback, {52, 162}, 16, {382, 100}, skin::white);
 
-    const std::string feedbackText = st.lastFeedback.empty()
-        ? (st.isVault
-               ? "欢迎来到第 08 层遗物仓。\n先从免费遗物中二选一，随后可购买遗物、卡牌或进行 50 金晶石精炼。前方总控室：达里奥 210 HP（105 血转阶段）。"
-               : "欢迎光临深海营火补给站。\n查看商品或余额不足不会锁定营火；首次成交后将禁用休整，确认休整后将停止本站交易。")
-        : st.lastFeedback;
-    auto* fbLbl = mkLabel(*this, feedbackText, 14.5f, {52.0f, 218.0f}, {230, 242, 252, 255},
-                          {0.0f, 1.0f}, TextHAlignment::LEFT);
-    fbLbl->setDimensions(376.0f, 96.0f);
-    fbLbl->setOverflow(Label::Overflow::SHRINK);
-
-    // Bottom-left action bar: Deck + Rest (campfire only) + Leave
-    auto* leftMenu = Menu::create();
-    leftMenu->setPosition(Vec2::ZERO);
-    addChild(leftMenu, 5);
-
-    const std::size_t deckCount = snapshot_.players.empty() ? 0 : snapshot_.players.front().deckIds.size();
-    auto* deckBtn = mkButton({122.0f, 48.0f}, "牌组 (" + std::to_string(deckCount) + ")", 15.0f,
-                             [this](Ref*) {
-                                 audio::AudioManager::instance().playSfx("click");
-                                 if (onOpenDeck_) onOpenDeck_();
-                             });
-    deckBtn->setPosition({99.0f, 66.0f});
-    leftMenu->addChild(deckBtn);
-
+    auto* actions = Menu::create();
+    actions->setPosition(Vec2::ZERO);
+    addChild(actions, 3);
+    const auto deckCount = snapshot.players.empty() ? 0 : snapshot.players.front().deckIds.size();
+    const float width = st.isVault ? 182.f : 114.f;
+    key(*actions, {52 + width / 2, 68}, {width, 52}, "牌组 (" + std::to_string(deckCount) + ")", [this](Ref*) {
+        audio::AudioManager::instance().playSfx("click");
+        if (onOpenDeck_) onOpenDeck_();
+    });
     if (!st.isVault) {
-        const std::string restLabel = "休整 (+" + std::to_string(st.healAmount) + " HP)";
-        auto* restBtn = mkButton({142.0f, 48.0f}, restLabel, 15.0f,
-                                 [this](Ref*) {
-                                     audio::AudioManager::instance().playSfx("click");
-                                     confirmRestOpen_ = true;
-                                     selectedOfferId_.reset();
-                                     rebuildShelf();
-                                 },
-                                 st.canRest,
-                                 {0.12f, 0.30f, 0.22f, 0.96f}, {0.32f, 0.92f, 0.62f, 1.0f});
-        restBtn->setPosition({240.0f, 66.0f});
-        leftMenu->addChild(restBtn);
-        if (!st.canRest && !st.restUnavailableReason.empty()) {
-            mkLabel(*this, st.restUnavailableReason, 11.5f, {240.0f, 32.0f}, {226, 174, 150, 230});
-        }
+        key(*actions, {243, 68}, {134, 52}, "休整 +" + std::to_string(st.healAmount) + " HP", [this](Ref*) {
+            audio::AudioManager::instance().playSfx("click");
+            confirmRestOpen_ = true;
+            selectedOffer_ = nullptr;
+            rebuildShelf();
+        }, false, st.canRest);
+        if (!st.canRest && !st.restUnavailableReason.empty())
+            skin::caption(*this, st.restUnavailableReason, {243, 22}, 14, 382, skin::muted);
     }
+    key(*actions, {434 - width / 2, 68}, {width, 52}, "离开站点", [this, actions](Ref*) {
+        actions->setEnabled(false);
+        shelfMenu_->setEnabled(false);
+        audio::AudioManager::instance().playSfx("step");
+        if (primarySprite_) primarySprite_->playClip("farewell", false);
+        if (secondarySprite_) secondarySprite_->playClip("farewell", false);
+        runAction(Sequence::create(DelayTime::create(.24f),
+            CallFunc::create([this] { if (onLeave_) onLeave_(); }), nullptr));
+    }, st.campfireState == game::CampfireState::Rested, st.freeRelicChoices.empty());
 
-    const bool canLeave = !st.isVault || st.freeRelicChoices.empty();
-    auto* leaveBtn = mkButton({122.0f, 48.0f}, "离开站点", 16.0f,
-                              [this](Ref*) {
-                                  if (leaving_) return;
-                                  leaving_ = true;
-                                  audio::AudioManager::instance().playSfx("step");
-                                  if (primarySprite_) primarySprite_->playClip("farewell", false);
-                                  if (secondarySprite_) secondarySprite_->playClip("farewell", false);
-                                  runAction(Sequence::create(
-                                      DelayTime::create(0.24f),
-                                      CallFunc::create([this] { if (onLeave_) onLeave_(); }),
-                                      nullptr));
-                              },
-                              canLeave,
-                              {0.24f, 0.14f, 0.16f, 0.95f}, {0.96f, 0.54f, 0.42f, 1.0f});
-    leaveBtn->setPosition({381.0f, 66.0f});
-    leftMenu->addChild(leaveBtn);
-
-    // 3. Right Shelf Panel (x: 472..1130, y: 22..726)
     shelfRoot_ = Node::create();
     addChild(shelfRoot_, 4);
     rebuildShelf();
@@ -291,7 +244,7 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
 
 void StationView::playMerchantReaction(game::MerchantId speaker, const std::string& clip, bool withCollect) {
     battleui::TimelineSprite* target = primarySprite_;
-    if (snapshot_.station && snapshot_.station->isVault && speaker == game::MerchantId::CatGirl && secondarySprite_) {
+    if (station_.isVault && speaker == game::MerchantId::CatGirl && secondarySprite_) {
         target = secondarySprite_;
     }
     if (!target) return;
@@ -304,260 +257,178 @@ void StationView::playMerchantReaction(game::MerchantId speaker, const std::stri
 
 void StationView::rebuildShelf() {
     shelfRoot_->removeAllChildren();
-    const auto& st = *snapshot_.station;
+    shelfMenu_ = Menu::create();
+    shelfMenu_->setPosition(Vec2::ZERO);
+    shelfRoot_->addChild(shelfMenu_, 1);
+    if (!station_.freeRelicChoices.empty()) showGifts(*shelfMenu_);
+    else if (confirmRestOpen_) showRest(*shelfMenu_);
+    else if (selectedOffer_) showOffer(*shelfMenu_, *selectedOffer_);
+    else showStock(*shelfMenu_);
+}
 
-    auto* bg = DrawNode::create();
-    drawPanel(*bg, {472.0f, 22.0f}, {658.0f, 704.0f}, 12.0f,
-              {0.03f, 0.08f, 0.14f, 0.95f}, {0.26f, 0.74f, 0.92f, 0.88f});
-    shelfRoot_->addChild(bg, 0);
-
-    auto* menu = Menu::create();
-    menu->setPosition(Vec2::ZERO);
-    shelfRoot_->addChild(menu, 3);
-
-    // Case A: Mandatory Vault Free Relic Choice (cannot skip!)
-    if (st.isVault && !st.freeRelicChoices.empty()) {
-        mkLabel(*shelfRoot_, "遗物仓免费赠礼 · 二选一（必领，不消耗金币与付费名额）",
-                18.0f, {801.0f, 690.0f}, {126, 250, 188, 255});
-        const float startX = st.freeRelicChoices.size() == 1 ? 801.0f : 656.0f;
-        const float spacing = 290.0f;
-        for (std::size_t i = 0; i < st.freeRelicChoices.size(); ++i) {
-            const auto& rel = st.freeRelicChoices[i];
-            const float cx = startX + static_cast<float>(i) * spacing;
-            drawPanel(*bg, {cx - 126.0f, 240.0f}, {252.0f, 380.0f}, 10.0f,
-                      {0.06f, 0.16f, 0.22f, 0.96f}, {0.30f, 0.92f, 0.64f, 0.95f});
-            if (auto* icon = Sprite::create(rel.iconPath)) {
-                const auto sz = icon->getContentSize();
-                const float sc = std::min(120.0f / std::max(1.0f, sz.width), 120.0f / std::max(1.0f, sz.height));
-                icon->setScale(sc);
-                icon->setPosition({cx, 536.0f});
-                shelfRoot_->addChild(icon, 2);
-            }
-            mkLabel(*shelfRoot_, rel.name, 20.0f, {cx, 444.0f}, {244, 252, 255, 255});
-            auto* desc = mkLabel(*shelfRoot_, rel.description, 14.5f, {cx, 368.0f}, {204, 232, 244, 255});
-            desc->setDimensions(220.0f, 110.0f);
-            desc->setOverflow(Label::Overflow::SHRINK);
-
-            auto* claimBtn = mkButton({180.0f, 48.0f}, "免费领取", 17.0f,
-                                      [this, id = rel.id](Ref*) {
-                                          audio::AudioManager::instance().playSfx("relic");
-                                          if (onClaimRelic_) onClaimRelic_(id);
-                                      },
-                                      true, {0.10f, 0.36f, 0.24f, 0.98f}, {0.36f, 0.98f, 0.68f, 1.0f});
-            claimBtn->setPosition({cx, 282.0f});
-            menu->addChild(claimBtn);
-        }
-        return;
+void StationView::showGifts(Menu& menu) {
+    auto& root = *shelfRoot_;
+    shelfHeading(root, "免费遗物", "选取 1 件，不消耗金币或付费名额");
+    auto* draw = skin::layer(root);
+    const auto& choices = station_.freeRelicChoices;
+    for (std::size_t i = 0; i < choices.size(); ++i) {
+        const auto& relic = choices[i];
+        const float x = choices.size() == 1 ? 784.f : 620.f + 328.f * static_cast<float>(i);
+        skin::plate(*draw, {x, 361}, {304, 486}, 10, skin::panel);
+        draw->drawSolidCircle({x, 457}, 101, 0, 64, {.1f, .12f, 1, .43f});
+        draw->drawSegment({x - 101, 368}, {x + 102, 555}, 3, {.09f, .26f, 1, 1});
+        skin::code(root, i == 0 ? "01" : "02", {x - 132, 576}, 17);
+        artwork(root, relic.iconPath, {x, 457}, {184, 184});
+        skin::caption(root, relic.name, {x, 310}, 25, 268);
+        skin::body(root, relic.description, {x - 128, 214}, 17, {256, 126})->setHorizontalAlignment(TextHAlignment::CENTER);
+        key(menu, {x, 68}, {304, 52}, "免费领取", [this, id = relic.id](Ref*) {
+            audio::AudioManager::instance().playSfx("relic");
+            if (onClaimRelic_) onClaimRelic_(id);
+        }, true);
     }
+}
 
-    // Case B: Rest Confirmation Overlay inside shelf
-    if (confirmRestOpen_) {
-        mkLabel(*shelfRoot_, "确认营火休整", 24.0f, {801.0f, 560.0f}, {132, 248, 190, 255});
-        const int nextHp = std::min(snapshot_.heroMaxHp, snapshot_.heroHp + st.healAmount);
-        mkLabel(*shelfRoot_, "本次休整将为 " + snapshot_.heroName + " 回复 " + std::to_string(st.healAmount) + " 点生命\n" +
-                "生命变化：" + std::to_string(snapshot_.heroHp) + " → " + std::to_string(nextHp) + " / " + std::to_string(snapshot_.heroMaxHp) +
-                "\n\n注意：确认休整后将立即锁定并停止本站交易。",
-                16.0f, {801.0f, 446.0f}, {232, 244, 248, 255});
+void StationView::showRest(Menu& menu) {
+    auto& root = *shelfRoot_;
+    shelfHeading(root, "营火休整", heroName_);
+    const int nextHp = std::min(maxHp_, hp_ + station_.healAmount);
+    skin::code(root, "HP  /  RECOVERY", {shelfLeft, 532}, 18);
+    skin::caption(root, std::to_string(hp_), {538, 434}, 66, 140);
+    auto* d = skin::layer(root);
+    d->drawSegment({633, 434}, {716, 434}, 3, Color4F(skin::cyan));
+    d->drawSegment({696, 452}, {716, 434}, 3, Color4F(skin::cyan));
+    d->drawSegment({696, 416}, {716, 434}, 3, Color4F(skin::cyan));
+    skin::caption(root, std::to_string(nextHp), {814, 434}, 76, 150, skin::lime);
+    skin::code(root, "/ " + std::to_string(maxHp_) + " HP", {916, 420}, 30, skin::muted);
+    const float scale = shelfWidth / maxHp_;
+    d->drawSolidRect({shelfLeft, 351}, {1100, 364}, skin::line);
+    d->drawSolidRect({shelfLeft, 351}, {shelfLeft + scale * hp_, 364}, Color4F(skin::cyan));
+    d->drawSolidRect({shelfLeft + scale * hp_, 351}, {shelfLeft + scale * nextHp, 364}, Color4F(skin::lime));
+    skin::caption(root, "本次回复 " + std::to_string(nextHp - hp_) + " 点生命", {shelfLeft, 290}, 23, shelfWidth)
+        ->setAnchorPoint({0, .5f});
+    skin::body(root, "确认休整后，本站将停止交易。", {shelfLeft, 235}, 18, {shelfWidth, 44}, skin::alert);
+    key(menu, {554, 68}, {172, 52}, "取消", [this](Ref*) {
+        confirmRestOpen_ = false;
+        audio::AudioManager::instance().playSfx("back");
+        rebuildShelf();
+    });
+    key(menu, {968, 68}, {264, 52}, "确认休整", [this](Ref*) {
+        confirmRestOpen_ = false;
+        audio::AudioManager::instance().playSfx("rest");
+        if (onRest_) onRest_();
+    }, true, station_.canRest);
+}
 
-        auto* okBtn = mkButton({184.0f, 52.0f}, "确认休整", 18.0f,
-                               [this](Ref*) {
-                                   confirmRestOpen_ = false;
-                                   audio::AudioManager::instance().playSfx("rest");
-                                   if (onRest_) onRest_();
-                               },
-                               st.canRest, {0.10f, 0.36f, 0.24f, 0.98f}, {0.36f, 0.98f, 0.68f, 1.0f});
-        okBtn->setPosition({700.0f, 290.0f});
-        menu->addChild(okBtn);
+void StationView::showOffer(Menu& menu, const session::StationOfferView& offer) {
+    auto& root = *shelfRoot_;
+    shelfHeading(root, "商品详情", std::string(game::toDisplayName(offer.merchant)) +
+                 "    /    库存 " + std::to_string(offer.remainingStock));
+    const bool remove = offer.kind == game::OfferKind::RemoveCard;
+    const bool pickCard = remove || offer.kind == game::OfferKind::UpgradeCard;
+    const float y = pickCard ? 480.f : 410.f;
+    offerArt(root, offer, {586, y}, pickCard ? Size{184, 206} : Size{236, 354}, false);
+    skin::caption(root, offer.title, {740, y + 85}, 32, 360)->setAnchorPoint({0, .5f});
+    skin::caption(root, std::to_string(offer.price) + " 金", {740, y + 23}, 26, 360, skin::lime)->setAnchorPoint({0, .5f});
+    skin::body(root, offer.description, {740, y - 68}, 18, {360, 128}, skin::white);
 
-        auto* cancelBtn = mkButton({150.0f, 52.0f}, "取消", 17.0f,
-                                   [this](Ref*) {
-                                       confirmRestOpen_ = false;
-                                       audio::AudioManager::instance().playSfx("back");
-                                       rebuildShelf();
-                                   });
-        cancelBtn->setPosition({902.0f, 290.0f});
-        menu->addChild(cancelBtn);
-        return;
-    }
-
-    // Case C: Offer Confirmation & Deck-Card Picker (for selected offer)
-    if (selectedOfferId_) {
-        const auto it = std::find_if(st.offers.begin(), st.offers.end(),
-                                     [&](const auto& o) { return o.offerId == *selectedOfferId_; });
-        if (it != st.offers.end()) {
-            const auto& offer = *it;
-            mkLabel(*shelfRoot_, "商品详情与交易确认", 20.0f, {801.0f, 688.0f}, {136, 228, 252, 255});
-            drawPanel(*bg, {500.0f, 424.0f}, {602.0f, 232.0f}, 10.0f,
-                      {0.05f, 0.13f, 0.22f, 0.96f}, {0.32f, 0.86f, 0.98f, 0.95f});
-
-            if (!offer.artPath.empty()) {
-                if (auto* art = Sprite::create(offer.artPath)) {
-                    const auto sz = art->getContentSize();
-                    const float sc = std::min(130.0f / std::max(1.0f, sz.width), 178.0f / std::max(1.0f, sz.height));
-                    art->setScale(sc);
-                    art->setPosition({582.0f, 540.0f});
-                    shelfRoot_->addChild(art, 2);
-                }
+    const float lineY = pickCard ? 341.f : 202.f;
+    skin::layer(root)->drawSolidRect({shelfLeft, lineY}, {1100, lineY + 1}, skin::line);
+    std::optional<std::size_t> target;
+    if (pickCard) {
+        const auto& eligible = offer.eligibleDeckIndices;
+        if (eligible.empty()) {
+            skin::body(root, "牌组中没有可选的 Token 冲击。", {shelfLeft, 256}, 18, {shelfWidth, 52});
+        } else {
+            target = eligible[deckPick_];
+            skin::caption(root, remove ? "选择要移除的 Token 冲击" : "选择要精炼的 Token 冲击",
+                          {shelfLeft, 309}, 18, 396)->setAnchorPoint({0, .5f});
+            constexpr std::size_t pageSize = 8;
+            const auto first = deckPick_ / pageSize * pageSize;
+            if (eligible.size() > pageSize) {
+                key(menu, {945, 309}, {94, 36}, "上一页", [this, first](Ref*) {
+                    deckPick_ = first - pageSize;
+                    rebuildShelf();
+                }, false, first > 0);
+                key(menu, {1053, 309}, {94, 36}, "下一页", [this, first](Ref*) {
+                    deckPick_ = first + pageSize;
+                    rebuildShelf();
+                }, false, first + pageSize < eligible.size());
             }
-            const float tx = offer.artPath.empty() ? 526.0f : 668.0f;
-            const float tw = offer.artPath.empty() ? 550.0f : 412.0f;
-            mkLabel(*shelfRoot_, offer.title + " · " + std::to_string(offer.price) + " 金",
-                    21.0f, {tx, 622.0f}, {255, 224, 128, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-            mkLabel(*shelfRoot_, "商人：" + std::string(game::toDisplayName(offer.merchant)) +
-                    " · 库存：" + std::to_string(offer.remainingStock) +
-                    " · 购后余额：" + std::to_string(snapshot_.gold - offer.price) + " 金",
-                    14.0f, {tx, 586.0f}, {158, 224, 244, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-
-            auto* desc = mkLabel(*shelfRoot_, offer.description, 15.0f, {tx, 558.0f}, {232, 242, 250, 255},
-                                 {0.0f, 1.0f}, TextHAlignment::LEFT);
-            desc->setDimensions(tw, 92.0f);
-            desc->setOverflow(Label::Overflow::SHRINK);
-
-            if (!offer.canBuy) {
-                mkLabel(*shelfRoot_, "不可购买：" + offer.unavailableReason,
-                        15.0f, {tx, 452.0f}, {255, 134, 134, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-            }
-
-            // If RemoveCard / UpgradeCard, let player pick a specific Token Strike instance from masterDeck!
-            const bool needsDeckPick = (offer.kind == game::OfferKind::RemoveCard || offer.kind == game::OfferKind::UpgradeCard);
-            if (needsDeckPick) {
-                mkLabel(*shelfRoot_, offer.kind == game::OfferKind::RemoveCard
-                            ? "选择牌组中要移除的未升级 Token 冲击："
-                            : "选择牌组中要精炼为 Token 冲击+ 的卡牌：",
-                        15.0f, {506.0f, 386.0f}, {255, 220, 132, 255}, {0.0f, 0.5f}, TextHAlignment::LEFT);
-
-                if (offer.eligibleDeckIndices.empty()) {
-                    mkLabel(*shelfRoot_, "当前牌组中没有未升级的 Token 冲击。", 15.0f, {801.0f, 326.0f}, {255, 144, 144, 255});
-                } else {
-                    if (!selectedDeckIndex_ ||
-                        std::find(offer.eligibleDeckIndices.begin(), offer.eligibleDeckIndices.end(), *selectedDeckIndex_)
-                            == offer.eligibleDeckIndices.end()) {
-                        selectedDeckIndex_ = offer.eligibleDeckIndices.front();
-                    }
-                    const std::size_t shown = std::min<std::size_t>(offer.eligibleDeckIndices.size(), 8);
-                    for (std::size_t k = 0; k < shown; ++k) {
-                        const std::size_t deckIdx = offer.eligibleDeckIndices[k];
-                        const bool picked = selectedDeckIndex_ && *selectedDeckIndex_ == deckIdx;
-                        const float bx = 574.0f + static_cast<float>(k % 4) * 148.0f;
-                        const float by = 330.0f - static_cast<float>(k / 4) * 60.0f;
-                        auto* pickBtn = mkButton({134.0f, 46.0f}, "Token 冲击 #" + std::to_string(deckIdx + 1), 13.5f,
-                                                 [this, deckIdx](Ref*) {
-                                                     selectedDeckIndex_ = deckIdx;
-                                                     audio::AudioManager::instance().playSfx("select");
-                                                     rebuildShelf();
-                                                 },
-                                                 true,
-                                                 picked ? Color4F{0.12f, 0.34f, 0.42f, 0.98f} : Color4F{0.07f, 0.13f, 0.21f, 0.94f},
-                                                 picked ? Color4F{0.34f, 0.98f, 1.0f, 1.0f} : Color4F{0.32f, 0.54f, 0.72f, 0.85f});
-                        pickBtn->setPosition({bx, by});
-                        menu->addChild(pickBtn);
-                    }
-                }
-            }
-
-            const bool confirmEnabled = offer.canBuy && (!needsDeckPick || selectedDeckIndex_.has_value());
-            auto* confirmBtn = mkButton({196.0f, 52.0f}, "确认购买 (-" + std::to_string(offer.price) + " 金)", 16.5f,
-                                        [this, id = offer.offerId, needsDeckPick](Ref*) {
-                                            const auto pick = needsDeckPick ? selectedDeckIndex_ : std::nullopt;
-                                            selectedOfferId_.reset();
-                                            selectedDeckIndex_.reset();
-                                            audio::AudioManager::instance().playSfx("coins");
-                                            if (onBuyOffer_) onBuyOffer_(id, pick);
-                                        },
-                                        confirmEnabled,
-                                        {0.10f, 0.34f, 0.24f, 0.98f}, {0.36f, 0.98f, 0.68f, 1.0f});
-            confirmBtn->setPosition({696.0f, 118.0f});
-            menu->addChild(confirmBtn);
-
-            auto* cancelBtn = mkButton({148.0f, 52.0f}, "返回货架", 16.0f,
-                                       [this](Ref*) {
-                                           selectedOfferId_.reset();
-                                           selectedDeckIndex_.reset();
-                                           audio::AudioManager::instance().playSfx("back");
-                                           rebuildShelf();
-                                       });
-            cancelBtn->setPosition({902.0f, 118.0f});
-            menu->addChild(cancelBtn);
-            return;
-        }
-        selectedOfferId_.reset();
-    }
-
-    // Case D: Full Station Shelf Grid
-    mkLabel(*shelfRoot_, st.isVault ? "遗物仓联合货架（点击查看详情并确认购买）" : "本站货架（点击商品查看详情与余额试算）",
-            17.0f, {801.0f, 694.0f}, {132, 226, 250, 255});
-
-    const std::size_t count = st.offers.size();
-    const bool twoCol = count > 5;
-    const float cardW = twoCol ? 304.0f : 604.0f;
-    const float cardH = twoCol ? 112.0f : 114.0f;
-    const float gapY = twoCol ? 120.0f : 124.0f;
-
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto& offer = st.offers[i];
-        const std::size_t col = twoCol ? (i % 2) : 0;
-        const std::size_t row = twoCol ? (i / 2) : i;
-        const float ox = twoCol ? (492.0f + static_cast<float>(col) * 316.0f) : 499.0f;
-        const float oy = 550.0f - static_cast<float>(row) * gapY;
-
-        const bool special60 = (st.nodeId == 6 && offer.targetId == "bastion_host" && offer.price == 60);
-        const Color4F border = offer.canBuy
-            ? (special60 ? Color4F{1.0f, 0.80f, 0.24f, 1.0f} : Color4F{0.28f, 0.84f, 0.98f, 0.95f})
-            : Color4F{0.34f, 0.38f, 0.44f, 0.65f};
-        const Color4F fill = offer.canBuy
-            ? Color4F{0.05f, 0.13f, 0.22f, 0.96f}
-            : Color4F{0.06f, 0.08f, 0.11f, 0.80f};
-        drawPanel(*bg, {ox, oy}, {cardW, cardH}, 8.0f, fill, border);
-
-        if (!offer.artPath.empty()) {
-            if (auto* thumb = Sprite::create(offer.artPath)) {
-                const auto sz = thumb->getContentSize();
-                const float sc = std::min(56.0f / std::max(1.0f, sz.width), 78.0f / std::max(1.0f, sz.height));
-                thumb->setScale(sc);
-                thumb->setPosition({ox + 38.0f, oy + cardH * 0.5f});
-                if (!offer.canBuy) thumb->setOpacity(135);
-                shelfRoot_->addChild(thumb, 2);
+            for (std::size_t i = first; i < std::min(first + pageSize, eligible.size()); ++i) {
+                const float x = 543 + 160.5f * static_cast<float>((i - first) % 4);
+                const float rowY = 255 - 58.f * static_cast<float>((i - first) / 4);
+                key(menu, {x, rowY}, {150, 46}, "Token 冲击 #" + std::to_string(eligible[i] + 1), [this, i](Ref*) {
+                    deckPick_ = i;
+                    audio::AudioManager::instance().playSfx("select");
+                    rebuildShelf();
+                }, i == deckPick_);
             }
         }
-        const float textX = offer.artPath.empty() ? (ox + 14.0f) : (ox + 76.0f);
-        const float textW = cardW - (textX - ox) - 10.0f;
+    }
+    const auto summary = offer.canBuy ? "购后余额   " + std::to_string(gold_ - offer.price) + " 金"
+                                      : "不可购买   /   " + offer.unavailableReason;
+    skin::body(root, summary, {shelfLeft, 136}, 18, {shelfWidth, 52}, offer.canBuy ? skin::cyan : skin::alert);
+    key(menu, {554, 68}, {172, 52}, "返回货架", [this](Ref*) {
+        selectedOffer_ = nullptr;
+        audio::AudioManager::instance().playSfx("back");
+        rebuildShelf();
+    });
+    const bool enabled = offer.canBuy && (!pickCard || target.has_value());
+    key(menu, {968, 68}, {264, 52}, "确认购买   −" + std::to_string(offer.price) + " 金",
+        [this, id = offer.offerId, target](Ref*) {
+            selectedOffer_ = nullptr;
+            audio::AudioManager::instance().playSfx("coins");
+            if (onBuyOffer_) onBuyOffer_(id, target);
+        }, enabled, enabled);
+}
 
-        std::string head = offer.title + " · " + std::to_string(offer.price) + " 金";
-        if (special60) head += " [中央特价]";
-        auto* titleLbl = mkLabel(*shelfRoot_, head, twoCol ? 14.5f : 16.5f,
-                                 {textX, oy + cardH - 22.0f},
-                                 offer.canBuy ? Color4B{255, 232, 148, 255} : Color4B{162, 170, 182, 225},
-                                 {0.0f, 0.5f}, TextHAlignment::LEFT);
-        titleLbl->setDimensions(textW, 24.0f);
-        titleLbl->setOverflow(Label::Overflow::SHRINK);
-
-        auto* descLbl = mkLabel(*shelfRoot_, offer.description, twoCol ? 12.0f : 13.5f,
-                                {textX, oy + cardH - 40.0f},
-                                offer.canBuy ? Color4B{214, 232, 246, 245} : Color4B{146, 154, 166, 210},
-                                {0.0f, 1.0f}, TextHAlignment::LEFT);
-        descLbl->setDimensions(textW, 40.0f);
-        descLbl->setOverflow(Label::Overflow::SHRINK);
-
-        const std::string statusLine = offer.canBuy
-            ? ("库存 " + std::to_string(offer.remainingStock) + " · 购后余额 " + std::to_string(snapshot_.gold - offer.price) + " 金")
-            : offer.unavailableReason;
-        auto* statusLbl = mkLabel(*shelfRoot_, statusLine, 12.0f, {textX, oy + 16.0f},
-                                  offer.canBuy ? Color4B{120, 244, 194, 255} : Color4B{248, 134, 134, 235},
-                                  {0.0f, 0.5f}, TextHAlignment::LEFT);
-        statusLbl->setDimensions(textW, 18.0f);
-        statusLbl->setOverflow(Label::Overflow::SHRINK);
-
-        // Transparent clickable overlay over entire offer row/tile so player can inspect even unavailable items!
-        auto* hit = MenuItem::create([this, id = offer.offerId, merchant = offer.merchant, canBuy = offer.canBuy](Ref*) {
-            selectedOfferId_ = id;
-            selectedDeckIndex_.reset();
-            audio::AudioManager::instance().playSfx(canBuy ? "select" : "reject");
-            playMerchantReaction(merchant, canBuy ? merchantRecommendClip(merchant) : "refuse", false);
-            rebuildShelf();
-        });
-        hit->setContentSize({cardW, cardH});
-        hit->setPosition({ox + cardW * 0.5f, oy + cardH * 0.5f});
-        menu->addChild(hit);
+void StationView::showStock(Menu& menu) {
+    const auto& offers = station_.offers;
+    shelfHeading(*shelfRoot_, station_.isVault ? "联合货架" : "商品货架", "点击商品查看详情及购后余额");
+    const bool compact = offers.size() > 5;
+    const std::size_t rows = compact ? (offers.size() + 1) / 2 : offers.size();
+    if (!rows) return;
+    const float width = compact ? 310.f : shelfWidth;
+    const float pitch = 590.f / static_cast<float>(rows);
+    const float height = pitch - (compact ? 8 : 12);
+    const Size size{width, height};
+    const float artSize = compact ? 62.f : std::min(146.f, height - 22);
+    const float textX = artSize + (compact ? 20 : 40);
+    const float textWidth = width - textX - (compact ? 10 : 20);
+    // The vault's first five offers belong to White Dragon, the next five to Cat Girl.
+    for (std::size_t i = 0; i < offers.size(); ++i) {
+        const auto& offer = offers[i];
+        const float x = shelfLeft + width / 2 + static_cast<float>(i / rows) * (width + 12);
+        const float y = 612 - height / 2 - pitch * static_cast<float>(i % rows);
+        // Even locked stock is inspectable; only the purchase confirmation is disabled.
+        auto* tile = MenuItemSprite::create(tileFace(size, offer.canBuy, false), tileFace(size, offer.canBuy, true),
+            [this, i](Ref*) {
+                selectedOffer_ = &station_.offers[i];
+                deckPick_ = 0;
+                const auto& selected = *selectedOffer_;
+                audio::AudioManager::instance().playSfx(selected.canBuy ? "select" : "reject");
+                playMerchantReaction(selected.merchant, selected.canBuy ? merchantRecommendClip(selected.merchant) : "refuse");
+                rebuildShelf();
+            });
+        tile->setPosition({x, y});
+        menu.addChild(tile);
+        offerArt(*tile, offer, {textX / 2, height / 2}, {artSize, artSize}, true);
+        const float inset = compact ? 20.f : height * .205f;
+        const float titleY = height - inset;
+        const bool special = station_.nodeId == 6 && offer.targetId == "bastion_host" && offer.price == 60;
+        skin::caption(*tile, offer.title, {textX, titleY}, compact ? 17.f : 22.f, textWidth - (compact ? 62 : 100),
+                      offer.canBuy ? skin::white : skin::muted)->setAnchorPoint({0, .5f});
+        if (special) skin::caption(*tile, "中央特价", {textX + 173, titleY}, 15, 90, skin::cyan);
+        skin::caption(*tile, std::to_string(offer.price) + " 金", {textX + textWidth, titleY},
+                      compact ? 17.f : 22.f, compact ? 60.f : 98.f, offer.canBuy ? skin::lime : skin::muted)
+            ->setAnchorPoint({1, .5f});
+        skin::body(*tile, offer.description, {textX, height / 2}, compact ? 14.f : 16.f,
+                   {textWidth, height - 2 * inset - 18}, skin::muted);
+        const auto status = offer.canBuy ? "库存 " + std::to_string(offer.remainingStock) + "   /   购后余额 " +
+                                            std::to_string(gold_ - offer.price) + " 金"
+                                         : offer.unavailableReason;
+        skin::body(*tile, status, {textX, inset - 2}, compact ? 13.f : 15.f, {textWidth, 23},
+                   offer.canBuy ? skin::cyan : skin::alert);
     }
 }
 
