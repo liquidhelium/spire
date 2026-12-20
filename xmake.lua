@@ -40,6 +40,41 @@ target("spire_net")
     add_deps("spire_session")
     add_packages("cocos2d-x")
 
+target("spire_assets")
+    set_kind("phony")
+    on_build(function(target)
+        local resources = path.join(target:targetdir(), "Resources")
+        os.mkdir(resources)
+        local assets = path.join(os.projectdir(), "assets")
+        local function sync_dir(src_root, dst_root)
+            if not os.isdir(src_root) then
+                return
+            end
+            os.mkdir(dst_root)
+            local keep = {}
+            for _, src in ipairs(os.files(path.join(src_root, "**"))) do
+                local rel = path.relative(src, src_root)
+                local dst = path.join(dst_root, rel)
+                keep[dst] = true
+                if (not os.isfile(dst)) or (os.mtime(src) > os.mtime(dst)) or (os.filesize(src) ~= os.filesize(dst)) then
+                    os.mkdir(path.directory(dst))
+                    os.cp(src, dst)
+                end
+            end
+            for _, existing in ipairs(os.files(path.join(dst_root, "**"))) do
+                if not keep[existing] then
+                    os.rm(existing)
+                end
+            end
+        end
+        for _, dir in ipairs({"main-menu", "cards", "characters", "enemies", "backgrounds", "relics"}) do
+            sync_dir(path.join(assets, dir), path.join(resources, dir))
+        end
+        for _, dir in ipairs({"actors", "vfx", "icons", "sfx"}) do
+            sync_dir(path.join(assets, "runtime", dir), path.join(resources, dir))
+        end
+    end)
+
 target("spire")
     set_kind("binary")
     set_languages("cxx20")
@@ -48,19 +83,13 @@ target("spire")
     add_cxflags("/utf-8",{force=true})
     add_files("src/app/**.cpp","src/scenes/**.cpp","src/platform/**.cpp")
     add_includedirs("include","src")
-    add_deps("spire_net")
+    add_deps("spire_net","spire_assets")
     add_packages("cocos2d-x")
     add_ldflags("/SUBSYSTEM:WINDOWS",{force=true})
     add_ldflags("/NODEFAULTLIB:LIBCMT",{force=true})
     after_build(function(target)
-        local engine=target:pkg("cocos2d-x")
-        os.cp(path.join(engine:installdir(),"bin","*.dll"),target:targetdir())
-        local resources=path.join(target:targetdir(),"Resources")
-        os.rm(resources);os.mkdir(resources)
-        local assets=path.join(os.projectdir(),"assets")
-        for _,directory in ipairs({"main-menu","cards","characters","enemies","backgrounds","relics"}) do
-            os.cp(path.join(assets,directory),resources.."/")
-        end
+        local engine = target:pkg("cocos2d-x")
+        os.cp(path.join(engine:installdir(), "bin", "*.dll"), target:targetdir())
     end)
 
 target("spire_tests")

@@ -1,5 +1,6 @@
 #include "scenes/CharacterSelectScene.hpp"
 
+#include "scenes/AudioManager.hpp"
 #include "scenes/GameSessionScene.hpp"
 #include "scenes/DeckBuilderScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
@@ -80,8 +81,9 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
         session->submit(session->nextContext(1),session::StartCoopBattle{players,config.seed});
     }else{
         std::optional<std::vector<std::string>> deck;
-        if(config.hasCustomDeck(0))deck=config.customDecks.front();
-        session->submit(session->nextContext(1),session::StartAdventure{config.characters.front(),config.seed,std::move(deck)});
+        if (config.hasCustomDeck(0)) deck = config.customDecks.front();
+        session->submit(session->nextContext(1),
+            session::StartAdventure{config.characters.front(), config.seed, std::move(deck), config.merchantPreset});
     }
     return GameSessionScene::create(std::move(session), sessions);
 }
@@ -140,6 +142,7 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
 void CharacterSelectScene::onEnter() {
     Scene::onEnter();
     layout();
+    audio::AudioManager::instance().playSceneBgm(audio::BgmScene::CharSelect);
 }
 
 void CharacterSelectScene::layout() {
@@ -233,7 +236,19 @@ void CharacterSelectScene::refresh() {
     if (coop) {
         control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", 580, editY, 350, neutral, [this](Ref*) {
             if (refreshPending_) return;
+            audio::AudioManager::instance().playSfx("click");
             config_.useTrialDeck = !config_.useTrialDeck;
+            scheduleRefresh();
+        });
+    } else {
+        const std::string presetLabel = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
+            ? "中央营火：豆包（默认）" : "中央营火：V7 随机";
+        control(presetLabel, 576.0f, 152.0f, 290.0f, neutral, [this](Ref*) {
+            if (refreshPending_) return;
+            audio::AudioManager::instance().playSfx("click");
+            config_.merchantPreset = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
+                ? game::MerchantPreset::LegacyV7RandomCenter
+                : game::MerchantPreset::DefaultDoubaoCenter;
             scheduleRefresh();
         });
     }

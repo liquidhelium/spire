@@ -308,7 +308,9 @@ void EnemyActAction::execute(BattleEngine& engine) {
     acted.round = engine.round();
     acted.sourceId = enemyId_;
     acted.targetId = intent.preferredTargetId;
+    acted.cardDefId = intent.actionKey;
     acted.value = intent.primaryValue;
+    acted.secondaryValue = intent.secondaryValue;
     acted.flag = intent.isAttack;
     acted.detail = intent.label;
     engine.emitEvent(std::move(acted));

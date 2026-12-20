@@ -1514,10 +1514,10 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(branchNodes.size() == 2 && branchNodes[0] == 1 && branchNodes[1] == 2);
     TEST_CHECK(!run.canEnterNode(0) && !run.canEnterNode(3));
 
-    // Choose upper branch Node 1 (Twin Ambush: 2 enemies)
+    // Choose left branch Node 1 (Cache Hermit Crab: 38 HP, 1 enemy)
     BattleEngine* b1 = run.enterNode(1);
     TEST_CHECK(b1 != nullptr);
-    TEST_CHECK(b1->enemies().size() == 2);
+    TEST_CHECK(b1->enemies().size() == 1 && b1->enemies()[0].maxHp == 38);
     TEST_CHECK(b1->players().front().hp == hpAfterNode0);
     // Verify the 11-card deck (including pickedCard) was loaded into Battle 2!
     const auto& d1 = b1->players().front().deck;
@@ -1538,38 +1538,27 @@ void testAdventureRunBranchingRewardAndVictory() {
     autoWinBattle(*b1);
     TEST_CHECK(run.finishActiveBattle());
     TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
+    TEST_CHECK(run.gold() == 40);
     TEST_CHECK(run.skipReward());
     TEST_CHECK(run.masterDeck().size() == 11);
-    const auto bossNodes = run.availableNextNodes();
-    TEST_CHECK(bossNodes.size() == 1 && bossNodes[0] == 3);
+    const auto layer3Nodes = run.availableNextNodes();
+    TEST_CHECK(layer3Nodes.size() == 1 && layer3Nodes[0] == 3);
 
-    // Node 3: Act 1 Boss
-    BattleEngine* b3 = run.enterNode(3);
-    TEST_CHECK(b3 != nullptr && run.isActiveNodeBoss());
-    autoWinBattle(*b3);
-    TEST_CHECK(run.finishActiveBattle());
-    TEST_CHECK(run.phase() == RunPhase::Victory);
-    TEST_CHECK(run.completedNodeCount() == 3);
-    TEST_CHECK(run.availableNextNodes().empty());
-
-    // Also verify the lower branch path 0 -> 2 -> 3 clears Act 1 cleanly.
+    // Also verify the right branch path 0 -> 2 -> 4 advances cleanly on the official Act 1 map.
     AdventureConfig lowerCfg = cfg;
     lowerCfg.seed = 2027ULL;
     AdventureRun lowerRun(lowerCfg);
     BattleEngine* lb0 = lowerRun.enterNode(0);
-    TEST_CHECK(lb0 != nullptr);
+    TEST_CHECK(lb0 != nullptr && lb0->enemies()[0].maxHp == 28);
     autoWinBattle(*lb0);
     TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
     BattleEngine* lb2 = lowerRun.enterNode(2);
-    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1);
+    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1 && lb2->enemies()[0].maxHp == 30);
     autoWinBattle(*lb2);
     TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
-    BattleEngine* lb3 = lowerRun.enterNode(3);
-    TEST_CHECK(lb3 != nullptr);
-    autoWinBattle(*lb3);
-    TEST_CHECK(lowerRun.finishActiveBattle());
-    TEST_CHECK(lowerRun.phase() == RunPhase::Victory);
-    TEST_CHECK(lowerRun.completedNodeCount() == 3);
+    const auto rightLayer3 = lowerRun.availableNextNodes();
+    TEST_CHECK(rightLayer3.size() == 1 && rightLayer3[0] == 4);
+    TEST_CHECK(lowerRun.completedNodeCount() == 2);
 }
 
 void testAdventureRunDefeatAndInvalidTransitions() {
@@ -2952,8 +2941,10 @@ int main() {
 
     int runSessionTests(int& registered);
     int runTransportTests(int& registered);
+    int runAct1RulesTests(int& registered);
     passed += runSessionTests(total);
     passed += runTransportTests(total);
+    passed += runAct1RulesTests(total);
 
     std::cout << "Summary: " << passed << "/" << total << " tests passed.\n";
     return passed == total ? 0 : 1;

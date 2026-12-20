@@ -7,7 +7,7 @@
 #include <unordered_set>
 #include <vector>
 
-namespace cocos2d { class Label; class DrawNode; class Event; }
+namespace cocos2d { class DrawNode; class Event; class Label; }
 namespace spire {
 
 class HandView final : public cocos2d::Node {
@@ -20,11 +20,11 @@ public:
     bool init() override;
     void update(float) override;
     void setHandlers(ResolveTarget, TargetPosition, PlayCard);
-    void setDefaults(game::ActorId enemy, game::ActorId player);
     void setCards(std::vector<session::CardView>, bool interactive);
     void reset();
-    void setInputEnabled(bool enabled);
-    void cancelPendingPlay();
+    void setResolving(bool value) { resolving_ = value; }
+    void cancelGesture();
+    [[nodiscard]] bool isPlaying() const { return playing_; }
     [[nodiscard]] std::optional<game::ActorId> selectedTarget() const {
         if (!selectedCardId_ || selectedTargetId_ == game::kInvalidActorId) return std::nullopt;
         return selectedTargetId_;
@@ -33,21 +33,24 @@ public:
 private:
     struct CardSlot {
         cocos2d::Node* node = nullptr;
+        cocos2d::DrawNode* glow = nullptr;
         session::CardView card;
         cocos2d::Vec2 restPosition;
-        float restRotation = 0.0f;
         float dealElapsed = 0.0f;
         bool hovered = false;
         bool playable = false;
         bool dealing = false;
-        bool playing = false;
     };
 
     void setupInput();
+    void scrollTo(float value);
+    void drawSlider();
+    void lift(CardSlot&);
+    void restore(CardSlot&);
+    void hoverAt(cocos2d::Vec2);
     void updateCards(float);
     void updateTargetLine();
-    void updatePreview();
-    void beginPlay(CardSlot&, std::optional<game::ActorId>);
+    void beginPlay(game::CardInstanceId, std::optional<game::ActorId>);
     [[nodiscard]] CardSlot* cardAt(cocos2d::Vec2);
     [[nodiscard]] CardSlot* findCard(game::CardInstanceId);
     [[nodiscard]] cocos2d::Vec2 pointerPosition(cocos2d::Event*) const;
@@ -55,23 +58,26 @@ private:
 
     std::vector<CardSlot> cards_;
     std::unordered_set<game::CardInstanceId> knownCards_;
+    cocos2d::Node* viewport_ = nullptr;
+    cocos2d::DrawNode* slider_ = nullptr;
+    cocos2d::Label* range_ = nullptr;
+    float offset_ = 0;
+    float maxOffset_ = 0;
+    float grab_ = 0;
+    bool sliding_ = false;
+    bool resolving_ = false;
     cocos2d::DrawNode* targetLine_ = nullptr;
-    cocos2d::DrawNode* preview_ = nullptr;
-    cocos2d::Label* previewTitle_ = nullptr;
-    cocos2d::Label* previewText_ = nullptr;
-    bool inputEnabled_ = false;
     ResolveTarget resolveTarget_;
     TargetPosition targetPosition_;
     PlayCard playCard_;
-    game::ActorId defaultEnemy_ = game::kInvalidActorId;
-    game::ActorId defaultPlayer_ = game::kInvalidActorId;
     game::CardInstanceId selectedCardId_ = 0;
     game::ActorId selectedTargetId_ = game::kInvalidActorId;
     game::CardInstanceId pressedCardId_ = 0;
     cocos2d::Vec2 pointer_;
     cocos2d::Vec2 pointerDown_;
-    bool pointerHeld_ = false;
+    cocos2d::Vec2 grabOffset_;
     bool dragging_ = false;
     bool playing_ = false;
+    bool pendingPlay_ = false;
 };
 } // namespace spire

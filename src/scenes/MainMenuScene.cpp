@@ -1,5 +1,6 @@
 #include "scenes/MainMenuScene.hpp"
 
+#include "scenes/AudioManager.hpp"
 #include "scenes/MainMenuDecorations.hpp"
 #include "scenes/ModeSelectScene.hpp"
 
@@ -96,6 +97,7 @@ bool MainMenuScene::init() {
         const int item = itemAt(cursorPosition(event));
         if (hovered_ != item) {
             hovered_ = item;
+            if (hovered_ >= 0) audio::AudioManager::instance().playSfx("hover", 0.7f, 80);
             updateMenuColors();
         }
     };
@@ -110,6 +112,7 @@ bool MainMenuScene::init() {
             hovered_ = itemAt(cursorPosition(event));
             if (pressed_ >= 0 && pressed_ == hovered_) {
                 clicked_ = pressed_;
+                audio::AudioManager::instance().playSfx("confirm");
                 if (clicked_ == 0) {
                     if (auto* next = ModeSelectScene::create(sessions_)) {
                         Director::getInstance()->replaceScene(next);
@@ -134,6 +137,7 @@ bool MainMenuScene::init() {
 
 void MainMenuScene::onEnter() {
     Scene::onEnter();
+    audio::AudioManager::instance().playSceneBgm(audio::BgmScene::MainMenu);
     entranceTime_ = 0.0f;
     decor_->beginEntrance();
     // GLFW can resize the window before scene-graph listeners become active.

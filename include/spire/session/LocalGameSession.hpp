@@ -34,6 +34,10 @@ private:
     void process(RequestContext,SelectReward);
     void process(RequestContext,SkipReward);
     void process(RequestContext,RestartAdventure);
+    void process(RequestContext,ClaimFreeRelic);
+    void process(RequestContext,BuyOffer);
+    void process(RequestContext,RestAtCampfire);
+    void process(RequestContext,LeaveStation);
     void fail(RequestContext,SessionError,std::string);
     [[nodiscard]] GameSnapshot makeSnapshot(std::size_t eventStart)const;
     [[nodiscard]] const game::BattleEngine* currentBattle()const{return adventure_?adventure_->activeBattle():battle_.get();}

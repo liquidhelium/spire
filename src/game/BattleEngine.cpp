@@ -89,10 +89,14 @@ ActorId BattleEngine::addEnemy(EnemySetup setup) {
     EnemyState enemy;
     enemy.id = nextActorId_++;
     enemy.name = std::move(setup.name);
+    enemy.archetypeId = std::move(setup.archetypeId);
     enemy.team = Team::Enemy;
     enemy.hp = setup.maxHp;
     enemy.maxHp = setup.maxHp;
     enemy.ai = std::move(setup.ai);
+    if (enemy.ai) {
+        enemy.phase = enemy.ai->currentPhase();
+    }
 
     const ActorId assignedId = enemy.id;
     enemies_.push_back(std::move(enemy));
@@ -575,15 +579,28 @@ void BattleEngine::applyDamage(ActorId sourceId, ActorId targetId, int amount, D
 
     int blocked = 0;
     int hpLost = 0;
+    bool blockBrokenByPlayer = false;
     if (piercing) {
         hpLost = std::min(target->hp, effective);
     } else {
+        const int prevBlock = target->block;
         blocked = std::min(target->block, effective);
         target->block -= blocked;
+        if (prevBlock > 0 && target->block == 0) {
+            const Actor* source = findActor(sourceId);
+            if (source && source->team == Team::Player && target->team == Team::Enemy) {
+                blockBrokenByPlayer = true;
+            }
+        }
         const int remaining = effective - blocked;
         hpLost = std::min(target->hp, remaining);
     }
     target->hp -= hpLost;
+    if (blockBrokenByPlayer) {
+        if (auto* enemy = findEnemy(targetId)) {
+            enemy->blockBrokenByPlayerThisTurn = true;
+        }
+    }
 
     BattleEvent dmgEvent;
     dmgEvent.type = BattleEventType::DamageDealt;
@@ -810,6 +827,7 @@ void BattleEngine::executeEnemyTurn() {
         if (!enemies_[i].isAlive()) {
             continue;
         }
+        refreshReactiveIntents();
 
         enqueueBottom(std::make_unique<EnemyActAction>(enemyId));
         drainActionQueue();
@@ -874,12 +892,15 @@ void BattleEngine::refreshReactiveIntents() {
         EnemyIntent updated = enemy.intent;
         if (enemy.ai->refreshIntentOnStateChange(*this, enemy, updated)) {
             enemy.intent = std::move(updated);
+            enemy.phase = enemy.ai->currentPhase();
             BattleEvent intentEvent;
             intentEvent.type = BattleEventType::EnemyIntentUpdated;
             intentEvent.round = round_;
             intentEvent.sourceId = enemy.id;
             intentEvent.targetId = enemy.intent.preferredTargetId;
+            intentEvent.cardDefId = enemy.intent.actionKey;
             intentEvent.value = enemy.intent.primaryValue;
+            intentEvent.secondaryValue = enemy.intent.secondaryValue;
             intentEvent.flag = enemy.intent.isAttack;
             intentEvent.detail = enemy.intent.label;
             emitEvent(std::move(intentEvent));
@@ -892,13 +913,17 @@ void BattleEngine::decideAllEnemyIntents() {
         if (!enemy.isAlive() || !enemy.ai) {
             continue;
         }
+        enemy.blockBrokenByPlayerThisTurn = false;
         enemy.intent = enemy.ai->decideIntent(*this, enemy);
+        enemy.phase = enemy.ai->currentPhase();
         BattleEvent intentEvent;
         intentEvent.type = BattleEventType::EnemyIntentUpdated;
         intentEvent.round = round_;
         intentEvent.sourceId = enemy.id;
         intentEvent.targetId = enemy.intent.preferredTargetId;
+        intentEvent.cardDefId = enemy.intent.actionKey;
         intentEvent.value = enemy.intent.primaryValue;
+        intentEvent.secondaryValue = enemy.intent.secondaryValue;
         intentEvent.flag = enemy.intent.isAttack;
         intentEvent.detail = enemy.intent.label;
         emitEvent(std::move(intentEvent));

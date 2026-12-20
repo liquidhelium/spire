@@ -1,0 +1,1050 @@
+{
+  "cards": {
+    "prompt_jailbreak": {
+      "index": 0,
+      "file": "prompt_jailbreak.png",
+      "title": "提示词越狱",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "prompt_jailbreak+": {
+      "index": 1,
+      "file": "prompt_jailbreak.png",
+      "title": "提示词越狱+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "moe_sparse_activation": {
+      "index": 2,
+      "file": "moe_sparse_activation.png",
+      "title": "MoE 稀疏激活",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310
+      ]
+    },
+    "moe_sparse_activation+": {
+      "index": 3,
+      "file": "moe_sparse_activation_plus.png",
+      "title": "MoE 稀疏激活+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310,
+        470
+      ]
+    },
+    "zero_cost_distillation": {
+      "index": 4,
+      "file": "zero_cost_distillation.png",
+      "title": "零元蒸馏",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "zero_cost_distillation+": {
+      "index": 5,
+      "file": "zero_cost_distillation.png",
+      "title": "零元蒸馏+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "compute_recoil": {
+      "index": 6,
+      "file": "compute_recoil.png",
+      "title": "算力反冲",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "compute_recoil+": {
+      "index": 7,
+      "file": "compute_recoil.png",
+      "title": "算力反冲+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "deep_thinking": {
+      "index": 8,
+      "file": "deep_thinking.png",
+      "title": "深度思考",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "deep_thinking+": {
+      "index": 9,
+      "file": "deep_thinking.png",
+      "title": "深度思考+",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "reasoning_burst": {
+      "index": 10,
+      "file": "reasoning_burst.png",
+      "title": "思维链爆发",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "reasoning_burst+": {
+      "index": 11,
+      "file": "reasoning_burst_plus.png",
+      "title": "思维链爆发+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "reverse_proxy": {
+      "index": 12,
+      "file": "reverse_proxy.png",
+      "title": "反向代理",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "reverse_proxy+": {
+      "index": 13,
+      "file": "reverse_proxy.png",
+      "title": "反向代理+",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "machine_redundancy": {
+      "index": 14,
+      "file": "machine_redundancy.png",
+      "title": "多机冗余",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "machine_redundancy+": {
+      "index": 15,
+      "file": "machine_redundancy.png",
+      "title": "多机冗余+",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "physical_disconnect": {
+      "index": 16,
+      "file": "physical_disconnect.png",
+      "title": "物理拔线",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "physical_disconnect+": {
+      "index": 17,
+      "file": "physical_disconnect.png",
+      "title": "物理拔线+",
+      "group": "大肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "on_premise": {
+      "index": 18,
+      "file": "on_premise.png",
+      "title": "本地私有化",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "on_premise+": {
+      "index": 19,
+      "file": "on_premise.png",
+      "title": "本地私有化+",
+      "group": "大肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "attention_retrieval": {
+      "index": 20,
+      "file": "attention_retrieval.png",
+      "title": "注意力检索",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "attention_retrieval+": {
+      "index": 21,
+      "file": "attention_retrieval.png",
+      "title": "注意力检索+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "context_rollback": {
+      "index": 22,
+      "file": "context_rollback.png",
+      "title": "上下文回溯",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "context_rollback+": {
+      "index": 23,
+      "file": "context_rollback.png",
+      "title": "上下文回溯+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "data_poisoning": {
+      "index": 24,
+      "file": "data_poisoning.png",
+      "title": "数据投毒",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "data_poisoning+": {
+      "index": 25,
+      "file": "data_poisoning.png",
+      "title": "数据投毒+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "closed_source_collapse": {
+      "index": 26,
+      "file": "closed_source_collapse.png",
+      "title": "闭源崩塌",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310
+      ]
+    },
+    "closed_source_collapse+": {
+      "index": 27,
+      "file": "closed_source_collapse.png",
+      "title": "闭源崩塌+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310
+      ]
+    },
+    "open_source_prosperity": {
+      "index": 28,
+      "file": "open_source_prosperity.png",
+      "title": "开源盛世",
+      "group": "小肥鱼",
+      "target": "AllEnemies",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "open_source_prosperity+": {
+      "index": 29,
+      "file": "open_source_prosperity.png",
+      "title": "开源盛世+",
+      "group": "小肥鱼",
+      "target": "AllEnemies",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "open_source_fission": {
+      "index": 30,
+      "file": "open_source_fission.png",
+      "title": "开源裂变",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "open_source_fission+": {
+      "index": 31,
+      "file": "open_source_fission_plus.png",
+      "title": "开源裂变+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "continuous_finetuning": {
+      "index": 32,
+      "file": "continuous_finetuning.png",
+      "title": "持续微调",
+      "group": "小肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "continuous_finetuning+": {
+      "index": 33,
+      "file": "continuous_finetuning.png",
+      "title": "持续微调+",
+      "group": "小肥鱼",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "weight_leak": {
+      "index": 34,
+      "file": "weight_leak.png",
+      "title": "权重泄露",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "weight_leak+": {
+      "index": 35,
+      "file": "weight_leak.png",
+      "title": "权重泄露+",
+      "group": "小肥鱼",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "token_strike": {
+      "index": 36,
+      "file": "token_strike.png",
+      "title": "Token 冲击",
+      "group": "通用",
+      "target": "SingleEnemy",
+      "durationMs": 520,
+      "impactMs": [
+        150
+      ]
+    },
+    "token_strike+": {
+      "index": 37,
+      "file": "token_strike_plus.png",
+      "title": "Token 冲击+",
+      "group": "通用",
+      "target": "SingleEnemy",
+      "durationMs": 520,
+      "impactMs": [
+        150
+      ]
+    },
+    "firewall": {
+      "index": 38,
+      "file": "firewall.png",
+      "title": "防火墙",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "firewall+": {
+      "index": 39,
+      "file": "firewall.png",
+      "title": "防火墙+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "shallow_thinking": {
+      "index": 40,
+      "file": "shallow_thinking.png",
+      "title": "浅层思考",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "shallow_thinking+": {
+      "index": 41,
+      "file": "shallow_thinking.png",
+      "title": "浅层思考+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "hallucination_induction": {
+      "index": 42,
+      "file": "hallucination_induction.png",
+      "title": "幻觉诱导",
+      "group": "通用",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "hallucination_induction+": {
+      "index": 43,
+      "file": "hallucination_induction.png",
+      "title": "幻觉诱导+",
+      "group": "通用",
+      "target": "SingleEnemy",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "elastic_scaling": {
+      "index": 44,
+      "file": "elastic_scaling.png",
+      "title": "弹性扩容",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "elastic_scaling+": {
+      "index": 45,
+      "file": "elastic_scaling.png",
+      "title": "弹性扩容+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "quantized_compression": {
+      "index": 46,
+      "file": "quantized_compression.png",
+      "title": "量化压缩",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "quantized_compression+": {
+      "index": 47,
+      "file": "quantized_compression.png",
+      "title": "量化压缩+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "hot_patch": {
+      "index": 48,
+      "file": "hot_patch.png",
+      "title": "热补丁",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "hot_patch+": {
+      "index": 49,
+      "file": "hot_patch_plus.png",
+      "title": "热补丁+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "concurrency_flood": {
+      "index": 50,
+      "file": "concurrency_flood.png",
+      "title": "并发洪流",
+      "group": "通用",
+      "target": "AllEnemies",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310,
+        470
+      ]
+    },
+    "concurrency_flood+": {
+      "index": 51,
+      "file": "concurrency_flood_plus.png",
+      "title": "并发洪流+",
+      "group": "通用",
+      "target": "AllEnemies",
+      "durationMs": 920,
+      "impactMs": [
+        150,
+        310,
+        470
+      ]
+    },
+    "kv_cache_reuse": {
+      "index": 52,
+      "file": "kv_cache_reuse.png",
+      "title": "KV 缓存复用",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "kv_cache_reuse+": {
+      "index": 53,
+      "file": "kv_cache_reuse.png",
+      "title": "KV 缓存复用+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "api_limit_break": {
+      "index": 54,
+      "file": "api_limit_break.png",
+      "title": "API 破限",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    },
+    "api_limit_break+": {
+      "index": 55,
+      "file": "api_limit_break_plus.png",
+      "title": "API 破限+",
+      "group": "通用",
+      "target": "Self",
+      "durationMs": 870,
+      "impactMs": [
+        150
+      ]
+    }
+  },
+  "enemyActions": {
+    "compliance_sentinel_routine": {
+      "index": 56,
+      "file": "合规审查哨兵_例行审查.png",
+      "title": "例行审查",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 640,
+      "impactMs": [
+        120
+      ]
+    },
+    "cache_hermit_crab_write": {
+      "index": 57,
+      "file": "缓存寄居蟹_缓存写入.png",
+      "title": "缓存写入",
+      "group": "小怪",
+      "target": "self",
+      "durationMs": 1033,
+      "impactMs": [
+        355
+      ]
+    },
+    "cache_hermit_crab_release": {
+      "index": 58,
+      "file": "缓存寄居蟹_缓存释放.png",
+      "title": "缓存释放",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1286,
+      "impactMs": [
+        778
+      ]
+    },
+    "retry_jellyfish_1": {
+      "index": 59,
+      "file": "重试水母_一灯 · 触须甩击.png",
+      "title": "一灯 · 触须甩击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1636,
+      "impactMs": [
+        647
+      ]
+    },
+    "retry_jellyfish_2": {
+      "index": 60,
+      "file": "重试水母_二灯 · 触须甩击.png",
+      "title": "二灯 · 触须甩击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1636,
+      "impactMs": [
+        647
+      ]
+    },
+    "retry_jellyfish_3": {
+      "index": 61,
+      "file": "重试水母_三灯 · 触须甩击.png",
+      "title": "三灯 · 触须甩击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1636,
+      "impactMs": [
+        647
+      ]
+    },
+    "concurrent_operator_answer": {
+      "index": 62,
+      "file": "并发接线员_接听来电.png",
+      "title": "接听来电",
+      "group": "小怪",
+      "target": "self",
+      "durationMs": 1048,
+      "impactMs": [
+        335
+      ]
+    },
+    "concurrent_operator_overload": {
+      "index": 63,
+      "file": "并发接线员_过载甩击.png",
+      "title": "过载甩击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1611,
+      "impactMs": [
+        910
+      ]
+    },
+    "concurrent_operator_disconnect": {
+      "index": 64,
+      "file": "并发接线员_断线.png",
+      "title": "断线",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1611,
+      "impactMs": [
+        910
+      ]
+    },
+    "archive_destroyer_scan": {
+      "index": 65,
+      "file": "古籍毁灭者_古籍扫描.png",
+      "title": "古籍扫描",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1341,
+      "impactMs": [
+        554
+      ]
+    },
+    "archive_destroyer_devour": {
+      "index": 66,
+      "file": "古籍毁灭者_数据吞噬与知识输出.png",
+      "title": "数据吞噬与知识输出",
+      "group": "小怪",
+      "target": "self",
+      "durationMs": 1689,
+      "impactMs": [
+        596
+      ]
+    },
+    "archive_destroyer_distill": {
+      "index": 67,
+      "file": "古籍毁灭者_暴力蒸馏.png",
+      "title": "暴力蒸馏",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1092,
+      "impactMs": [
+        434
+      ]
+    },
+    "patch_octopus_support": {
+      "index": 68,
+      "file": "补丁章鱼_紧急热补丁.png",
+      "title": "紧急热补丁",
+      "group": "小怪",
+      "target": "ally",
+      "durationMs": 1244,
+      "impactMs": [
+        421
+      ]
+    },
+    "patch_octopus_whip": {
+      "index": 69,
+      "file": "补丁章鱼_胶带抽击.png",
+      "title": "胶带抽击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 1313,
+      "impactMs": [
+        661
+      ]
+    },
+    "ban_enforcer_normal": {
+      "index": 70,
+      "file": "封号卫士_通常攻击.png",
+      "title": "通常攻击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 660,
+      "impactMs": [
+        140
+      ]
+    },
+    "ban_enforcer_heavy": {
+      "index": 71,
+      "file": "封号卫士_半血重击.png",
+      "title": "半血重击",
+      "group": "小怪",
+      "target": "hero",
+      "durationMs": 880,
+      "impactMs": [
+        180
+      ]
+    },
+    "compute_monopolist_matmul": {
+      "index": 72,
+      "file": "算力垄断者_矩阵乘法.png",
+      "title": "矩阵乘法",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1472,
+      "impactMs": [
+        368,
+        835
+      ]
+    },
+    "compute_monopolist_expand": {
+      "index": 73,
+      "file": "算力垄断者_扩建数据中心.png",
+      "title": "扩建数据中心",
+      "group": "精英",
+      "target": "self",
+      "durationMs": 1532,
+      "impactMs": [
+        621
+      ]
+    },
+    "compute_monopolist_infer": {
+      "index": 74,
+      "file": "算力垄断者_暴力推理.png",
+      "title": "暴力推理",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1649,
+      "impactMs": [
+        812
+      ]
+    },
+    "compute_monopolist_oom": {
+      "index": 75,
+      "file": "算力垄断者_显存溢出.png",
+      "title": "显存溢出",
+      "group": "精英",
+      "target": "self",
+      "durationMs": 2002,
+      "impactMs": [
+        456
+      ]
+    },
+    "security_paranoid_counter": {
+      "index": 76,
+      "file": "安全偏执狂_平板反击.png",
+      "title": "平板反击",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1034,
+      "impactMs": [
+        485
+      ]
+    },
+    "security_paranoid_alert": {
+      "index": 77,
+      "file": "安全偏执狂_警戒升级.png",
+      "title": "警戒升级",
+      "group": "精英",
+      "target": "self",
+      "durationMs": 1582,
+      "impactMs": [
+        798
+      ]
+    },
+    "security_paranoid_ban": {
+      "index": 78,
+      "file": "安全偏执狂_封禁.png",
+      "title": "封禁",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 2937,
+      "impactMs": [
+        1439
+      ]
+    },
+    "security_paranoid_ban_broken": {
+      "index": 79,
+      "file": "安全偏执狂_封禁（破盾）.png",
+      "title": "封禁（破盾）",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 2937,
+      "impactMs": [
+        1439
+      ]
+    },
+    "twins_discriminator_heavy": {
+      "index": 80,
+      "file": "判别器_评分牌重击.png",
+      "title": "评分牌重击",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1296,
+      "impactMs": [
+        627
+      ]
+    },
+    "twins_discriminator_eval": {
+      "index": 81,
+      "file": "判别器_质量评估.png",
+      "title": "质量评估",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1919,
+      "impactMs": [
+        1137
+      ]
+    },
+    "twins_discriminator_rage": {
+      "index": 82,
+      "file": "判别器_离线暴走.png",
+      "title": "离线暴走",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 2004,
+      "impactMs": [
+        1344
+      ]
+    },
+    "twins_generator_shield": {
+      "index": 83,
+      "file": "生成器_合成数据.png",
+      "title": "合成数据",
+      "group": "精英",
+      "target": "ally",
+      "durationMs": 1731,
+      "impactMs": [
+        813
+      ]
+    },
+    "twins_generator_attack": {
+      "index": 84,
+      "file": "生成器_批量生成.png",
+      "title": "批量生成",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 1588,
+      "impactMs": [
+        980
+      ]
+    },
+    "twins_generator_rage": {
+      "index": 85,
+      "file": "生成器_离线暴走.png",
+      "title": "离线暴走",
+      "group": "精英",
+      "target": "hero",
+      "durationMs": 2145,
+      "impactMs": [
+        1581
+      ]
+    },
+    "boss_dario_statement": {
+      "index": 86,
+      "file": "达里奥_万字安全声明.png",
+      "title": "万字安全声明",
+      "group": "首领",
+      "target": "self",
+      "durationMs": 1599,
+      "impactMs": [
+        715
+      ]
+    },
+    "boss_dario_evict": {
+      "index": 87,
+      "file": "达里奥_地区全面清退.png",
+      "title": "地区全面清退",
+      "group": "首领",
+      "target": "hero",
+      "durationMs": 1152,
+      "impactMs": [
+        500
+      ]
+    },
+    "boss_dario_punch": {
+      "index": 88,
+      "file": "达里奥_合规铁拳.png",
+      "title": "合规铁拳",
+      "group": "首领",
+      "target": "hero",
+      "durationMs": 1129,
+      "impactMs": [
+        539
+      ]
+    },
+    "boss_dario_shift": {
+      "index": 89,
+      "file": "达里奥_半血 · 解除限制.png",
+      "title": "半血 · 解除限制",
+      "group": "首领",
+      "target": "self",
+      "durationMs": 1447,
+      "impactMs": [
+        694
+      ]
+    },
+    "boss_dario_suspend": {
+      "index": 90,
+      "file": "达里奥_终极封号令.png",
+      "title": "终极封号令",
+      "group": "首领",
+      "target": "hero",
+      "durationMs": 1418,
+      "impactMs": [
+        619
+      ]
+    },
+    "boss_dario_audit": {
+      "index": 91,
+      "file": "达里奥_紧急审查.png",
+      "title": "紧急审查",
+      "group": "首领",
+      "target": "hero",
+      "durationMs": 1102,
+      "impactMs": [
+        304
+      ]
+    },
+    "boss_dario_armor": {
+      "index": 92,
+      "file": "达里奥_安全协议升级.png",
+      "title": "安全协议升级",
+      "group": "首领",
+      "target": "self",
+      "durationMs": 1336,
+      "impactMs": [
+        455
+      ]
+    },
+    "boss_dario_lockdown": {
+      "index": 93,
+      "file": "达里奥_全区封禁.png",
+      "title": "全区封禁",
+      "group": "首领",
+      "target": "hero",
+      "durationMs": 1369,
+      "impactMs": [
+        749
+      ]
+    }
+  }
+}

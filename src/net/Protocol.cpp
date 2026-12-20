@@ -13,21 +13,30 @@ struct Writer {
     void bytes(const void* p, std::size_t n) {
         if (n) data.insert(data.end(), static_cast<const std::uint8_t*>(p), static_cast<const std::uint8_t*>(p) + n);
     }
-    template<std::integral T>void integer(T value){using U=std::make_unsigned_t<T>;U v=static_cast<U>(value);for(unsigned i=0;i<sizeof(T)*8;i+=8)data.push_back(static_cast<std::uint8_t>(v>>i));}
-    void boolean(bool v){integer<std::uint8_t>(v);}
-    template<typename E>void enumeration(E v)requires std::is_enum_v<E>{integer<std::underlying_type_t<E>>(static_cast<std::underlying_type_t<E>>(v));}
-    void text(std::string_view v){integer<std::uint32_t>(static_cast<std::uint32_t>(v.size()));bytes(v.data(),v.size());}
-    template<typename T>void optional(const std::optional<T>& v){boolean(v.has_value());if(v)write(*v);}
-    template<typename T>void list(const std::vector<T>& v){integer<std::uint32_t>(static_cast<std::uint32_t>(v.size()));for(const auto& x:v)write(x);}
-    template<typename...T>void variant(const std::variant<T...>& v){integer<std::uint8_t>(static_cast<std::uint8_t>(v.index()));std::visit([this](const auto& x){write(x);},v);}
+    template<std::integral T> void integer(T value) {
+        using U = std::make_unsigned_t<T>;
+        U v = static_cast<U>(value);
+        for (unsigned i = 0; i < sizeof(T) * 8; i += 8) data.push_back(static_cast<std::uint8_t>(v >> i));
+    }
+    void boolean(bool v) { integer<std::uint8_t>(v); }
+    template<typename E> void enumeration(E v) requires std::is_enum_v<E> {
+        integer<std::underlying_type_t<E>>(static_cast<std::underlying_type_t<E>>(v));
+    }
+    void text(std::string_view v) { integer<std::uint32_t>(static_cast<std::uint32_t>(v.size())); bytes(v.data(), v.size()); }
+    template<typename T> void optional(const std::optional<T>& v) { boolean(v.has_value()); if (v) write(*v); }
+    template<typename T> void list(const std::vector<T>& v) { integer<std::uint32_t>(static_cast<std::uint32_t>(v.size())); for (const auto& x : v) write(x); }
+    template<typename... T> void variant(const std::variant<T...>& v) {
+        integer<std::uint8_t>(static_cast<std::uint8_t>(v.index()));
+        std::visit([this](const auto& x) { write(x); }, v);
+    }
     void counts(const std::vector<std::size_t>& values) {
         integer(static_cast<std::uint32_t>(values.size()));
         for (const auto value : values) integer<std::uint64_t>(value);
     }
-    template<typename T>void write(const T& v);
+    template<typename T> void write(const T& v);
 };
 
-// All wire enums in v2 are contiguous. Require explicit endpoints at every call site.
+// All wire enums in v3 are contiguous. Require explicit endpoints at every call site.
 struct Reader {
     std::span<const std::uint8_t> data;
     std::size_t pos = 0;
@@ -88,24 +97,39 @@ struct Reader {
     template<typename T> T read();
 };
 
-using session::ActorId;using session::CardInstanceId;using session::GameSnapshot;using session::CardView;using session::EnemyView;using session::PlayerSetupView;using session::GameMode;using session::ConnectionState;using session::Request;using session::RequestContext;using session::Update;using session::SessionError;
+using session::ActorId;
+using session::CardInstanceId;
+using session::GameSnapshot;
+using session::CardView;
+using session::RelicView;
+using session::EnemyView;
+using session::PlayerSetupView;
+using session::GameMode;
+using session::ConnectionState;
+using session::Request;
+using session::RequestContext;
+using session::Update;
+using session::SessionError;
 
-template<>void Writer::write(const std::string& v){text(v);}
-template<>void Writer::write(const int& v){integer(v);}
-template<>void Writer::write(const unsigned int& v){integer(v);}
-template<>void Writer::write(const bool& v){boolean(v);}
-template<>void Writer::write(const std::vector<std::string>& v){list(v);}
-template<>void Writer::write(const session::EndTurn&){}
-template<>void Writer::write(const session::ContinueAfterBattle&){}
-template<>void Writer::write(const session::SkipReward&){}
+template<> void Writer::write(const std::string& v) { text(v); }
+template<> void Writer::write(const int& v) { integer(v); }
+template<> void Writer::write(const unsigned int& v) { integer(v); }
+template<> void Writer::write(const std::uint64_t& v) { integer(v); }
+template<> void Writer::write(const bool& v) { boolean(v); }
+template<> void Writer::write(const std::vector<std::string>& v) { list(v); }
+template<> void Writer::write(const session::EndTurn&) {}
+template<> void Writer::write(const session::ContinueAfterBattle&) {}
+template<> void Writer::write(const session::SkipReward&) {}
+template<> void Writer::write(const session::RestAtCampfire&) {}
+template<> void Writer::write(const session::LeaveStation&) {}
 
-template<>void Writer::write(const RequestContext& v) {
+template<> void Writer::write(const RequestContext& v) {
     integer(v.id);
     integer(v.sequence);
     text(v.scopeId);
     integer(v.playerId);
 }
-template<>void Writer::write(const PlayerSetupView& v) {
+template<> void Writer::write(const PlayerSetupView& v) {
     integer(v.id);
     text(v.name);
     enumeration(v.character);
@@ -114,8 +138,8 @@ template<>void Writer::write(const PlayerSetupView& v) {
     integer(v.drawPerTurn);
     list(v.deckIds);
 }
-template<>void Writer::write(const game::StatusEntry& v){enumeration(v.type);integer(v.stacks);}
-template<>void Writer::write(const game::BattleEvent& v) {
+template<> void Writer::write(const game::StatusEntry& v) { enumeration(v.type); integer(v.stacks); }
+template<> void Writer::write(const game::BattleEvent& v) {
     enumeration(v.type);
     integer(v.round);
     integer(v.sourceId);
@@ -133,9 +157,9 @@ template<>void Writer::write(const game::BattleEvent& v) {
     enumeration(v.error);
     text(v.detail);
 }
-template<>void Writer::write(const std::vector<game::StatusEntry>& v){list(v);}
-template<>void Writer::write(const session::CardTargetPreviewView& v){integer(v.targetId);text(v.description);}
-template<>void Writer::write(const CardView& v) {
+template<> void Writer::write(const std::vector<game::StatusEntry>& v) { list(v); }
+template<> void Writer::write(const session::CardTargetPreviewView& v) { integer(v.targetId); text(v.description); }
+template<> void Writer::write(const CardView& v) {
     integer(v.uid);
     integer(v.ownerId);
     text(v.definitionId);
@@ -151,13 +175,22 @@ template<>void Writer::write(const CardView& v) {
     text(v.artPath);
     list(v.targetPreviews);
 }
-template<>void Writer::write(const session::EnemyIntentView& v) {
+template<> void Writer::write(const RelicView& v) {
+    text(v.id);
+    text(v.name);
+    text(v.description);
+    text(v.iconPath);
+}
+template<> void Writer::write(const session::EnemyIntentView& v) {
     text(v.label);
     integer(v.damage);
     boolean(v.isAttack);
     integer(v.targetId);
+    integer(v.secondaryValue);
+    enumeration(v.kind);
+    text(v.actionKey);
 }
-template<>void Writer::write(const EnemyView& v) {
+template<> void Writer::write(const EnemyView& v) {
     integer(v.id);
     text(v.name);
     integer(v.hp);
@@ -165,14 +198,16 @@ template<>void Writer::write(const EnemyView& v) {
     integer(v.block);
     list(v.statuses);
     write(v.intent);
+    text(v.archetypeId);
+    integer(v.phase);
 }
-template<>void Writer::write(const session::SelectionView& v) {
+template<> void Writer::write(const session::SelectionView& v) {
     integer(v.playerId);
     enumeration(v.kind);
     enumeration(v.sourcePile);
     list(v.candidates);
 }
-template<>void Writer::write(const session::MapNodeView& v) {
+template<> void Writer::write(const session::MapNodeView& v) {
     integer(v.id);
     integer(v.row);
     integer(v.col);
@@ -183,8 +218,42 @@ template<>void Writer::write(const session::MapNodeView& v) {
     boolean(v.available);
     boolean(v.completed);
     boolean(v.inProgress);
+    integer(v.layer);
+    enumeration(v.merchant);
+    text(v.enemiesSummary);
+    text(v.rewardSummary);
+    boolean(v.missed);
 }
-template<>void Writer::write(const GameSnapshot& v) {
+template<> void Writer::write(const session::StationOfferView& v) {
+    text(v.offerId);
+    enumeration(v.kind);
+    enumeration(v.merchant);
+    text(v.targetId);
+    text(v.title);
+    text(v.description);
+    text(v.artPath);
+    integer(v.price);
+    integer(v.remainingStock);
+    boolean(v.canBuy);
+    text(v.unavailableReason);
+    counts(v.eligibleDeckIndices);
+}
+template<> void Writer::write(const session::StationView& v) {
+    integer(v.nodeId);
+    text(v.title);
+    boolean(v.isVault);
+    enumeration(v.primaryMerchant);
+    enumeration(v.campfireState);
+    integer(v.healAmount);
+    boolean(v.canRest);
+    text(v.restUnavailableReason);
+    list(v.freeRelicChoices);
+    list(v.offers);
+    text(v.lastFeedback);
+    text(v.lastMerchantClip);
+    enumeration(v.lastMerchantSpeaker);
+}
+template<> void Writer::write(const GameSnapshot& v) {
     integer(v.revision);
     enumeration(v.mode);
     enumeration(v.connection);
@@ -219,34 +288,55 @@ template<>void Writer::write(const GameSnapshot& v) {
     integer(v.seed);
     text(v.scopeId);
     text(v.heroName);
+    integer(v.gold);
+    integer(v.paidRelicsPurchased);
+    integer(v.newRelicsAcquired);
+    integer(v.lastRewardGold);
+    optional(v.lastRewardRelic);
+    list(v.relics);
+    optional(v.station);
+    list(v.visitedPath);
+    integer(v.battlesWon);
+    integer(v.elitesWon);
+    integer(v.goldEarnedTotal);
+    integer(v.goldSpentTotal);
+    enumeration(v.merchantPreset);
 }
-template<>void Writer::write(const Update& v) {
+template<> void Writer::write(const Update& v) {
     write(v.context);
     boolean(v.accepted);
     enumeration(v.error);
     text(v.message);
     write(v.snapshot);
 }
-template<>void Writer::write(const session::StartAdventure& v) {
+template<> void Writer::write(const session::StartAdventure& v) {
     enumeration(v.character);
     integer(v.seed);
     optional(v.customDeck);
+    enumeration(v.merchantPreset);
 }
-template<>void Writer::write(const session::StartBattle& v){write(v.player);integer(v.seed);}
-template<>void Writer::write(const session::StartCoopBattle& v){write(v.players[0]);write(v.players[1]);integer(v.seed);}
-template<>void Writer::write(const session::PlayCard& v){integer(v.cardUid);optional(v.targetId);}
-template<>void Writer::write(const session::SelectCard& v){integer(v.cardUid);}
-template<>void Writer::write(const session::EnterNode& v){integer(v.nodeId);}
-template<>void Writer::write(const session::SelectReward& v){integer<std::uint64_t>(v.choice);}
-template<>void Writer::write(const session::RestartAdventure& v){integer(v.seed);}
+template<> void Writer::write(const session::StartBattle& v) { write(v.player); integer(v.seed); }
+template<> void Writer::write(const session::StartCoopBattle& v) { write(v.players[0]); write(v.players[1]); integer(v.seed); }
+template<> void Writer::write(const session::PlayCard& v) { integer(v.cardUid); optional(v.targetId); }
+template<> void Writer::write(const session::SelectCard& v) { integer(v.cardUid); }
+template<> void Writer::write(const session::EnterNode& v) { integer(v.nodeId); }
+template<> void Writer::write(const session::SelectReward& v) { integer<std::uint64_t>(v.choice); }
+template<> void Writer::write(const session::RestartAdventure& v) { integer(v.seed); }
+template<> void Writer::write(const session::ClaimFreeRelic& v) { text(v.relicId); }
+template<> void Writer::write(const session::BuyOffer& v) {
+    text(v.offerId);
+    boolean(v.deckIndex.has_value());
+    if (v.deckIndex) integer<std::uint64_t>(*v.deckIndex);
+}
 
-template<>std::string Reader::read<std::string>(){return text();}
-template<>int Reader::read<int>(){return integer<int>();}
-template<>unsigned int Reader::read<unsigned int>(){return integer<unsigned int>();}
-template<>bool Reader::read<bool>(){return boolean();}
-template<>std::vector<std::string> Reader::read<std::vector<std::string>>(){return list<std::string>();}
+template<> std::string Reader::read<std::string>() { return text(); }
+template<> int Reader::read<int>() { return integer<int>(); }
+template<> unsigned int Reader::read<unsigned int>() { return integer<unsigned int>(); }
+template<> std::uint64_t Reader::read<std::uint64_t>() { return integer<std::uint64_t>(); }
+template<> bool Reader::read<bool>() { return boolean(); }
+template<> std::vector<std::string> Reader::read<std::vector<std::string>>() { return list<std::string>(); }
 
-template<>RequestContext Reader::read<RequestContext>() {
+template<> RequestContext Reader::read<RequestContext>() {
     RequestContext v;
     v.id = integer<std::uint64_t>();
     v.sequence = integer<std::uint64_t>();
@@ -254,7 +344,7 @@ template<>RequestContext Reader::read<RequestContext>() {
     v.playerId = integer<ActorId>();
     return v;
 }
-template<>PlayerSetupView Reader::read<PlayerSetupView>() {
+template<> PlayerSetupView Reader::read<PlayerSetupView>() {
     PlayerSetupView v;
     v.id = integer<ActorId>();
     v.name = text();
@@ -265,13 +355,13 @@ template<>PlayerSetupView Reader::read<PlayerSetupView>() {
     v.deckIds = list<std::string>();
     return v;
 }
-template<>game::StatusEntry Reader::read<game::StatusEntry>() {
+template<> game::StatusEntry Reader::read<game::StatusEntry>() {
     game::StatusEntry v;
     v.type = enumeration(game::StatusType::Poison, game::StatusType::BlockOnExhaust);
     v.stacks = integer<int>();
     return v;
 }
-template<>game::BattleEvent Reader::read<game::BattleEvent>() {
+template<> game::BattleEvent Reader::read<game::BattleEvent>() {
     game::BattleEvent v;
     v.type = enumeration(game::BattleEventType::BattleStarted, game::BattleEventType::CommandRejected);
     v.round = integer<int>();
@@ -291,9 +381,9 @@ template<>game::BattleEvent Reader::read<game::BattleEvent>() {
     v.detail = text();
     return v;
 }
-template<>std::vector<game::StatusEntry> Reader::read<std::vector<game::StatusEntry>>(){return list<game::StatusEntry>();}
-template<>session::CardTargetPreviewView Reader::read<session::CardTargetPreviewView>(){return {integer<ActorId>(),text()};}
-template<>CardView Reader::read<CardView>() {
+template<> std::vector<game::StatusEntry> Reader::read<std::vector<game::StatusEntry>>() { return list<game::StatusEntry>(); }
+template<> session::CardTargetPreviewView Reader::read<session::CardTargetPreviewView>() { return {integer<ActorId>(), text()}; }
+template<> CardView Reader::read<CardView>() {
     CardView v;
     v.uid = integer<CardInstanceId>();
     v.ownerId = integer<ActorId>();
@@ -311,15 +401,26 @@ template<>CardView Reader::read<CardView>() {
     v.targetPreviews = list<session::CardTargetPreviewView>();
     return v;
 }
-template<>session::EnemyIntentView Reader::read<session::EnemyIntentView>() {
+template<> RelicView Reader::read<RelicView>() {
+    RelicView v;
+    v.id = text();
+    v.name = text();
+    v.description = text();
+    v.iconPath = text();
+    return v;
+}
+template<> session::EnemyIntentView Reader::read<session::EnemyIntentView>() {
     session::EnemyIntentView v;
     v.label = text();
     v.damage = integer<int>();
     v.isAttack = boolean();
     v.targetId = integer<ActorId>();
+    v.secondaryValue = integer<int>();
+    v.kind = enumeration(game::EnemyIntentKind::Attack, game::EnemyIntentKind::Rage);
+    v.actionKey = text();
     return v;
 }
-template<>EnemyView Reader::read<EnemyView>() {
+template<> EnemyView Reader::read<EnemyView>() {
     EnemyView v;
     v.id = integer<ActorId>();
     v.name = text();
@@ -328,9 +429,11 @@ template<>EnemyView Reader::read<EnemyView>() {
     v.block = integer<int>();
     v.statuses = list<game::StatusEntry>();
     v.intent = read<session::EnemyIntentView>();
+    v.archetypeId = text();
+    v.phase = integer<int>();
     return v;
 }
-template<>session::SelectionView Reader::read<session::SelectionView>() {
+template<> session::SelectionView Reader::read<session::SelectionView>() {
     session::SelectionView v;
     v.playerId = integer<ActorId>();
     v.kind = enumeration(game::SelectionKind::ExhaustHand, game::SelectionKind::RecoverDiscard);
@@ -338,7 +441,7 @@ template<>session::SelectionView Reader::read<session::SelectionView>() {
     v.candidates = list<CardView>();
     return v;
 }
-template<>session::MapNodeView Reader::read<session::MapNodeView>() {
+template<> session::MapNodeView Reader::read<session::MapNodeView>() {
     session::MapNodeView v;
     v.id = integer<int>();
     v.row = integer<int>();
@@ -350,9 +453,47 @@ template<>session::MapNodeView Reader::read<session::MapNodeView>() {
     v.available = boolean();
     v.completed = boolean();
     v.inProgress = boolean();
+    v.layer = integer<int>();
+    v.merchant = enumeration(game::MerchantId::None, game::MerchantId::BothVault);
+    v.enemiesSummary = text();
+    v.rewardSummary = text();
+    v.missed = boolean();
     return v;
 }
-template<>GameSnapshot Reader::read<GameSnapshot>() {
+template<> session::StationOfferView Reader::read<session::StationOfferView>() {
+    session::StationOfferView v;
+    v.offerId = text();
+    v.kind = enumeration(game::OfferKind::Card, game::OfferKind::UpgradeCard);
+    v.merchant = enumeration(game::MerchantId::None, game::MerchantId::BothVault);
+    v.targetId = text();
+    v.title = text();
+    v.description = text();
+    v.artPath = text();
+    v.price = integer<int>();
+    v.remainingStock = integer<int>();
+    v.canBuy = boolean();
+    v.unavailableReason = text();
+    v.eligibleDeckIndices = counts();
+    return v;
+}
+template<> session::StationView Reader::read<session::StationView>() {
+    session::StationView v;
+    v.nodeId = integer<int>();
+    v.title = text();
+    v.isVault = boolean();
+    v.primaryMerchant = enumeration(game::MerchantId::None, game::MerchantId::BothVault);
+    v.campfireState = enumeration(game::CampfireState::Undecided, game::CampfireState::Rested);
+    v.healAmount = integer<int>();
+    v.canRest = boolean();
+    v.restUnavailableReason = text();
+    v.freeRelicChoices = list<RelicView>();
+    v.offers = list<session::StationOfferView>();
+    v.lastFeedback = text();
+    v.lastMerchantClip = text();
+    v.lastMerchantSpeaker = enumeration(game::MerchantId::None, game::MerchantId::BothVault);
+    return v;
+}
+template<> GameSnapshot Reader::read<GameSnapshot>() {
     GameSnapshot v;
     v.revision = integer<std::uint64_t>();
     v.mode = enumeration(GameMode::SoloAdventure, GameMode::StandaloneBattle);
@@ -388,6 +529,19 @@ template<>GameSnapshot Reader::read<GameSnapshot>() {
     v.seed = integer<std::uint64_t>();
     v.scopeId = text();
     v.heroName = text();
+    v.gold = integer<int>();
+    v.paidRelicsPurchased = integer<int>();
+    v.newRelicsAcquired = integer<int>();
+    v.lastRewardGold = integer<int>();
+    v.lastRewardRelic = optional<RelicView>();
+    v.relics = list<RelicView>();
+    v.station = optional<session::StationView>();
+    v.visitedPath = list<int>();
+    v.battlesWon = integer<int>();
+    v.elitesWon = integer<int>();
+    v.goldEarnedTotal = integer<int>();
+    v.goldSpentTotal = integer<int>();
+    v.merchantPreset = enumeration(game::MerchantPreset::DefaultDoubaoCenter, game::MerchantPreset::LegacyV7RandomCenter);
 
     const auto n = v.battlePlayers.size();
     if (v.hp.size() != n || v.maxHp.size() != n || v.playerBlocks.size() != n || v.playerStatuses.size() != n
@@ -396,36 +550,59 @@ template<>GameSnapshot Reader::read<GameSnapshot>() {
         ok = false;
     return v;
 }
-template<>Update Reader::read<Update>() {
+template<> Update Reader::read<Update>() {
     Update v;
     v.context = read<RequestContext>();
     v.accepted = boolean();
-    v.error = enumeration(SessionError::None, SessionError::BattleNotActive);
+    v.error = enumeration(SessionError::None, SessionError::StationActionRejected);
     v.message = text();
     v.snapshot = read<GameSnapshot>();
     return v;
 }
 
-Request readRequest(Reader& r){const auto index=r.integer<std::uint8_t>();Request result;bool matched=true;
-    switch(index){case 0:{session::StartAdventure v;v.character=r.enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);v.seed=r.integer<std::uint64_t>();v.customDeck=r.optional<std::vector<std::string>>();result=v;break;}
-    case 1:{session::StartBattle v;v.player=r.read<PlayerSetupView>();v.seed=r.integer<std::uint64_t>();result=v;break;}
-    case 2:{session::StartCoopBattle v;v.players[0]=r.read<PlayerSetupView>();v.players[1]=r.read<PlayerSetupView>();v.seed=r.integer<std::uint64_t>();result=v;break;}
-    case 3:{session::PlayCard v;v.cardUid=r.integer<CardInstanceId>();v.targetId=r.optional<ActorId>();result=v;break;}
-    case 4:result=session::EndTurn{};break;
-    case 5:{session::SelectCard v;v.cardUid=r.integer<CardInstanceId>();result=v;break;}
-    case 6:{session::EnterNode v;v.nodeId=r.integer<int>();result=v;break;}
-    case 7:result=session::ContinueAfterBattle{};break;
-    case 8:{session::SelectReward v;v.choice=r.sizeValue();result=v;break;}
-    case 9:result=session::SkipReward{};break;
-    case 10:{session::RestartAdventure v;v.seed=r.integer<std::uint64_t>();result=v;break;}
-    default:matched=false;}
+Request readRequest(Reader& r) {
+    const auto index = r.integer<std::uint8_t>();
+    Request result;
+    bool matched = true;
+    switch (index) {
+    case 0: {
+        session::StartAdventure v;
+        v.character = r.enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);
+        v.seed = r.integer<std::uint64_t>();
+        v.customDeck = r.optional<std::vector<std::string>>();
+        v.merchantPreset = r.enumeration(game::MerchantPreset::DefaultDoubaoCenter, game::MerchantPreset::LegacyV7RandomCenter);
+        result = v;
+        break;
+    }
+    case 1: { session::StartBattle v; v.player = r.read<PlayerSetupView>(); v.seed = r.integer<std::uint64_t>(); result = v; break; }
+    case 2: { session::StartCoopBattle v; v.players[0] = r.read<PlayerSetupView>(); v.players[1] = r.read<PlayerSetupView>(); v.seed = r.integer<std::uint64_t>(); result = v; break; }
+    case 3: { session::PlayCard v; v.cardUid = r.integer<CardInstanceId>(); v.targetId = r.optional<ActorId>(); result = v; break; }
+    case 4: result = session::EndTurn{}; break;
+    case 5: { session::SelectCard v; v.cardUid = r.integer<CardInstanceId>(); result = v; break; }
+    case 6: { session::EnterNode v; v.nodeId = r.integer<int>(); result = v; break; }
+    case 7: result = session::ContinueAfterBattle{}; break;
+    case 8: { session::SelectReward v; v.choice = r.sizeValue(); result = v; break; }
+    case 9: result = session::SkipReward{}; break;
+    case 10: { session::RestartAdventure v; v.seed = r.integer<std::uint64_t>(); result = v; break; }
+    case 11: { session::ClaimFreeRelic v; v.relicId = r.text(); result = v; break; }
+    case 12: {
+        session::BuyOffer v;
+        v.offerId = r.text();
+        if (r.boolean()) v.deckIndex = r.sizeValue();
+        result = v;
+        break;
+    }
+    case 13: result = session::RestAtCampfire{}; break;
+    case 14: result = session::LeaveStation{}; break;
+    default: matched = false;
+    }
     if (!matched) r.ok = false;
     return result;
 }
 
 } // namespace
 
-std::vector<std::uint8_t> MessageCodec::encode(const WireMessage& message){
+std::vector<std::uint8_t> MessageCodec::encode(const WireMessage& message) {
     Writer w;
     w.integer(protocolVersion);
     w.enumeration(message.kind);

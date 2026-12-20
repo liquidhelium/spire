@@ -1,3 +1,5 @@
+#include "scenes/BattleMotionPlan.hpp"
+#include <cmath>
 #include "spire/session/LocalGameSession.hpp"
 #include "spire/net/RemoteGameSession.hpp"
 
@@ -34,7 +36,7 @@ public:
 
 void localAdventureUsesSessionCommands(){
     session::LocalGameSession session;
-    session.submit({1,1,"",1},session::StartAdventure{});
+    session.submit({1,1,"",1},session::StartAdventure{game::CharacterId::SmallFatFish});
     auto updates=session.drainUpdates();requireSession(updates.size()==1&&updates[0].accepted,"adventure start rejected");
     const auto nodes=session.snapshot().mapNodes;
     requireSession(!nodes.empty(),"map missing");
@@ -44,6 +46,7 @@ void localAdventureUsesSessionCommands(){
     auto snapshot=session.snapshot();
     requireSession(snapshot.phase==game::RunPhase::InBattle,"node did not start battle");
     requireSession(!snapshot.hand.empty()&&!snapshot.enemies.empty(),"battle view missing");
+    requireSession(snapshot.battlePlayers.at(0).character==game::CharacterId::SmallFatFish,"adventure character missing");
     const auto& card = snapshot.hand.front();
     const auto target = card.target == game::TargetType::SingleEnemy ? std::optional{snapshot.enemies.front().id} : std::nullopt;
     session.submit({3,3,snapshot.scopeId,1},session::PlayCard{card.uid,target});
@@ -54,11 +57,120 @@ void coopSnapshotContainsBothHands(){
     session::LocalGameSession session;
     std::array<session::PlayerSetupView,2> players;
     players[0].id=1;players[0].deckIds=game::starterDeck(game::CharacterId::BigFatFish);
-    players[1].id=2;players[1].deckIds=game::starterDeck(game::CharacterId::SmallFatFish);
+    players[1].id=2;players[1].character=game::CharacterId::SmallFatFish;players[1].deckIds=game::starterDeck(game::CharacterId::SmallFatFish);
     session.submit({1,1,"",1},session::StartCoopBattle{players,7});
     const auto snapshot=session.snapshot();
     requireSession(std::count_if(snapshot.hand.begin(),snapshot.hand.end(),[](const auto& c){return c.ownerId==1;})==5,"P1 hand missing");
     requireSession(std::count_if(snapshot.hand.begin(),snapshot.hand.end(),[](const auto& c){return c.ownerId==2;})==5,"P2 hand missing");
+}
+
+void coopSnapshotAllowsSameCharacter(){
+    session::LocalGameSession session;
+    std::array<session::PlayerSetupView,2> players;
+    for(std::size_t i=0;i<players.size();++i){
+        players[i].id=static_cast<game::ActorId>(i+1);
+        players[i].character=game::CharacterId::SmallFatFish;
+        players[i].deckIds=game::starterDeck(players[i].character);
+    }
+    session.submit({1,1,"",1},session::StartCoopBattle{players,8});
+    const auto snapshot=session.snapshot();
+    requireSession(snapshot.battlePlayers.size()==2
+        &&snapshot.battlePlayers[0].character==game::CharacterId::SmallFatFish
+        &&snapshot.battlePlayers[1].character==game::CharacterId::SmallFatFish,"duplicate coop character missing");
+}
+
+bool nearMotionDelay(float actual,float expected){
+    return std::abs(actual-expected)<0.001f;
+}
+
+game::BattleEvent motionEvent(game::BattleEventType type){
+    game::BattleEvent event;event.type=type;return event;
+}
+
+void battleMotionPlanUsesOnlyNewPlayedCards(){
+    session::GameSnapshot before;
+    before.battlePlayers.push_back({.id=1});
+    before.hand.push_back({.uid=10,.ownerId=1,.definitionId="token_strike",.type=game::CardType::Attack});
+    before.hand.push_back({.uid=11,.ownerId=1,.definitionId="firewall+",.type=game::CardType::Skill});
+    before.hand.push_back({.uid=12,.ownerId=1,.definitionId="shallow_thinking",.type=game::CardType::Skill});
+    auto old=motionEvent(game::BattleEventType::CardPlayed);old.sourceId=1;old.cardUid=10;
+    before.events.push_back(old);
+
+    auto after=before;
+    auto addPlayed=[&](game::CardInstanceId uid){
+        auto event=motionEvent(game::BattleEventType::CardPlayed);event.sourceId=1;event.cardUid=uid;
+        after.events.push_back(event);
+    };
+    addPlayed(10);addPlayed(11);addPlayed(12);
+
+    before.eventEnd=before.events.size();
+    after.eventEnd=after.events.size();
+    const auto plan=battleui::motionPlan(before,after);
+    requireSession(plan.size()==3,"motion plan included old card events");
+    after.eventBegin=before.eventEnd;
+    after.events.erase(after.events.begin(),after.events.begin()+static_cast<std::ptrdiff_t>(after.eventBegin));
+    requireSession(battleui::motionPlan(before,after).size()==3,"delta omitted new card events");
+    requireSession(battleui::motionPlan(after,after).empty(),"delta replayed old card events");
+    requireSession(plan[0].id==1&&plan[0].pose==battleui::Pose::Attack&&nearMotionDelay(plan[0].delay,0.0f),"attack card pose missing");
+    requireSession(plan[1].id==1&&plan[1].pose==battleui::Pose::Guard&&nearMotionDelay(plan[1].delay,0.34f),"firewall pose missing");
+    requireSession(plan[2].id==1&&plan[2].pose==battleui::Pose::Skill&&nearMotionDelay(plan[2].delay,0.68f),"skill card pose missing");
+}
+
+void battleMotionPlanSpacesEnemiesAndPreservesMultiHits(){
+    session::GameSnapshot before;
+    before.battlePlayers.push_back({.id=1});
+    auto after=before;
+
+    auto enemyActed=[&](game::ActorId id){
+        auto event=motionEvent(game::BattleEventType::EnemyActed);event.sourceId=id;event.flag=true;
+        after.events.push_back(event);
+    };
+    auto damage=[&](game::ActorId source,game::ActorId target,int value,int blocked,int hpLost){
+        auto event=motionEvent(game::BattleEventType::DamageDealt);
+        event.sourceId=source;event.targetId=target;event.value=value;
+        event.secondaryValue=blocked;event.tertiaryValue=hpLost;
+        after.events.push_back(event);
+    };
+    enemyActed(2);damage(2,1,10,0,4);
+    enemyActed(3);damage(3,1,7,7,0);damage(3,1,5,0,5);
+
+    before.eventEnd=before.events.size();
+    after.eventEnd=after.events.size();
+    const auto plan=battleui::motionPlan(before,after);
+    requireSession(plan.size()==5,"enemy motion cue count mismatch");
+    requireSession(plan[0].id==2&&plan[0].pose==battleui::Pose::Attack&&nearMotionDelay(plan[0].delay,0.0f),"first enemy action missing");
+    requireSession(plan[1].id==1&&plan[1].pose==battleui::Pose::Hurt&&nearMotionDelay(plan[1].delay,0.15f),"enemy damage did not hurt player");
+    requireSession(plan[2].id==3&&plan[2].pose==battleui::Pose::Attack&&nearMotionDelay(plan[2].delay,0.36f),"enemy actions are not spaced");
+    requireSession(plan[3].id==1&&plan[3].pose==battleui::Pose::Guard&&nearMotionDelay(plan[3].delay,0.51f),"fully blocked player did not guard");
+    requireSession(plan[4].id==1&&plan[4].pose==battleui::Pose::Hurt&&nearMotionDelay(plan[4].delay,0.85f),"multi-hit hurt was compressed");
+}
+
+void battleMotionPlanChainsDefeatsWithoutReplay(){
+    session::GameSnapshot before;
+    before.battlePlayers.push_back({.id=1});
+    auto after=before;
+
+    auto event=[&](game::BattleEventType type){
+        auto result=motionEvent(type);after.events.push_back(result);return &after.events.back();
+    };
+    auto acted=event(game::BattleEventType::EnemyActed);acted->sourceId=2;acted->flag=true;
+    auto hit=event(game::BattleEventType::DamageDealt);
+    hit->sourceId=2;hit->targetId=1;hit->value=5;hit->tertiaryValue=5;
+    auto died=event(game::BattleEventType::ActorDied);died->targetId=1;
+    event(game::BattleEventType::StatusTriggered);
+    auto blast=event(game::BattleEventType::DamageDealt);
+    blast->sourceId=1;blast->targetId=2;blast->value=10;blast->tertiaryValue=10;
+    auto chainedDeath=event(game::BattleEventType::ActorDied);chainedDeath->targetId=2;
+    auto duplicateDeath=event(game::BattleEventType::ActorDied);duplicateDeath->targetId=2;
+
+    before.eventEnd=before.events.size();
+    after.eventEnd=after.events.size();
+    const auto plan=battleui::motionPlan(before,after);
+    requireSession(plan.size()==5,"death chain cue count mismatch");
+    requireSession(plan[1].id==1&&plan[1].pose==battleui::Pose::Hurt&&nearMotionDelay(plan[1].delay,0.15f),"killing hit did not hurt first");
+    requireSession(plan[2].id==1&&plan[2].pose==battleui::Pose::Defeat&&nearMotionDelay(plan[2].delay,0.40f),"player defeat did not follow hurt");
+    requireSession(plan[3].id==2&&plan[3].pose==battleui::Pose::Hurt&&nearMotionDelay(plan[3].delay,0.40f),"chain damage cue missing");
+    requireSession(plan[4].id==2&&plan[4].pose==battleui::Pose::Defeat&&nearMotionDelay(plan[4].delay,0.65f),"chain defeat did not follow hurt");
 }
 
 session::GameSnapshot command(session::LocalGameSession& local, session::Request request,
@@ -427,10 +539,10 @@ void boundedReceipts() {
 void protocolEnvelope() {
     net::WireMessage hello{.kind=net::MessageKind::Hello, .hello="你好"};
     auto bytes = net::MessageCodec::encode(hello);
-    requireSession(bytes.at(0) == 2 && net::MessageCodec::decode(bytes).has_value(), "valid v2 hello rejected");
-    bytes[0] = 1;
+    requireSession(bytes.at(0) == net::protocolVersion && net::MessageCodec::decode(bytes).has_value(), "valid v3 hello rejected");
+    bytes[0] = 2;
     requireSession(!net::MessageCodec::decode(bytes), "old version accepted");
-    bytes[0] = 2; bytes[4] = 255;
+    bytes[0] = static_cast<std::uint8_t>(net::protocolVersion); bytes[4] = 255;
     requireSession(!net::MessageCodec::decode(bytes), "invalid message kind");
     bytes = net::MessageCodec::encode(hello);
     bytes.back() = 2;
@@ -458,8 +570,8 @@ void protocolEnvelope() {
 void protocolListBounds() {
     auto bytes = requestBytes({}, session::StartAdventure{game::CharacterId::BigFatFish, 1, std::vector<std::string>{"x"}});
     requireSession(net::MessageCodec::decode(bytes).has_value(), "valid list rejected");
-    // The trailing fields are count, one length-prefixed byte, and hasUpdate.
-    const auto count = bytes.size() - 10;
+    // The trailing fields are count(4), len(4)+'x'(1), merchantPreset(4), and hasUpdate(1).
+    const auto count = bytes.size() - 14;
     auto truncated = bytes;
     truncated.resize(count + 2);
     requireSession(!net::MessageCodec::decode(truncated), "truncated count accepted");
@@ -554,6 +666,10 @@ int runSessionTests(int& registered) {
     struct Test { const char* name; void(*run)(); };
     const Test tests[]{
         {"localAdventureUsesSessionCommands", localAdventureUsesSessionCommands},
+        {"coopSnapshotAllowsSameCharacter", coopSnapshotAllowsSameCharacter},
+        {"battleMotionPlanUsesOnlyNewPlayedCards", battleMotionPlanUsesOnlyNewPlayedCards},
+        {"battleMotionPlanSpacesEnemiesAndPreservesMultiHits", battleMotionPlanSpacesEnemiesAndPreservesMultiHits},
+        {"battleMotionPlanChainsDefeatsWithoutReplay", battleMotionPlanChainsDefeatsWithoutReplay},
         {"coopSnapshotContainsBothHands", coopSnapshotContainsBothHands},
         {"dynamicBattleViews", dynamicBattleViews},
         {"weakAndLivingTargets", weakAndLivingTargets},

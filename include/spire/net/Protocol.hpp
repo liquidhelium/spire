@@ -11,7 +11,7 @@
 
 namespace spire::net {
 
-inline constexpr std::uint32_t protocolVersion = 2;
+inline constexpr std::uint32_t protocolVersion = 3;
 inline constexpr std::uint32_t maxMessageBytes = 1u << 20;
 enum class MessageKind : std::uint8_t { Request = 1, Update = 2, Hello = 3 };
 

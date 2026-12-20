@@ -1,0 +1,380 @@
+{
+  "atlas": {
+    "24": {
+      "file": "atlas/24.png",
+      "cell": 28,
+      "padding": 2
+    },
+    "32": {
+      "file": "atlas/32.png",
+      "cell": 36,
+      "padding": 2
+    },
+    "64": {
+      "file": "atlas/64.png",
+      "cell": 68,
+      "padding": 2
+    },
+    "128": {
+      "file": "atlas/128.png",
+      "cell": 132,
+      "padding": 2
+    }
+  },
+  "icons": [
+    {
+      "key": "01-intents/attack",
+      "name": "普通攻击",
+      "category": "怪物意图",
+      "color": "#ff4e57",
+      "column": 0,
+      "row": 0
+    },
+    {
+      "key": "01-intents/heavy",
+      "name": "重击",
+      "category": "怪物意图",
+      "color": "#ff8649",
+      "column": 1,
+      "row": 0
+    },
+    {
+      "key": "01-intents/multi",
+      "name": "多段攻击",
+      "category": "怪物意图",
+      "color": "#ff4e57",
+      "column": 2,
+      "row": 0
+    },
+    {
+      "key": "01-intents/defend",
+      "name": "防御",
+      "category": "怪物意图",
+      "color": "#53f6ff",
+      "column": 3,
+      "row": 0
+    },
+    {
+      "key": "01-intents/strike_guard",
+      "name": "攻击加防御",
+      "category": "怪物意图",
+      "color": "#ff8649",
+      "column": 4,
+      "row": 0
+    },
+    {
+      "key": "01-intents/buff",
+      "name": "增益",
+      "category": "怪物意图",
+      "color": "#60ffbc",
+      "column": 5,
+      "row": 0
+    },
+    {
+      "key": "01-intents/debuff",
+      "name": "减益",
+      "category": "怪物意图",
+      "color": "#c37a78",
+      "column": 6,
+      "row": 0
+    },
+    {
+      "key": "01-intents/charge",
+      "name": "蓄力",
+      "category": "怪物意图",
+      "color": "#ffbe42",
+      "column": 7,
+      "row": 0
+    },
+    {
+      "key": "01-intents/summon",
+      "name": "召唤",
+      "category": "怪物意图",
+      "color": "#c585ff",
+      "column": 0,
+      "row": 1
+    },
+    {
+      "key": "01-intents/stun",
+      "name": "眩晕",
+      "category": "怪物意图",
+      "color": "#ffbe42",
+      "column": 1,
+      "row": 1
+    },
+    {
+      "key": "01-intents/unknown",
+      "name": "未知",
+      "category": "怪物意图",
+      "color": "#afc2d3",
+      "column": 2,
+      "row": 1
+    },
+    {
+      "key": "01-intents/rage",
+      "name": "狂暴",
+      "category": "怪物意图",
+      "color": "#ff4e57",
+      "column": 3,
+      "row": 1
+    },
+    {
+      "key": "02-status/Vulnerable",
+      "name": "易伤",
+      "category": "状态",
+      "color": "#c37a78",
+      "polarity": "negative",
+      "column": 4,
+      "row": 1
+    },
+    {
+      "key": "02-status/Weak",
+      "name": "虚弱",
+      "category": "状态",
+      "color": "#ba8798",
+      "polarity": "negative",
+      "column": 5,
+      "row": 1
+    },
+    {
+      "key": "02-status/Poison",
+      "name": "幻觉",
+      "category": "状态",
+      "color": "#9987ba",
+      "polarity": "negative",
+      "column": 6,
+      "row": 1
+    },
+    {
+      "key": "02-status/Strength",
+      "name": "算力",
+      "category": "状态",
+      "color": "#ffbe42",
+      "polarity": "positive",
+      "column": 7,
+      "row": 1
+    },
+    {
+      "key": "02-status/ThornsThisTurn",
+      "name": "反伤",
+      "category": "状态",
+      "color": "#ff8649",
+      "polarity": "positive",
+      "column": 0,
+      "row": 2
+    },
+    {
+      "key": "02-status/RetainBlock",
+      "name": "护盾保留",
+      "category": "状态",
+      "color": "#5cafff",
+      "polarity": "positive",
+      "column": 1,
+      "row": 2
+    },
+    {
+      "key": "02-status/StrengthPerTurn",
+      "name": "持续算力",
+      "category": "状态",
+      "color": "#ffbe42",
+      "polarity": "positive",
+      "column": 2,
+      "row": 2
+    },
+    {
+      "key": "02-status/PoisonAllEnemiesPerTurn",
+      "name": "持续微调",
+      "category": "状态",
+      "color": "#c585ff",
+      "polarity": "positive",
+      "column": 3,
+      "row": 2
+    },
+    {
+      "key": "02-status/WeightLeak",
+      "name": "权重泄露",
+      "category": "状态",
+      "color": "#ae7da2",
+      "polarity": "negative",
+      "column": 4,
+      "row": 2
+    },
+    {
+      "key": "02-status/BlockOnExhaust",
+      "name": "量化增盾",
+      "category": "状态",
+      "color": "#53f6ff",
+      "polarity": "positive",
+      "column": 5,
+      "row": 2
+    },
+    {
+      "key": "03-resources/hp",
+      "name": "生命",
+      "category": "战斗资源",
+      "color": "#ff4e57",
+      "column": 6,
+      "row": 2
+    },
+    {
+      "key": "03-resources/block",
+      "name": "护盾",
+      "category": "战斗资源",
+      "color": "#53f6ff",
+      "column": 7,
+      "row": 2
+    },
+    {
+      "key": "03-resources/energy",
+      "name": "能量",
+      "category": "战斗资源",
+      "color": "#53f6ff",
+      "column": 0,
+      "row": 3
+    },
+    {
+      "key": "03-resources/gold",
+      "name": "金币",
+      "category": "战斗资源",
+      "color": "#ffbe42",
+      "column": 1,
+      "row": 3
+    },
+    {
+      "key": "03-resources/compute",
+      "name": "算力",
+      "category": "战斗资源",
+      "color": "#ffbe42",
+      "column": 2,
+      "row": 3
+    },
+    {
+      "key": "04-piles/draw",
+      "name": "抽牌堆",
+      "category": "卡牌区域",
+      "color": "#53f6ff",
+      "column": 3,
+      "row": 3
+    },
+    {
+      "key": "04-piles/discard",
+      "name": "弃牌堆",
+      "category": "卡牌区域",
+      "color": "#ff8649",
+      "column": 4,
+      "row": 3
+    },
+    {
+      "key": "04-piles/exhaust",
+      "name": "量化堆",
+      "category": "卡牌区域",
+      "color": "#c585ff",
+      "column": 5,
+      "row": 3
+    },
+    {
+      "key": "04-piles/deck",
+      "name": "牌库",
+      "category": "卡牌区域",
+      "color": "#5cafff",
+      "column": 6,
+      "row": 3
+    },
+    {
+      "key": "05-types/attack",
+      "name": "攻击牌",
+      "category": "卡牌类型",
+      "color": "#ff4e57",
+      "column": 7,
+      "row": 3
+    },
+    {
+      "key": "05-types/skill",
+      "name": "技能牌",
+      "category": "卡牌类型",
+      "color": "#53f6ff",
+      "column": 0,
+      "row": 4
+    },
+    {
+      "key": "05-types/power",
+      "name": "能力牌",
+      "category": "卡牌类型",
+      "color": "#ffbe42",
+      "column": 1,
+      "row": 4
+    },
+    {
+      "key": "05-types/status",
+      "name": "状态牌",
+      "category": "卡牌类型",
+      "color": "#c585ff",
+      "column": 2,
+      "row": 4
+    },
+    {
+      "key": "06-controls/settings",
+      "name": "设置",
+      "category": "游戏功能",
+      "color": "#53f6ff",
+      "column": 3,
+      "row": 4
+    },
+    {
+      "key": "06-controls/pause",
+      "name": "暂停",
+      "category": "游戏功能",
+      "color": "#53f6ff",
+      "column": 4,
+      "row": 4
+    },
+    {
+      "key": "06-controls/map",
+      "name": "地图",
+      "category": "游戏功能",
+      "color": "#53f6ff",
+      "column": 5,
+      "row": 4
+    },
+    {
+      "key": "06-controls/back",
+      "name": "返回",
+      "category": "游戏功能",
+      "color": "#53f6ff",
+      "column": 6,
+      "row": 4
+    },
+    {
+      "key": "06-controls/close",
+      "name": "关闭",
+      "category": "游戏功能",
+      "color": "#ff4e57",
+      "column": 7,
+      "row": 4
+    },
+    {
+      "key": "06-controls/confirm",
+      "name": "确认",
+      "category": "游戏功能",
+      "color": "#60ffbc",
+      "column": 0,
+      "row": 5
+    },
+    {
+      "key": "06-controls/cancel",
+      "name": "取消",
+      "category": "游戏功能",
+      "color": "#ff907d",
+      "column": 1,
+      "row": 5
+    },
+    {
+      "key": "06-controls/help",
+      "name": "帮助",
+      "category": "游戏功能",
+      "color": "#53f6ff",
+      "column": 2,
+      "row": 5
+    }
+  ]
+}

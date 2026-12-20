@@ -32,6 +32,7 @@ std::string_view toString(SessionError error) {
     case SessionError::InvalidSelection:return "无效的选牌目标";
     case SessionError::NotPlayerTurn:return "当前不是玩家回合";
     case SessionError::BattleNotActive:return "战斗未在进行中";
+    case SessionError::StationActionRejected:return "站点操作不可执行";
     }
     return "未知错误";
 }

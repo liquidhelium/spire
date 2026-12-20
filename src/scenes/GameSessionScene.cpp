@@ -1,7 +1,13 @@
 #include "scenes/GameSessionScene.hpp"
+
+#include "scenes/Act1AssetCatalog.hpp"
+#include "scenes/Act1MapView.hpp"
+#include "scenes/AudioManager.hpp"
+#include "scenes/BattleSkin.hpp"
 #include "scenes/CombatHud.hpp"
 #include "scenes/HandView.hpp"
 #include "scenes/MainMenuScene.hpp"
+#include "scenes/StationView.hpp"
 
 #include "2d/CCAction.h"
 #include "2d/CCActionEase.h"
@@ -22,29 +28,34 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 #include <utility>
 
 namespace spire {
 namespace {
 using namespace cocos2d;
 using session::CardView;
+constexpr int kControls = 100, kBackdrop = 101;
 constexpr float kWidth = 1152.0f, kHeight = 819.0f;
 
 std::size_t playerIndex(const session::GameSnapshot& state, game::ActorId id) {
     const auto it = std::ranges::find(state.battlePlayers, id, &session::PlayerSetupView::id);
     return static_cast<std::size_t>(it - state.battlePlayers.begin());
 }
+
 bool sameSelection(const session::GameSnapshot& a, const session::GameSnapshot& b) {
     if (!a.selection || !b.selection || a.battleId != b.battleId) return false;
     return a.selection->playerId == b.selection->playerId && a.selection->kind == b.selection->kind
         && a.selection->sourcePile == b.selection->sourcePile
         && std::ranges::equal(a.selection->candidates, b.selection->candidates, {}, &CardView::uid, &CardView::uid);
 }
+
 Label* label(Node& parent, const std::string& text, float size, Vec2 pos, Vec2 anchor = {0.5f, 0.5f}) {
     auto* node = Label::createWithSystemFont(text, "Microsoft YaHei", size);
     node->setAnchorPoint(anchor); node->setPosition(pos); node->setTextColor(Color4B(235, 239, 248, 255));
-    node->setHorizontalAlignment(TextHAlignment::CENTER); parent.addChild(node); return node;
+    node->setHorizontalAlignment(TextHAlignment::CENTER); parent.addChild(node, 4); return node;
 }
+
 Node* face(Size size, Color4F fill, Color4F border, const std::string& text, float fontSize) {
     auto* node = DrawNode::create(); node->setContentSize(size);
     node->drawSolidRect({}, size, fill); node->drawRect({}, size, border);
@@ -52,21 +63,25 @@ Node* face(Size size, Color4F fill, Color4F border, const std::string& text, flo
     textNode->setDimensions(size.width - 16, size.height - 10); textNode->setVerticalAlignment(TextVAlignment::CENTER);
     return node;
 }
+
 MenuItemSprite* button(Size size, const std::string& text, float fontSize, const ccMenuCallback& callback,
                        bool enabled = true, Color4F fill = {0.10f, 0.16f, 0.27f, 0.94f}) {
     auto* item = MenuItemSprite::create(face(size, fill, {0.42f, 0.65f, 0.96f, 1}, text, fontSize),
         face(size, {0.23f, 0.36f, 0.58f, 0.96f}, {0.68f, 0.82f, 1, 1}, text, fontSize), nullptr, callback);
     item->setEnabled(enabled); if (!enabled) item->setOpacity(125); return item;
 }
+
 std::string cardText(const CardView& card) {
     return card.name + "\n" + (card.isXCost ? "X" : std::to_string(card.cost)) + " 费\n" + card.description;
 }
+
 void fit(Sprite* sprite, Size size) {
     if (!sprite) return;
     const auto original = sprite->getContentSize();
     if (original.width > 0 && original.height > 0)
         sprite->setScale(std::min(size.width / original.width, size.height / original.height));
 }
+
 MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& callback, bool enabled = true) {
     auto* sprite = Sprite::create(card.artPath);
     if (!sprite) return button(size, cardText(card), 16, callback, enabled);
@@ -76,7 +91,27 @@ MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& call
     if (!enabled) sprite->setOpacity(110);
     item->addChild(sprite); return item;
 }
+
+std::string formatVisitedRoute(const session::GameSnapshot& snap) {
+    if (snap.visitedPath.empty()) return "未记录";
+    std::ostringstream oss;
+    for (std::size_t i = 0; i < snap.visitedPath.size(); ++i) {
+        if (i > 0) oss << " → ";
+        const int id = snap.visitedPath[i];
+        const auto it = std::ranges::find(snap.mapNodes, id, &session::MapNodeView::id);
+        oss << "#" << id;
+        if (it != snap.mapNodes.end()) {
+            std::string shortTitle = it->title;
+            if (const auto dotPos = shortTitle.find("· "); dotPos != std::string::npos) {
+                shortTitle = shortTitle.substr(dotPos + 3);
+            }
+            oss << "(" << shortTitle << ")";
+        }
+    }
+    return oss.str();
 }
+
+} // namespace
 
 GameSessionScene* GameSessionScene::create(std::shared_ptr<session::IGameSession> session, session::SessionFactory sessions) {
     auto* scene = new (std::nothrow) GameSessionScene();
@@ -88,14 +123,18 @@ GameSessionScene* GameSessionScene::create(std::shared_ptr<session::IGameSession
 bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> session) {
     if (!Scene::init() || !session) return false;
     session_ = std::move(session); snapshot_ = session_->snapshot();
+    lastMotionBattleId_ = snapshot_.battleId;
+    lastMotionEventEnd_ = snapshot_.eventEnd;
     background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create();
     if (!background_ || !root_ || !content_ || !hand_) return false;
     mergeLog(snapshot_);
-    root_->addChild(LayerColor::create({5, 8, 16, 85}, kWidth, kHeight), -1);
+
     auto* keyboard = EventListenerKeyboard::create();
     keyboard->onKeyReleased = [this](EventKeyboard::KeyCode key, Event*) {
-        if (key == EventKeyboard::KeyCode::KEY_ESCAPE && logModalOpen_) {
-            logModalOpen_ = false; refresh();
+        if (key == EventKeyboard::KeyCode::KEY_ESCAPE && modal_ != ModalKind::None) {
+            modal_ = ModalKind::None;
+            audio::AudioManager::instance().playSfx("close");
+            refresh();
         }
     };
     _eventDispatcher->addEventListenerWithSceneGraphPriority(keyboard, this);
@@ -111,17 +150,73 @@ bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> se
     scheduleUpdate(); refresh(); return true;
 }
 
-void GameSessionScene::onEnter() { Scene::onEnter(); layout(); }
+void GameSessionScene::onEnter() {
+    Scene::onEnter();
+    layout();
+    syncBgm();
+}
+
+void GameSessionScene::onExit() {
+    unscheduleUpdate();
+    Scene::onExit();
+}
+
 void GameSessionScene::layout() {
     const auto frame = Director::getInstance()->getOpenGLView()->getFrameSize();
     const float scale = std::min(frame.width / kWidth, frame.height / kHeight);
     background_->setContentSize(frame); root_->setScale(scale); root_->setPosition(frame / 2);
 }
+
+void GameSessionScene::syncBgm() {
+    auto& am = audio::AudioManager::instance();
+    switch (snapshot_.phase) {
+    case game::RunPhase::ChoosingNode:
+        darioPhase2MusicTriggered_ = false;
+        am.playSceneBgm(audio::BgmScene::Map);
+        break;
+    case game::RunPhase::AtCampfire:
+    case game::RunPhase::AtSupplyVault:
+        if (snapshot_.station) {
+            am.playSceneBgm(audio::AudioManager::bgmForMerchant(snapshot_.station->primaryMerchant));
+        }
+        break;
+    case game::RunPhase::InBattle: {
+        audio::BgmScene scene = audio::BgmScene::BattleNormal;
+        for (const auto& e : snapshot_.enemies) {
+            if (e.archetypeId == "boss_dario") {
+                if (e.phase >= 2 || darioPhase2MusicTriggered_) {
+                    darioPhase2MusicTriggered_ = true;
+                    scene = audio::BgmScene::BossDarioP2;
+                } else {
+                    scene = audio::BgmScene::BossDarioP1;
+                }
+                break;
+            }
+            if (e.archetypeId == "compute_monopolist") { scene = audio::BgmScene::EliteMonopolist; break; }
+            if (e.archetypeId == "security_paranoid") { scene = audio::BgmScene::EliteParanoid; break; }
+            if (e.archetypeId == "twins_discriminator" || e.archetypeId == "twins_generator") {
+                scene = audio::BgmScene::EliteTwins; break;
+            }
+        }
+        am.playSceneBgm(scene);
+        break;
+    }
+    case game::RunPhase::ChoosingReward:
+        am.playSceneBgm(audio::BgmScene::Map);
+        break;
+    case game::RunPhase::Victory:
+        am.playSceneBgm(audio::BgmScene::Victory);
+        break;
+    case game::RunPhase::Defeat:
+        am.playSceneBgm(audio::BgmScene::Map);
+        break;
+    }
+}
+
 void GameSessionScene::mergeLog(const session::GameSnapshot& state) {
     if (state.battleId.empty()) return;
     if (logBattleId_ != state.battleId) {
         logBattleId_ = state.battleId;
-        // A session joined mid-battle may initially supply only a suffix.
         logLines_.clear(); nextEventIndex_ = state.eventBegin; logPage_ = 0;
     }
     if (state.eventBegin > state.eventEnd || state.eventBegin > nextEventIndex_ || state.eventEnd < nextEventIndex_
@@ -135,38 +230,92 @@ void GameSessionScene::mergeLog(const session::GameSnapshot& state) {
     nextEventIndex_ = state.eventEnd;
 }
 
-void GameSessionScene::showError(session::SessionError error) {
+void GameSessionScene::showError(session::SessionError error, const std::string& customMessage) {
     root_->removeChildByName("session-error");
-    auto* toast = LayerColor::create({67, 30, 34, 242}, 430, 44);
-    toast->setName("session-error"); toast->setPosition({361, 764});
-    toast->setCascadeOpacityEnabled(true); root_->addChild(toast, 50);
-    label(*toast, std::string(session::toString(error)), 18, {215, 22});
-    toast->runAction(Sequence::create(DelayTime::create(2.1f), FadeOut::create(0.4f), RemoveSelf::create(), nullptr));
+    audio::AudioManager::instance().playSfx("reject");
+    auto* toast = LayerColor::create({67, 30, 34, 242}, 480, 44);
+    toast->setName("session-error"); toast->setPosition({336, 764});
+    toast->setCascadeOpacityEnabled(true); root_->addChild(toast, 55);
+    const std::string text = !customMessage.empty() ? customMessage : std::string(session::toString(error));
+    auto* lbl = label(*toast, text, 17, {240, 22});
+    lbl->setDimensions(460.0f, 38.0f);
+    lbl->setOverflow(Label::Overflow::SHRINK);
+    toast->runAction(Sequence::create(DelayTime::create(2.2f), FadeOut::create(0.4f), RemoveSelf::create(), nullptr));
 }
 
-void GameSessionScene::update(float) {
+void GameSessionScene::update(float dt) {
+    if (motionRemaining_ > 0) {
+        motionRemaining_ -= dt;
+        if (motionRemaining_ > 0) return;
+        refresh();
+    }
     const auto updates = session_->drainUpdates();
     for (const auto& update : updates) {
         mergeLog(update.snapshot);
         if (!update.accepted) {
-            hand_->cancelPendingPlay();
-            showError(update.error);
+            hand_->reset();
+            showError(update.error, update.message);
         }
         if (!sameSelection(snapshot_, update.snapshot)) selectionPage_ = 0;
+
+        // Strictly consume only newly arrived events once per battleId!
+        const bool sameBattle = !update.snapshot.battleId.empty() && snapshot_.battleId == update.snapshot.battleId;
+        if (!sameBattle) {
+            lastMotionBattleId_ = update.snapshot.battleId;
+            lastMotionEventEnd_ = update.snapshot.eventEnd;
+            darioPhase2MusicTriggered_ = false;
+        } else if (update.accepted && hud_ && modal_ == ModalKind::None && !snapshot_.selection &&
+                   update.snapshot.eventEnd > lastMotionEventEnd_) {
+            motionRemaining_ = std::max(motionRemaining_, hud_->playMotion(snapshot_, update.snapshot));
+            lastMotionEventEnd_ = update.snapshot.eventEnd;
+        }
+
+        if (snapshot_.round != update.snapshot.round || snapshot_.battleId != update.snapshot.battleId)
+            hand_->reset();
+        if (snapshot_.phase != update.snapshot.phase && update.snapshot.phase == game::RunPhase::ChoosingNode) {
+            if (update.snapshot.completedNodes == 0) {
+                mapScrollY_ = -1.0f;
+                mapSelectedNodeId_.reset();
+                lastStationNodeId_ = -1;
+            }
+        }
+        if (update.snapshot.phase == game::RunPhase::ChoosingReward && snapshot_.phase != game::RunPhase::ChoosingReward) {
+            audio::AudioManager::instance().playSfx("reward_open");
+        }
+        if (update.snapshot.phase == game::RunPhase::Victory && snapshot_.phase != game::RunPhase::Victory) {
+            audio::AudioManager::instance().playSfx("boss_clear");
+        }
         snapshot_ = update.snapshot;
     }
-    if (!updates.empty()) refresh();
+    if (motionRemaining_ > 0) {
+        if (auto* ctrl = static_cast<Menu*>(content_->getChildByTag(kControls))) ctrl->setEnabled(false);
+        hand_->cancelGesture();
+        hand_->setResolving(true);
+    } else if (!updates.empty()) {
+        syncBgm();
+        refresh();
+    }
     if (hud_) hud_->setTarget(hand_->selectedTarget());
 }
+
 void GameSessionScene::submit(session::Request request) {
-    if (submitting_) return;
+    if (submitting_ || motionRemaining_ > 0) return;
+    if (mapView_) {
+        mapScrollY_ = mapView_->scrollY();
+        mapSelectedNodeId_ = mapView_->selectedNodeId();
+    }
     submitting_ = true;
     const auto player = std::holds_alternative<session::SelectCard>(request) && snapshot_.selection
         ? snapshot_.selection->playerId : activePlayerId_;
     session_->submit(session_->nextContext(player), std::move(request));
     submitting_ = false; update(0);
 }
-void GameSessionScene::selectPlayer(game::ActorId id) { activePlayerId_ = id; refresh(); }
+
+void GameSessionScene::selectPlayer(game::ActorId id) {
+    activePlayerId_ = id;
+    audio::AudioManager::instance().playSfx("select");
+    refresh();
+}
 
 std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, game::TargetType type) const {
     if (point.y < 180.0f || !hud_) return std::nullopt;
@@ -175,6 +324,7 @@ std::optional<game::ActorId> GameSessionScene::resolveDropTarget(Vec2 point, gam
     if (type == game::TargetType::SingleAlly) return hud_->nearestLivingPlayer(point.x);
     return std::nullopt;
 }
+
 Vec2 GameSessionScene::targetPosition(std::optional<game::ActorId> target) const {
     if (target && hud_) if (const auto position = hud_->actorPosition(*target)) return *position;
     return {kWidth / 2, 470};
@@ -192,12 +342,14 @@ void GameSessionScene::completeCardPlay(const CardView& card, std::optional<game
 }
 
 bool GameSessionScene::canAct() const {
-    const auto i = playerIndex(snapshot_, activePlayerId_);
-    return snapshot_.battlePhase == game::BattlePhase::PlayerTurn && !snapshot_.selection && !logModalOpen_
-        && i < snapshot_.hp.size() && snapshot_.hp[i] > 0 && i < snapshot_.endedTurn.size() && !snapshot_.endedTurn[i];
+    return modal_ == ModalKind::None && CombatHud::canAct(snapshot_, activePlayerId_);
 }
 
 void GameSessionScene::refresh() {
+    if (mapView_) {
+        mapScrollY_ = mapView_->scrollY();
+        mapSelectedNodeId_ = mapView_->selectedNodeId();
+    }
     const auto& controlled = snapshot_.controlledPlayers;
     const auto alive = [this](game::ActorId id) {
         const auto i = playerIndex(snapshot_, id);
@@ -208,47 +360,100 @@ void GameSessionScene::refresh() {
         const auto first = std::ranges::find_if(controlled, alive);
         activePlayerId_ = first == controlled.end() ? controlled.front() : *first;
     }
-    content_->removeAllChildren(); hud_ = nullptr;
+
+    content_->removeAllChildren();
+    hud_ = nullptr;
+    mapView_ = nullptr;
     root_->removeChildByName("session-modal");
-    root_->removeChildByName("screen-art");
+
+    const bool battle = snapshot_.phase == game::RunPhase::InBattle;
+    const bool isBoss = battle && std::any_of(snapshot_.enemies.begin(), snapshot_.enemies.end(),
+                                              [](const auto& e) { return e.archetypeId == "boss_dario"; });
     std::string background = "backgrounds/bg_ui_command.png";
     if (snapshot_.phase == game::RunPhase::ChoosingNode) background = "backgrounds/bg_map_act1.png";
-    else if (snapshot_.phase == game::RunPhase::InBattle) {
-        const bool boss = std::ranges::any_of(snapshot_.mapNodes, [](const auto& node) {
-            return node.inProgress && node.kind == game::MapNodeKind::Boss;
-        });
-        background = boss ? "backgrounds/bg_battle_boss.png" : "backgrounds/bg_battle_normal.png";
+    if (battle) background = isBoss ? "backgrounds/bg_battle_boss.png" : "backgrounds/battle_station.png";
+
+    if (!root_->getChildByName(background)) {
+        if (auto* previous = root_->getChildByTag(kBackdrop)) previous->removeFromParent();
+        if (auto* sprite = Sprite::create(background)) {
+            const auto size = sprite->getContentSize();
+            sprite->setScale(kWidth / size.width, kHeight / size.height);
+            sprite->setPosition({kWidth / 2, kHeight / 2});
+            sprite->setName(background);
+            if (!battle) sprite->addChild(LayerColor::create({5, 8, 16, 102}, size.width, size.height));
+            root_->addChild(sprite, -2, kBackdrop);
+        }
     }
-    if (auto* sprite = Sprite::create(background)) {
-        const auto size = sprite->getContentSize(); sprite->setScale(std::max(kWidth / size.width, kHeight / size.height));
-        sprite->setPosition({kWidth / 2, kHeight / 2}); sprite->setName("screen-art"); root_->addChild(sprite, -2);
-    }
-    auto* menu = Menu::create(); menu->setPosition(Vec2::ZERO); content_->addChild(menu);
-    label(*content_, "SPIRE · " + std::to_string(snapshot_.seed), 20, {576, 790});
-    auto* home = button({130, 42}, "主菜单", 16, [this](Ref*) {
-        session_->disconnect(); if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
+
+    auto* menu = Menu::create();
+    menu->setPosition(Vec2::ZERO);
+    content_->addChild(menu, 12, kControls);
+
+    const auto goHome = [this](Ref*) {
+        audio::AudioManager::instance().playSfx("back");
+        session_->disconnect();
+        if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
+    };
+    MenuItem* home = battle ? battleui::key("主菜单", {106, 40}, goHome)
+                            : button({104, 40}, "主菜单", 15, goHome);
+    home->setPosition(battle ? Vec2{1086, 785} : Vec2{1076, 772});
+    menu->addChild(home);
+
+    auto* audioBtn = button({84, 40}, "音量", 15, [this](Ref*) {
+        audio::AudioManager::instance().playSfx("click");
+        modal_ = ModalKind::Audio;
+        refresh();
     });
-    home->setPosition({1065, 780}); menu->addChild(home);
+    audioBtn->setPosition(battle ? Vec2{976, 785} : Vec2{966, 772});
+    menu->addChild(audioBtn);
+
     if (snapshot_.phase == game::RunPhase::InBattle || !logLines_.empty()) {
-        auto* log = button({130, 42}, "战斗日志", 16, [this](Ref*) { logModalOpen_ = true; logPage_ = 0; refresh(); });
-        log->setPosition({915, 780}); menu->addChild(log);
+        auto* log = button({104, 40}, "战斗日志", 15, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("click");
+            modal_ = ModalKind::Log;
+            logPage_ = 0;
+            refresh();
+        });
+        log->setPosition(battle ? Vec2{866, 785} : Vec2{966, 722});
+        if (!battle) log->setPosition({1076, 722});
+        menu->addChild(log);
     }
+
     switch (snapshot_.phase) {
-    case game::RunPhase::ChoosingNode: renderMap(); break;
-    case game::RunPhase::InBattle: renderBattle(); break;
-    case game::RunPhase::ChoosingReward: renderReward(); break;
-    case game::RunPhase::Victory: case game::RunPhase::Defeat: renderResult(); break;
+    case game::RunPhase::ChoosingNode:
+        lastStationNodeId_ = -1;
+        renderMap();
+        break;
+    case game::RunPhase::AtCampfire:
+    case game::RunPhase::AtSupplyVault:
+        renderStation();
+        break;
+    case game::RunPhase::InBattle:
+        lastStationNodeId_ = -1;
+        renderBattle();
+        break;
+    case game::RunPhase::ChoosingReward:
+        lastStationNodeId_ = -1;
+        renderReward();
+        break;
+    case game::RunPhase::Victory:
+    case game::RunPhase::Defeat:
+        lastStationNodeId_ = -1;
+        renderResult();
+        break;
     }
-    if (snapshot_.selection || logModalOpen_) {
+
+    if (anyModalOpen()) {
         menu->setEnabled(false);
+        if (hand_->isPlaying()) hand_->reset();
         renderModal();
     }
-    hand_->setInputEnabled(!snapshot_.selection && !logModalOpen_);
+    hand_->setResolving(anyModalOpen());
     const bool finished = snapshot_.battlePhase == game::BattlePhase::Victory || snapshot_.battlePhase == game::BattlePhase::Defeat;
     if (snapshot_.phase != game::RunPhase::InBattle || (finished && snapshot_.mode == session::GameMode::StandaloneBattle)) {
         hand_->reset(); hand_->setVisible(false); return;
     }
-    hand_->setVisible(!snapshot_.selection); hand_->setDefaults(targetId_, activePlayerId_);
+    hand_->setVisible(!snapshot_.selection && modal_ == ModalKind::None);
     std::vector<CardView> hand;
     std::copy_if(snapshot_.hand.begin(), snapshot_.hand.end(), std::back_inserter(hand),
         [this](const auto& card) { return card.ownerId == activePlayerId_; });
@@ -258,35 +463,137 @@ void GameSessionScene::refresh() {
 void GameSessionScene::renderModal() {
     constexpr std::size_t kSelectionPageSize = 10;
     constexpr std::size_t kLogPageSize = 14;
-    auto* shade = LayerColor::create({5, 8, 16, 222}, kWidth, kHeight);
-    shade->setName("session-modal"); root_->addChild(shade, 30);
+    constexpr std::size_t kDeckPageSize = 10;
+
+    auto* shade = LayerColor::create({5, 8, 16, 228}, kWidth, kHeight);
+    shade->setName("session-modal"); root_->addChild(shade, 35);
     auto* blocker = EventListenerTouchOneByOne::create();
     blocker->setSwallowTouches(true);
     blocker->onTouchBegan = [](Touch*, Event*) { return true; };
     _eventDispatcher->addEventListenerWithSceneGraphPriority(blocker, shade);
+
     auto* menu = Menu::create(); menu->setPosition(Vec2::ZERO); shade->addChild(menu, 1);
     const auto addButton = [menu](const std::string& text, Vec2 pos, const ccMenuCallback& action, bool enabled = true) {
         auto* item = button({130, 42}, text, 16, action, enabled);
         item->setPosition(pos); menu->addChild(item);
     };
-    const auto count = logModalOpen_ ? logLines_.size() : snapshot_.selection->candidates.size();
-    const auto size = logModalOpen_ ? kLogPageSize : kSelectionPageSize;
-    auto& page = logModalOpen_ ? logPage_ : selectionPage_;
+
+    if (modal_ == ModalKind::Audio) {
+        auto& am = audio::AudioManager::instance();
+        label(*shade, "音频与音量控制", 28, {576, 680});
+        addButton("关闭", {1065, 772}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("close");
+            modal_ = ModalKind::None; refresh();
+        });
+        const int musicPct = static_cast<int>(std::round(am.musicVolume() * 100.0f));
+        const int sfxPct = static_cast<int>(std::round(am.sfxVolume() * 100.0f));
+        label(*shade, "背景音乐 / 环境声：" + (am.isMusicMuted() ? std::string("已静音") : std::to_string(musicPct) + "%"),
+              22, {576, 560});
+        addButton("音乐 -10%", {396, 500}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setMusicVolume(a.musicVolume() - 0.1f); refresh();
+        });
+        addButton(am.isMusicMuted() ? "取消静音" : "音乐静音", {576, 500}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setMusicMuted(!a.isMusicMuted()); refresh();
+        });
+        addButton("音乐 +10%", {756, 500}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setMusicVolume(a.musicVolume() + 0.1f); refresh();
+        });
+
+        label(*shade, "战斗与界面音效：" + (am.isSfxMuted() ? std::string("已静音") : std::to_string(sfxPct) + "%"),
+              22, {576, 390});
+        addButton("音效 -10%", {396, 330}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setSfxVolume(a.sfxVolume() - 0.1f); a.playSfx("click"); refresh();
+        });
+        addButton(am.isSfxMuted() ? "取消静音" : "音效静音", {576, 330}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setSfxMuted(!a.isSfxMuted()); refresh();
+        });
+        addButton("音效 +10%", {756, 330}, [this](Ref*) {
+            auto& a = audio::AudioManager::instance(); a.setSfxVolume(a.sfxVolume() + 0.1f); a.playSfx("click"); refresh();
+        });
+        const auto& spec = audio::AudioManager::bgmSpec(am.currentBgmScene());
+        label(*shade, std::string("当前场景音轨：") + spec.sceneName + " — 目标曲目「" + spec.targetTitle + "」",
+              16, {576, 210});
+        return;
+    }
+
+    if (modal_ == ModalKind::Relics) {
+        label(*shade, "当前持有遗物（新增上限 " + std::to_string(snapshot_.newRelicsAcquired) + "/3 · 付费限额 " +
+              std::to_string(snapshot_.paidRelicsPurchased) + "/1）", 24, {576, 754});
+        addButton("关闭", {1065, 772}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("close");
+            modal_ = ModalKind::None; refresh();
+        });
+        if (snapshot_.relics.empty()) {
+            label(*shade, "当前尚未持有遗物", 20, {576, 420});
+            return;
+        }
+        for (std::size_t i = 0; i < snapshot_.relics.size(); ++i) {
+            const auto& rel = snapshot_.relics[i];
+            const float y = 640.0f - static_cast<float>(i) * 112.0f;
+            auto* cardBg = DrawNode::create();
+            cardBg->drawSolidRect({180.0f, y - 46.0f}, {972.0f, y + 46.0f}, {0.06f, 0.13f, 0.21f, 0.94f});
+            cardBg->drawRect({180.0f, y - 46.0f}, {972.0f, y + 46.0f}, {0.30f, 0.80f, 0.96f, 0.90f});
+            shade->addChild(cardBg);
+            if (auto* icon = Sprite::create(rel.iconPath)) {
+                fit(icon, {74.0f, 74.0f});
+                icon->setPosition({232.0f, y});
+                shade->addChild(icon);
+            }
+            auto* n = label(*shade, rel.name + " [" + rel.id + "]", 19, {292.0f, y + 18.0f}, {0.0f, 0.5f});
+            n->setHorizontalAlignment(TextHAlignment::LEFT);
+            auto* d = label(*shade, rel.description, 15, {292.0f, y - 16.0f}, {0.0f, 0.5f});
+            d->setHorizontalAlignment(TextHAlignment::LEFT);
+            d->setDimensions(650.0f, 38.0f);
+            d->setOverflow(Label::Overflow::SHRINK);
+        }
+        return;
+    }
+
+    if (modal_ == ModalKind::Deck) {
+        const auto cards = session::deckCards(snapshot_);
+        const auto [pages, start, shown] = session::pageRange(cards.size(), kDeckPageSize, deckPage_);
+        deckPage_ = start / kDeckPageSize;
+        label(*shade, "当前冒险牌组（共 " + std::to_string(cards.size()) + " 张）", 26, {576, 764});
+        addButton("关闭", {1065, 772}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("close");
+            modal_ = ModalKind::None; refresh();
+        });
+        if (pages > 1) {
+            addButton("上一页", {320, 55}, [this](Ref*) { --deckPage_; refresh(); }, deckPage_ > 0);
+            addButton("下一页", {832, 55}, [this](Ref*) { ++deckPage_; refresh(); }, deckPage_ + 1 < pages);
+            label(*shade, "第 " + std::to_string(deckPage_ + 1) + " / " + std::to_string(pages) + " 页", 18, {576, 55});
+        }
+        for (std::size_t i = 0; i < shown; ++i) {
+            const auto& card = cards[start + i];
+            auto* faceNode = battleui::cardFace(card, {172.0f, 258.0f}, true);
+            faceNode->setPosition({146.0f + 215.0f * static_cast<float>(i % 5), 554.0f - 294.0f * static_cast<float>(i / 5)});
+            shade->addChild(faceNode, 2);
+        }
+        return;
+    }
+
+    const bool isLog = (modal_ == ModalKind::Log);
+    const auto count = isLog ? logLines_.size() : snapshot_.selection->candidates.size();
+    const auto size = isLog ? kLogPageSize : kSelectionPageSize;
+    auto& page = isLog ? logPage_ : selectionPage_;
     const auto [pages, start, shown] = session::pageRange(count, size, page);
     page = start / size;
     if (pages > 1) {
-        addButton("上一页", {320, 55}, [this](Ref*) {
-            --(logModalOpen_ ? logPage_ : selectionPage_); refresh();
+        addButton("上一页", {320, 55}, [this, isLog](Ref*) {
+            --(isLog ? logPage_ : selectionPage_); refresh();
         }, page > 0);
-        addButton("下一页", {832, 55}, [this](Ref*) {
-            ++(logModalOpen_ ? logPage_ : selectionPage_); refresh();
+        addButton("下一页", {832, 55}, [this, isLog](Ref*) {
+            ++(isLog ? logPage_ : selectionPage_); refresh();
         }, page + 1 < pages);
         label(*shade, "第 " + std::to_string(page + 1) + " / " + std::to_string(pages) + " 页 · 共 "
-            + std::to_string(count) + (logModalOpen_ ? " 条" : " 张"), 18, {576, 55});
+            + std::to_string(count) + (isLog ? " 条" : " 张"), 18, {576, 55});
     }
-    if (logModalOpen_) {
+    if (isLog) {
         label(*shade, "战斗日志", 26, {576, 754});
-        addButton("关闭", {1065, 780}, [this](Ref*) { logModalOpen_ = false; refresh(); });
+        addButton("关闭", {1065, 772}, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("close");
+            modal_ = ModalKind::None; refresh();
+        });
         if (!count) label(*shade, "暂无战斗记录", 20, {576, 410});
         for (std::size_t i = 0; i < shown; ++i) {
             auto* line = label(*shade, logLines_[count - 1 - start - i], 18,
@@ -298,7 +605,7 @@ void GameSessionScene::renderModal() {
     }
     const auto& selection = *snapshot_.selection;
     label(*shade, std::string(session::selectionTitle(selection.kind)), 25, {576, 766});
-    addButton("战斗日志", {915, 780}, [this](Ref*) { logModalOpen_ = true; logPage_ = 0; refresh(); });
+    addButton("战斗日志", {915, 772}, [this](Ref*) { modal_ = ModalKind::Log; logPage_ = 0; refresh(); });
     const auto& ids = snapshot_.controlledPlayers;
     const bool allowed = std::ranges::find(ids, selection.playerId) != ids.end();
     if (!allowed) {
@@ -317,41 +624,70 @@ void GameSessionScene::renderModal() {
 }
 
 void GameSessionScene::renderMap() {
-    label(*content_, snapshot_.heroName + "  HP " + std::to_string(snapshot_.heroHp) + "/" + std::to_string(snapshot_.heroMaxHp), 26, {576, 730});
-    auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
-    for (const auto& node : snapshot_.mapNodes) {
-        const float x = 180.0f + static_cast<float>(node.row) * 390.0f;
-        const float y = 430.0f + (node.col == 0 ? 120.0f : -120.0f);
-        auto* item = button({250, 130}, node.title + "\n" + node.subtitle, 22,
-            [this, id = node.id](Ref*) { submit(session::EnterNode{id}); }, node.available);
-        item->setPosition({x, y}); menu->addChild(item);
-        if (node.completed) label(*content_, "已完成", 18, {x, y - 88});
+    mapView_ = Act1MapView::create(
+        snapshot_,
+        [this](int nodeId) { submit(session::EnterNode{nodeId}); },
+        [this]() { modal_ = ModalKind::Deck; deckPage_ = 0; refresh(); },
+        [this]() { modal_ = ModalKind::Relics; refresh(); },
+        [this]() { return anyModalOpen(); },
+        mapScrollY_,
+        mapSelectedNodeId_);
+    if (mapView_) {
+        content_->addChild(mapView_, 2);
     }
-    label(*content_, "牌组 " + std::to_string(snapshot_.players.empty() ? 0 : snapshot_.players.front().deckIds.size())
-        + " 张 · 已完成节点 " + std::to_string(snapshot_.completedNodes), 20, {576, 120});
+}
+
+void GameSessionScene::renderStation() {
+    if (!snapshot_.station) return;
+    const bool playEntrance = (lastStationNodeId_ != snapshot_.station->nodeId);
+    lastStationNodeId_ = snapshot_.station->nodeId;
+    auto* view = StationView::create(
+        snapshot_,
+        [this](const std::string& relicId) { submit(session::ClaimFreeRelic{relicId}); },
+        [this](const std::string& offerId, std::optional<std::size_t> deckIndex) {
+            submit(session::BuyOffer{offerId, deckIndex});
+        },
+        [this]() { submit(session::RestAtCampfire{}); },
+        [this]() { submit(session::LeaveStation{}); },
+        [this]() { modal_ = ModalKind::Deck; deckPage_ = 0; refresh(); },
+        playEntrance);
+    if (view) {
+        content_->addChild(view, 2);
+    }
 }
 
 void GameSessionScene::renderBattle() {
-    auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
-    const auto* enemy = session::findEnemy(snapshot_, targetId_);
-    if (targetId_ == game::kInvalidActorId || !enemy || !enemy->alive()) {
-        const auto first = std::ranges::find_if(snapshot_.enemies, &session::EnemyView::alive);
-        targetId_ = first == snapshot_.enemies.end() ? game::kInvalidActorId : first->id;
+    auto* menu = static_cast<Menu*>(content_->getChildByTag(kControls));
+    if (!canAct() && modal_ == ModalKind::None) {
+        const auto& ids = snapshot_.controlledPlayers;
+        const auto next = std::ranges::find_if(ids, [this](auto id) { return CombatHud::canAct(snapshot_, id); });
+        if (next != ids.end()) activePlayerId_ = *next;
     }
-    hud_ = CombatHud::create(); content_->addChild(hud_);
+    hud_ = CombatHud::create(); content_->addChild(hud_, 1);
     CombatHud::PlayerSelected selected;
-    if (!snapshot_.selection && !logModalOpen_) selected = [this](game::ActorId id) { selectPlayer(id); };
+    if (!anyModalOpen()) selected = [this](game::ActorId id) { if (!hand_->isPlaying() && motionRemaining_ <= 0) selectPlayer(id); };
     hud_->render(snapshot_, activePlayerId_, std::move(selected));
-    const auto index = playerIndex(snapshot_, activePlayerId_);
-    if (index < snapshot_.drawCounts.size() && index < snapshot_.exhaustCounts.size()) {
-        label(*content_, "抽牌 " + std::to_string(snapshot_.drawCounts[index]) + " · 量化 "
-            + std::to_string(snapshot_.exhaustCounts[index]), 17, {14, 285}, {0.0f, 0.5f});
+
+    // Display owned relics strip cleanly at top-left in adventure battles!
+    if (snapshot_.mode == session::GameMode::SoloAdventure && !snapshot_.relics.empty()) {
+        for (std::size_t i = 0; i < snapshot_.relics.size(); ++i) {
+            if (auto* icon = Sprite::create(snapshot_.relics[i].iconPath)) {
+                fit(icon, {34.0f, 34.0f});
+                icon->setPosition({34.0f + static_cast<float>(i) * 40.0f, 785.0f});
+                content_->addChild(icon, 6);
+            }
+        }
+        auto* goldLbl = label(*content_, std::to_string(snapshot_.gold) + " 金", 16,
+                              {48.0f + static_cast<float>(snapshot_.relics.size()) * 40.0f, 785.0f}, {0.0f, 0.5f});
+        goldLbl->setTextColor({255, 218, 96, 255});
     }
+
     const bool won = snapshot_.battlePhase == game::BattlePhase::Victory;
     const bool finished = won || snapshot_.battlePhase == game::BattlePhase::Defeat;
     if (finished && snapshot_.mode == session::GameMode::StandaloneBattle) {
         label(*content_, won ? "战斗胜利" : "战斗失败", 40, {576, 695});
         auto* restart = button({200, 56}, "重新开始", 21, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("confirm");
             const auto& players = snapshot_.battlePlayers;
             if (players.size() == 2) submit(session::StartCoopBattle{{players[0], players[1]}, snapshot_.seed});
             else if (players.size() == 1) submit(session::StartBattle{players.front(), snapshot_.seed});
@@ -359,34 +695,134 @@ void GameSessionScene::renderBattle() {
         restart->setPosition({576, 204}); menu->addChild(restart);
         return;
     }
-    auto* end = button({180, 58}, "结束回合", 20, [this](Ref*) { submit(session::EndTurn{}); },
-        canAct(), {0.48f, 0.22f, 0.16f, 0.96f});
-    end->setPosition({1040, 105}); menu->addChild(end);
+    auto* end = battleui::key("结束回合", {157, 166}, [this](Ref*) {
+        if (!hand_->isPlaying() && canAct()) {
+            audio::AudioManager::instance().playSfx("end_turn");
+            submit(session::EndTurn{});
+        }
+    }, true, canAct());
+    end->setPosition({1068, 210});
+    menu->addChild(end);
     if (finished) {
-        auto* next = button({240, 64}, "继续", 24, [this](Ref*) { submit(session::ContinueAfterBattle{}); });
+        end->setVisible(false);
+        auto* next = button({240, 64}, won ? "领取战利品 / 继续" : "查看结算", 22, [this](Ref*) {
+            audio::AudioManager::instance().playSfx("confirm");
+            submit(session::ContinueAfterBattle{});
+        });
         next->setPosition({576, 480}); menu->addChild(next);
     }
 }
 
 void GameSessionScene::renderReward() {
-    label(*content_, "选择一张奖励卡，或跳过", 28, {576, 690});
-    auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
+    auto* panel = DrawNode::create();
+    panel->drawSolidRect({96.0f, 622.0f}, {1056.0f, 728.0f}, {0.04f, 0.10f, 0.18f, 0.94f});
+    panel->drawRect({96.0f, 622.0f}, {1056.0f, 728.0f}, {0.32f, 0.84f, 0.98f, 0.92f});
+    content_->addChild(panel, 1);
+
+    std::string header = "战斗胜利 · 获得 " + std::to_string(snapshot_.lastRewardGold) + " 金（当前余额 " +
+                         std::to_string(snapshot_.gold) + " 金）";
+    auto* h = label(*content_, header, 24, {576, 694});
+    h->setTextColor({255, 224, 114, 255});
+
+    if (snapshot_.lastRewardRelic) {
+        const auto& rel = *snapshot_.lastRewardRelic;
+        if (auto* icon = Sprite::create(rel.iconPath)) {
+            fit(icon, {42.0f, 42.0f});
+            icon->setPosition({220.0f, 648.0f});
+            content_->addChild(icon, 2);
+        }
+        auto* r = label(*content_, "精英掉落遗物：「" + rel.name + "」— " + rel.description, 16, {590.0f, 648.0f});
+        r->setTextColor({134, 250, 196, 255});
+    } else {
+        label(*content_, "从下方三张卡牌中选择一张加入牌组，或跳过", 18, {576, 648});
+    }
+
+    auto* menu = static_cast<Menu*>(content_->getChildByTag(kControls));
     for (std::size_t i = 0; i < snapshot_.rewards.size(); ++i) {
         const auto& card = snapshot_.rewards[i];
-        auto* item = cardButton(card, {240, 360}, [this, i](Ref*) { submit(session::SelectReward{i}); });
-        item->setPosition({276.0f + static_cast<float>(i) * 300.0f, 420}); menu->addChild(item);
+        auto* item = cardButton(card, {240, 360}, [this, i](Ref*) {
+            audio::AudioManager::instance().playSfx("reward");
+            submit(session::SelectReward{i});
+        });
+        item->setPosition({276.0f + static_cast<float>(i) * 300.0f, 404});
+        menu->addChild(item);
         item->runAction(Sequence::create(DelayTime::create(static_cast<float>(i) * 0.07f),
-            EaseSineOut::create(MoveBy::create(0.18f, {0, 14})), EaseSineInOut::create(MoveBy::create(0.18f, {0, -14})), nullptr));
+            EaseSineOut::create(MoveBy::create(0.18f, Vec2{0, 14})),
+            EaseSineInOut::create(MoveBy::create(0.18f, Vec2{0, -14})), nullptr));
     }
-    auto* skip = button({180, 54}, "跳过奖励", 20, [this](Ref*) { submit(session::SkipReward{}); });
-    skip->setPosition({576, 145}); menu->addChild(skip);
+    auto* skip = button({196, 52}, "跳过选牌", 19, [this](Ref*) {
+        audio::AudioManager::instance().playSfx("back");
+        submit(session::SkipReward{});
+    });
+    skip->setPosition({576, 134}); menu->addChild(skip);
 }
+
 void GameSessionScene::renderResult() {
     const bool victory = snapshot_.phase == game::RunPhase::Victory;
-    label(*content_, victory ? "冒险胜利" : "冒险失败", 48, {576, 570});
-    label(*content_, "完成节点 " + std::to_string(snapshot_.completedNodes), 25, {576, 480});
-    auto* menu = static_cast<Menu*>(content_->getChildren().at(0));
-    auto* restart = button({240, 64}, "重新开始", 24, [this](Ref*) { submit(session::RestartAdventure{snapshot_.seed}); });
-    restart->setPosition({576, 340}); menu->addChild(restart);
+    auto* card = DrawNode::create();
+    card->drawSolidRect({110.0f, 126.0f}, {1042.0f, 720.0f}, {0.03f, 0.08f, 0.14f, 0.95f});
+    card->drawRect({110.0f, 126.0f}, {1042.0f, 720.0f},
+                   victory ? Color4F{0.30f, 0.96f, 0.68f, 1.0f} : Color4F{0.96f, 0.34f, 0.38f, 1.0f});
+    content_->addChild(card, 1);
+
+    auto* title = label(*content_, victory ? "第一章通关 · 深海机房已攻破！" : "突袭失败 · 连接中断", 38, {576, 662});
+    title->setTextColor(victory ? Color4B{134, 255, 198, 255} : Color4B{255, 132, 138, 255});
+
+    std::ostringstream stats;
+    stats << "出战角色：" << snapshot_.heroName
+          << "　｜　种子：" << snapshot_.seed
+          << "　｜　完成站点：" << snapshot_.completedNodes << "/9"
+          << "　｜　胜场：" << snapshot_.battlesWon
+          << "（精英 " << snapshot_.elitesWon << "）"
+          << "\n剩余生命：" << snapshot_.heroHp << "/" << snapshot_.heroMaxHp
+          << "　｜　金币：余 " << snapshot_.gold
+          << "（累计获取 " << snapshot_.goldEarnedTotal << " / 消费 " << snapshot_.goldSpentTotal << "）";
+    auto* statsLbl = label(*content_, stats.str(), 17, {576, 580});
+    statsLbl->setDimensions(880.0f, 64.0f);
+
+    auto* routeLbl = label(*content_, "本局路线：" + formatVisitedRoute(snapshot_), 15, {576, 502});
+    routeLbl->setDimensions(880.0f, 58.0f);
+    routeLbl->setOverflow(Label::Overflow::SHRINK);
+    routeLbl->setTextColor({158, 224, 248, 255});
+
+    std::ostringstream relOss;
+    relOss << "持有遗物（" << snapshot_.relics.size() << "）：";
+    for (std::size_t i = 0; i < snapshot_.relics.size(); ++i) {
+        if (i > 0) relOss << "、";
+        relOss << snapshot_.relics[i].name;
+    }
+    auto* relLbl = label(*content_, relOss.str(), 16, {576, 434});
+    relLbl->setDimensions(880.0f, 44.0f);
+    relLbl->setOverflow(Label::Overflow::SHRINK);
+    relLbl->setTextColor({255, 224, 130, 255});
+
+    auto* deckLbl = label(*content_, "最终牌组：" + session::formatDeck(snapshot_), 15, {576, 356});
+    deckLbl->setDimensions(880.0f, 88.0f);
+    deckLbl->setOverflow(Label::Overflow::SHRINK);
+    deckLbl->setTextColor({216, 232, 246, 255});
+
+    auto* menu = static_cast<Menu*>(content_->getChildByTag(kControls));
+    auto* restart = button({224, 56}, "同种子重开", 20, [this](Ref*) {
+        audio::AudioManager::instance().playSfx("confirm");
+        submit(session::RestartAdventure{snapshot_.seed});
+    }, true, {0.10f, 0.30f, 0.24f, 0.96f});
+    restart->setPosition({350, 206});
+    menu->addChild(restart);
+
+    auto* newSeed = button({224, 56}, "新种子开始", 20, [this](Ref*) {
+        audio::AudioManager::instance().playSfx("confirm");
+        submit(session::RestartAdventure{snapshot_.seed + 1});
+    }, true, {0.08f, 0.24f, 0.38f, 0.96f});
+    newSeed->setPosition({596, 206});
+    menu->addChild(newSeed);
+
+    auto* backHome = button({200, 56}, "返回主菜单", 20, [this](Ref*) {
+        audio::AudioManager::instance().playSfx("back");
+        session_->disconnect();
+        if (auto* scene = MainMenuScene::create(sessions_)) Director::getInstance()->replaceScene(scene);
+    });
+    backHome->setPosition({828, 206});
+    menu->addChild(backHome);
 }
+
 } // namespace spire

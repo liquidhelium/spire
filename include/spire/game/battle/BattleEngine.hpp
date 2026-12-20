@@ -32,6 +32,7 @@ struct EnemySetup {
     std::string name;
     int maxHp = 40;
     std::unique_ptr<IEnemyAI> ai;
+    std::string archetypeId;
 };
 
 struct PlayCardCommand {

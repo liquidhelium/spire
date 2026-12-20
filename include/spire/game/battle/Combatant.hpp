@@ -92,11 +92,27 @@ public:
                            ActorId ownerId) = 0;
 };
 
+enum class EnemyIntentKind {
+    Attack,
+    HeavyAttack,
+    Defend,
+    AttackDefend,
+    AllyDefend,
+    Charge,
+    Stun,
+    Buff,
+    Debuff,
+    Rage,
+};
+
 struct EnemyIntent {
     std::string label;
     int primaryValue = 0;
     bool isAttack = false;
     ActorId preferredTargetId = kInvalidActorId;
+    int secondaryValue = 0;
+    EnemyIntentKind kind = EnemyIntentKind::Attack;
+    std::string actionKey;
 };
 
 class IEnemyAI {
@@ -112,6 +128,7 @@ public:
                                             EnemyIntent&) {
         return false;
     }
+    [[nodiscard]] virtual int currentPhase() const { return 1; }
 };
 
 class BasicAttackEnemyAI final : public IEnemyAI {
@@ -140,6 +157,9 @@ struct PlayerState : Actor {
 };
 
 struct EnemyState : Actor {
+    std::string archetypeId;
+    int phase = 1;
+    bool blockBrokenByPlayerThisTurn = false;
     EnemyIntent intent;
     std::unique_ptr<IEnemyAI> ai;
 };
