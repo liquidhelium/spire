@@ -797,13 +797,15 @@ void testAct1EconomyMerchantsAndVault() {
 }
 
 void testAct1ProtocolV3RoundTrip() {
-    // Reject old v2 protocol packet!
+    // Reject old v2 & v3 protocol packets!
     {
-        net::WireMessage hello{.kind = net::MessageKind::Hello, .hello = "v3"};
+        net::WireMessage hello{.kind = net::MessageKind::Hello, .hello = "v4"};
         auto bytes = net::MessageCodec::encode(hello);
-        requireAct1(bytes[0] == 3 && net::MessageCodec::decode(bytes).has_value(), "v3 hello valid");
+        requireAct1(bytes[0] == net::protocolVersion && net::MessageCodec::decode(bytes).has_value(), "current protocol hello valid");
         bytes[0] = 2;
         requireAct1(!net::MessageCodec::decode(bytes).has_value(), "v2 packet must be rejected");
+        bytes[0] = 3;
+        requireAct1(!net::MessageCodec::decode(bytes).has_value(), "v3 packet must be rejected");
     }
 
     // Round-trip all new station Requests

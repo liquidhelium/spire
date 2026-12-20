@@ -47,7 +47,7 @@ enum class SessionError {
     StationActionRejected,
 };
 
-struct RequestContext { std::uint64_t id = 0; std::uint64_t sequence = 0; std::string scopeId; ActorId playerId = 0; };
+struct RequestContext { std::uint64_t id = 0; std::uint64_t sequence = 0; std::string scopeId; ActorId playerId = 0; std::string battleId; };
 struct PlayerSetupView {
     ActorId id = 0;
     std::string name;
@@ -191,7 +191,7 @@ struct GameSnapshot {
     std::vector<PlayerSetupView> players;
     std::vector<PlayerSetupView> battlePlayers;
     std::vector<EnemyView> enemies;
-    std::vector<CardView> hand, discard;
+    std::vector<CardView> hand, discard, drawPile;
     std::vector<std::size_t> drawCounts, exhaustCounts;
     std::vector<int> hp, maxHp, energy, maxEnergy, playerBlocks;
     std::vector<std::vector<game::StatusEntry>> playerStatuses;

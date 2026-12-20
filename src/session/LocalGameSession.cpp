@@ -2,6 +2,7 @@
 #include "spire/game/battle/Action.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <utility>
 
 namespace spire::session {
@@ -55,7 +56,7 @@ LocalGameSession::LocalGameSession() : registry_(game::CardRegistry::createOffic
 
 RequestContext LocalGameSession::nextContext(ActorId playerId) {
     const auto id = nextRequestId_++;
-    return {id, id, current_.scopeId, playerId};
+    return {id, id, current_.scopeId, playerId, current_.battleId};
 }
 
 void LocalGameSession::submit(RequestContext context, Request request) {
@@ -349,6 +350,12 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
                 r.hand.insert(r.hand.end(), hand.begin(), hand.end());
                 const auto discard = battleCardViews(p->deck.discardPile(), *e);
                 r.discard.insert(r.discard.end(), discard.begin(), discard.end());
+                auto draw = battleCardViews(p->deck.drawPile(), *e);
+                std::ranges::sort(draw, [](const CardView& a, const CardView& b) {
+                    return std::tie(a.ownerId, a.definitionId, a.name, a.cost, a.uid)
+                         < std::tie(b.ownerId, b.definitionId, b.name, b.cost, b.uid);
+                });
+                r.drawPile.insert(r.drawPile.end(), draw.begin(), draw.end());
             }
         }
         const auto& log = e->eventLog();
