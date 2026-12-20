@@ -473,7 +473,7 @@ std::string Act1AssetCatalog::statusTooltip(game::StatusType status) {
     case game::StatusType::ThornsThisTurn:
         return "反伤：本回合受到攻击时，对攻击者造成等同层数的伤害。";
     case game::StatusType::WeightLeak:
-        return "权重泄露：每回合结束时损失等同层数的生命。";
+        return "权重泄露：目标阵亡时，对所有敌人造成等同于其最大生命值的伤害（多层叠加）。";
     case game::StatusType::BlockOnExhaust:
         return "量化增盾：每当有卡牌被量化（消耗）时，获得等同层数的护盾。";
     }

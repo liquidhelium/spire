@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iostream>
 #include <memory>
 #include <optional>
@@ -16,6 +18,7 @@
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -1334,6 +1337,187 @@ void lanCoopDefeatSyncWhenBothPlayersOnlyEndTurn() {
     }, {&host, &guest});
 }
 
+void lanEventContinuityAfterPrivateRejection() {
+    LanRoomController host;
+    LanRoomController guest;
+    RoomCleanupGuard guard{{&host, &guest}, {}};
+    setupLobbyAndReady(host, guest, CharacterId::SmallFatFish, CharacterId::BigFatFish, "event continuity");
+    host.startBattle(2026ULL);
+    pollUntil(5000ms, "event continuity start", [&] {
+        return host.hasReadyBattleSession() && guest.hasReadyBattleSession();
+    }, {&host, &guest});
+    const auto p1 = host.activeSession();
+    const auto p2 = guest.activeSession();
+    (void)p1->drainUpdates();
+    (void)p2->drainUpdates();
+    auto next1 = p1->snapshot().eventEnd;
+    auto next2 = p2->snapshot().eventEnd;
+    checkStage(next1 == next2 && next1 > 0, "initial event cursors");
+
+    // Eight of the ten starter cards are basic strikes or blocks.
+    const auto basicPlay = [](const GameSnapshot& snap) {
+        const auto it = std::ranges::find_if(snap.hand, [](const CardView& card) {
+            return card.definitionId == "token_strike" || card.definitionId == "firewall";
+        });
+        checkStage(it != snap.hand.end() && !snap.enemies.empty(), "starter card and target");
+        PlayCard play{it->uid, std::nullopt};
+        if (requiresExplicitTarget(it->target)) play.targetId = snap.enemies.front().id;
+        return play;
+    };
+    auto invalid = basicPlay(p2->snapshot());
+    if (invalid.targetId) invalid.targetId.reset();
+    else invalid.targetId = kHostSeatId;
+    p2->submit(p2->nextContext(kGuestSeatId), invalid);
+    pollUntil(5000ms, "private rejection", [&] { return p2->snapshot().eventEnd > next2; }, {&host, &guest});
+    const auto rejected = p2->drainUpdates();
+    checkStage(p1->drainUpdates().empty() && rejected.size() == 1 && !rejected.front().accepted,
+               "only P2 receives rejection");
+    const auto& failure = rejected.front().snapshot;
+    checkStage(failure.eventBegin == next2 && failure.eventEnd == next2 + 1 && failure.events.size() == 1
+        && failure.events.front().type == BattleEventType::CommandRejected
+        && failure.events.front().sourceId == kGuestSeatId && failure.events.front().cardUid == invalid.cardUid
+        && failure.events.front().error != CommandError::None, "engine rejection advances P2 cursor");
+    next2 = failure.eventEnd;
+
+    const auto consume = [](IGameSession& client, std::uint64_t& next, ActorId sender, bool expectRedaction) {
+        const auto updates = client.drainUpdates();
+        checkStage(updates.size() == 1 && updates.front().accepted && updates.front().context.playerId == sender,
+                   "one accepted broadcast per play");
+        const auto& snap = updates.front().snapshot;
+        checkStage(snap.eventBegin <= next && snap.eventEnd > next && snap.eventEnd - snap.eventBegin == snap.events.size(),
+                   "no event gap or truncated slice");
+        const auto first = static_cast<std::size_t>(next - snap.eventBegin);
+        if (expectRedaction) {
+            const auto& hidden = snap.events.at(first);
+            checkStage(hidden.type == BattleEventType::CommandRejected && hidden.sourceId == kInvalidActorId
+                && hidden.targetId == kInvalidActorId && hidden.cardUid == kInvalidCardInstanceId
+                && hidden.cardDefId.empty() && hidden.error == CommandError::None && hidden.detail.empty(),
+                "P1 sees only a redacted placeholder");
+        }
+        checkStage(std::any_of(snap.events.begin() + static_cast<std::ptrdiff_t>(first), snap.events.end(),
+            [sender](const BattleEvent& e) { return e.type == BattleEventType::CardPlayed && e.sourceId == sender; }),
+            "new events include the accepted play");
+        next = snap.eventEnd;
+    };
+    for (const auto seat : {kHostSeatId, kGuestSeatId}) {
+        const auto& sender = seat == kHostSeatId ? p1 : p2;
+        sender->submit(sender->nextContext(seat), basicPlay(sender->snapshot()));
+        pollUntil(5000ms, "broadcast after rejection", [&] {
+            return p1->snapshot().eventEnd > next1 && p2->snapshot().eventEnd > next2;
+        }, {&host, &guest});
+        consume(*p1, next1, seat, seat == kHostSeatId);
+        consume(*p2, next2, seat, false);
+        checkStage(next1 == next2, "both cursors converge after each play");
+    }
+}
+
+struct HostScript {
+    std::function<void(ITransport&)> nextPoll;
+    int listens = 0;
+    bool failRebind = false;
+    bool polling = false;
+    std::uint16_t port = 0;
+};
+
+// Feed wire messages and connection callbacks in a deterministic order within one poll.
+class ScriptedHostTransport final : public ITransport {
+public:
+    explicit ScriptedHostTransport(HostScript& script) : script_(script) {}
+    void poll() override {
+        if (!script_.nextPoll) return;
+        auto step = std::exchange(script_.nextPoll, {});
+        script_.polling = true;
+        step(*this);
+        script_.polling = false;
+    }
+    void listen(std::uint16_t port) override {
+        checkStage(!script_.polling, "listener must reopen outside transport callback");
+        ++script_.listens;
+        if (script_.failRebind && script_.listens > 1) throw std::runtime_error("port busy");
+        script_.port = port;
+    }
+    void connect(std::string_view, std::uint16_t) override { throw std::runtime_error("host only"); }
+    void close() override { script_.port = 0; }
+    std::shared_ptr<IConnection> connection() const override { return {}; }
+    std::uint16_t boundPort() const override { return script_.port; }
+private:
+    HostScript& script_;
+};
+
+void lanReturnConfirmationAndDisconnectSamePoll() {
+    HostScript script;
+    LanRoomController host([&] { return std::make_unique<ScriptedHostTransport>(script); });
+    checkStage(host.hostRoom(), "scripted host listens");
+    script.nextPoll = [](ITransport& transport) {
+        transport.onConnectionChanged(true);
+        transport.onMessage(MessageCodec::encode({.kind = MessageKind::Hello, .hello = "P2"}));
+        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
+            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::SelectCharacter,
+                                           .character = CharacterId::SmallFatFish}}));
+        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
+            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = true}}));
+    };
+    host.poll();
+    host.selectCharacter(CharacterId::SmallFatFish);
+    host.setReady(true);
+    host.startBattle(2026ULL);
+    checkStage(host.hasReadyBattleSession(), "scripted battle started");
+    const auto hostSession = host.activeSession();
+    for (std::uint64_t id = 1; id <= 60 && host.phase() == LanRoomPhase::InBattle; ++id) {
+        const auto snap = hostSession->snapshot();
+        if (snap.hp.at(0) > 0) hostSession->submit(hostSession->nextContext(kHostSeatId), EndTurn{});
+        if (snap.hp.at(1) > 0) {
+            const RequestContext ctx{id, id, snap.scopeId, kGuestSeatId, snap.battleId};
+            script.nextPoll = [ctx](ITransport& transport) {
+                transport.onMessage(MessageCodec::encode({.kind = MessageKind::Request, .requestId = ctx.id,
+                    .sequence = ctx.sequence, .context = ctx, .request = EndTurn{}}));
+            };
+        }
+        host.poll();
+    }
+    checkStage(host.phase() == LanRoomPhase::Result, "scripted battle finished");
+    host.confirmReturnToLobby();
+    checkStage(host.view().seats[0].returnConfirmed && !host.view().shouldReturnToLobby(), "await P2 confirmation");
+    script.nextPoll = [&host](ITransport& transport) {
+        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
+            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby}}));
+        checkStage(host.phase() == LanRoomPhase::Lobby, "both confirmed before disconnect");
+        transport.onConnectionChanged(false);
+    };
+    host.poll();
+    const auto view = host.view();
+    checkStage(view.phase == LanRoomPhase::Hosting && view.shouldReturnToLobby() && !view.disconnected
+        && view.activeBattleId.empty() && !host.hasReadyBattleSession() && !view.seats[1].occupied
+        && !view.seats[0].ready && script.listens == 2, "exit result and wait for another guest");
+}
+
+void lanHostingRecoversAfterFirstAcceptFailure() {
+    const auto baseline = activeLanRoomCount();
+    for (const bool failRebind : {false, true}) {
+        HostScript script;
+        script.failRebind = failRebind;
+        LanRoomController host([&] { return std::make_unique<ScriptedHostTransport>(script); });
+        checkStage(host.hostRoom(32123) && activeLanRoomCount() == baseline + 1, "hosting counted once");
+        script.nextPoll = [&script](ITransport& transport) {
+            script.port = 0;
+            transport.onConnectionChanged(false);
+            checkStage(script.listens == 1, "reopen deferred until poll returns");
+        };
+        host.poll();
+        checkStage(script.listens == 2, "first accept failure triggers exactly one rebind");
+        const auto view = host.view();
+        if (failRebind) {
+            checkStage(view.phase == LanRoomPhase::Idle && !view.lastError.empty() && view.canCreateRoom
+                && activeLanRoomCount() == baseline, "rebind failure is visible and releases room");
+        } else {
+            checkStage(view.phase == LanRoomPhase::Hosting && !view.disconnected && script.port == 32123
+                && host.boundPort() == script.port && activeLanRoomCount() == baseline + 1,
+                "listener restored on same port without double counting");
+        }
+    }
+    checkStage(activeLanRoomCount() == baseline, "room count restored after destruction");
+}
+
 } // namespace
 
 int runLanCoopTests(int& registered) {
@@ -1351,6 +1535,9 @@ int runLanCoopTests(int& registered) {
         {"lanHostInterfaceRankingAndManualSelection", lanHostInterfaceRankingAndManualSelection},
         {"lanSameSeedRematchRejectsStaleBattleRequest", lanSameSeedRematchRejectsStaleBattleRequest},
         {"lanCoopDefeatSyncWhenBothPlayersOnlyEndTurn", lanCoopDefeatSyncWhenBothPlayersOnlyEndTurn},
+        {"lanEventContinuityAfterPrivateRejection", lanEventContinuityAfterPrivateRejection},
+        {"lanReturnConfirmationAndDisconnectSamePoll", lanReturnConfirmationAndDisconnectSamePoll},
+        {"lanHostingRecoversAfterFirstAcceptFailure", lanHostingRecoversAfterFirstAcceptFailure},
     };
     int passed = 0;
     for (const auto& test : tests) {

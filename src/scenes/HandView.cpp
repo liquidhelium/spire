@@ -107,19 +107,17 @@ void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayC
 }
 
 void HandView::reset() {
-    targetLine_->stopAllActions();
-    playing_ = false;
     setCards({}, false);
     knownCards_.clear();
     resolving_ = false;
 }
 
 void HandView::setCards(std::vector<session::CardView> cards, bool interactive) {
+    cancelGesture();
     for (auto& slot : cards_) {
         if (slot.node) slot.node->removeFromParent();
     }
     cards_.clear();
-    cancelGesture();
 
     const std::size_t count = cards.size();
     cards_.reserve(count);
@@ -201,6 +199,11 @@ void HandView::setupInput() {
             cancelGesture();
         },
         .cancel = [this] {
+            targetLine_->stopAllActions();
+            if (playing_) {
+                for (auto& slot : cards_) slot.node->stopAllActions();
+                playing_ = false;
+            }
             dragging_ = false;
             pressedCardId_ = selectedCardId_ = 0;
             selectedTargetId_ = game::kInvalidActorId;
@@ -277,6 +280,12 @@ void HandView::updateCards(float dt) {
             continue;
         }
         Vec2 target = card.restPosition;
+        if (!dragging_) {
+            constexpr float nudge = 18.f;
+            if (i > 0 && cards_[i - 1].hovered) target.x += nudge;
+            if (i + 1 < cards_.size() && cards_[i + 1].hovered) target.x -= nudge;
+            target.x = std::clamp(target.x, kHandLeft + 106.f, kHandRight - 106.f);
+        }
         const bool preview = card.hovered && card.card.uid == pressedCardId_;
         const float scale = preview ? 1.32f : card.hovered ? 1.14f : 1.f;
         const float rotation = card.hovered ? 0.f : card.restRotation;
@@ -320,16 +329,25 @@ void HandView::updateTargetLine() {
 
 void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     auto* node = card.node;
-    playing_ = true;
     cancelGesture();
 
     node->setLocalZOrder(1500);
     const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
     auto* movement = Spawn::create(MoveTo::create(0.18f, destination), RotateTo::create(0.18f, 0.0f),
         ScaleTo::create(0.18f, 0.72f), FadeTo::create(0.18f, 90), nullptr);
-    node->runAction(EaseSineOut::create(movement));
+    auto* flight = EaseSineOut::create(movement);
+    if (immediateSubmit_) {
+        // Submission can synchronously rebuild the hand. Let the flying node finish independently.
+        const auto view = card.card;
+        std::erase_if(cards_, [node](const CardSlot& slot) { return slot.node == node; });
+        node->runAction(Sequence::create(flight, RemoveSelf::create(), nullptr));
+        const auto play = playCard_;
+        if (play) play(view, target);
+        return;
+    }
 
-    targetLine_->stopAllActions();
+    playing_ = true;
+    node->runAction(flight);
     targetLine_->runAction(Sequence::create(DelayTime::create(0.18f),
         CallFunc::create([this, view = card.card, target] {
             playing_ = false;

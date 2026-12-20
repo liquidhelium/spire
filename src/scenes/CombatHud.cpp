@@ -490,9 +490,16 @@ float CombatHud::playMotion(const session::GameSnapshot& before, const session::
     // 2. Drive V2 card/enemy VFX, V3 system VFX & digits, enemy-specific timeline clips, and V2 SFX from new events!
     const auto startIdx = static_cast<std::size_t>(before.eventEnd - after.eventBegin);
     float enemyDelay = 0.0f;
+    const auto hits = std::count_if(after.events.begin() + static_cast<std::ptrdiff_t>(startIdx), after.events.end(),
+        [](const auto& event) { return event.type == game::BattleEventType::DamageDealt
+            && (event.tertiaryValue > 0 || event.secondaryValue > 0); });
+    // Compress long X-cost sequences to keep every hit inside the 1.85 s motion budget.
+    const float hitInterval = hits > 11 ? 1.3f / static_cast<float>(hits - 1) : 0.13f;
+    std::size_t damageIdx = 0;
     for (std::size_t i = startIdx; i < after.events.size(); ++i) {
         const auto& e = after.events[i];
         using enum game::BattleEventType;
+        if (e.type == CommandRejected) continue;
         if (e.type == CardPlayed) {
             sfx.playSfx("play");
             if (vfx_) {
@@ -543,20 +550,24 @@ float CombatHud::playMotion(const session::GameSnapshot& before, const session::
             }
         } else if (e.type == DamageDealt) {
             const Vec2 pos = actorPosition(e.targetId).value_or(Vec2{576.0f, 560.0f});
-            const float delay = 0.14f;
+            if (e.tertiaryValue <= 0 && e.secondaryValue <= 0) continue;
+            const float delay = 0.14f + static_cast<float>(damageIdx) * hitInterval;
+            const float offsetY = -12.f * static_cast<float>(damageIdx % 3);
+            ++damageIdx;
+            duration = std::max(duration, delay + 0.35f);
             if (e.tertiaryValue > 0) {
                 // Actual HP damage -> red digits & hit VFX/SFX
                 const bool heavy = e.tertiaryValue >= 12;
                 if (vfx_) {
                     vfx_->playV3(heavy ? "critical" : "damage", pos, 0.65f, delay);
-                    vfx_->spawnDigits(e.tertiaryValue, heavy ? 1 : 0, pos + Vec2{0.0f, 44.0f}, "-", delay);
+                    vfx_->spawnDigits(e.tertiaryValue, heavy ? 1 : 0, pos + Vec2{0.0f, 44.0f + offsetY}, "-", delay);
                 }
                 sfx.playSfx(heavy ? "heavy" : "hit");
             } else if (e.secondaryValue > 0) {
                 // Completely blocked -> cyan block VFX/SFX, NO red HP damage number!
                 if (vfx_) {
                     vfx_->playV3("block", pos, 0.60f, delay);
-                    vfx_->spawnDigits(e.secondaryValue, 2, pos + Vec2{0.0f, 36.0f}, "", delay);
+                    vfx_->spawnDigits(e.secondaryValue, 2, pos + Vec2{0.0f, 36.0f + offsetY}, "", delay);
                 }
                 sfx.playSfx("block");
             }
@@ -569,6 +580,10 @@ float CombatHud::playMotion(const session::GameSnapshot& before, const session::
             }
             sfx.playSfx("armor", 0.85f);
         } else if (e.type == StatusApplied) {
+            if (const auto pos = actorPosition(e.targetId); vfx_ && pos) {
+                vfx_->playV3(assets::Act1AssetCatalog::statusV3Key(e.status), *pos, 0.58f, 0.04f);
+                duration = std::max(duration, 0.4f);
+            }
             const bool posStatus = assets::Act1AssetCatalog::isPositiveStatus(e.status);
             sfx.playSfx(e.status == game::StatusType::Poison ? "hallucination"
                       : e.status == game::StatusType::Weak ? "weak"
@@ -605,7 +620,8 @@ float CombatHud::playMotion(const session::GameSnapshot& before, const session::
 
 void CombatHud::animateCardEffect(const CardView& card, const std::unordered_map<game::ActorId, int>& previousHp,
                                   game::ActorId activePlayer, const session::GameSnapshot& snapshot) {
-    for (const auto& [id, sprite] : actors_) {
+    const auto flash = [&](game::ActorId id, Sprite* sprite) {
+        if (!sprite) return;
         const bool enemy = session::findEnemy(snapshot, id) != nullptr;
         const int hp = currentHp(snapshot, id);
         const auto before = previousHp.find(id);
@@ -613,14 +629,17 @@ void CombatHud::animateCardEffect(const CardView& card, const std::unordered_map
         const bool addressed = (card.target == game::TargetType::Self && id == activePlayer)
             || (enemy && card.target == game::TargetType::AllEnemies)
             || (!enemy && card.target == game::TargetType::AllAllies);
-        if (!damaged && !addressed) continue;
+        if (!damaged && !addressed) return;
         const Color3B color = damaged ? Color3B{255, 100, 95}
             : card.type == game::CardType::Power ? Color3B{255, 215, 110}
             : card.type == game::CardType::Attack ? Color3B{255, 255, 255}
             : enemy ? Color3B{205, 155, 255} : Color3B{110, 235, 205};
+        const auto original = sprite->getColor();
         sprite->runAction(Sequence::create(TintTo::create(0.07f, color.r, color.g, color.b),
-            TintTo::create(0.18f, 255, 255, 255), nullptr));
-    }
+            TintTo::create(0.18f, original.r, original.g, original.b), nullptr));
+    };
+    for (const auto& [id, sprite] : actors_) flash(id, sprite);
+    for (const auto& [id, actor] : animatedActors_) flash(id, actor->currentSprite());
 }
 
 } // namespace spire

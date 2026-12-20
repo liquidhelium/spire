@@ -66,6 +66,11 @@ private:
     void reply(session::ActorId recipient, const session::Update& update);
 
     session::LocalGameSession local_;
+    struct EventCursor {
+        std::string battleId;
+        std::uint64_t end = 0;
+    };
+    std::unordered_map<session::ActorId, EventCursor> lastSentEventEnd_;
     std::unordered_map<session::ActorId, std::shared_ptr<IConnection>> connections_;
     std::unordered_map<session::ActorId, std::function<void(session::Update)>> localSinks_;
     std::uint64_t nextBroadcastSequence_ = 0;

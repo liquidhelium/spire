@@ -6,6 +6,26 @@
 #include <Windows.h>
 
 namespace spire::platform {
+namespace {
+GLFWwindow* mainWindow() {
+    auto* view = static_cast<cocos2d::GLViewImpl*>(cocos2d::Director::getInstance()->getOpenGLView());
+    return view ? view->getWindow() : nullptr;
+}
+} // namespace
+
+std::string clipboardText() {
+    auto* window = mainWindow();
+    const char* text = window ? glfwGetClipboardString(window) : nullptr;
+    return text ? text : "";
+}
+
+bool setClipboardText(const std::string& text) {
+    auto* window = mainWindow();
+    if (!window || text.empty()) return false;
+    glfwSetClipboardString(window, text.c_str());
+    // GLFW's setter has no return value. Verify before reporting success.
+    return clipboardText() == text;
+}
 
 bool initializeView() {
     auto attrs = cocos2d::GLView::getGLContextAttrs();

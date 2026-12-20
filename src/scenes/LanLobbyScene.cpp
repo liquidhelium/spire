@@ -19,7 +19,7 @@
 #include "base/CCEventListenerKeyboard.h"
 #include "base/CCEventListenerMouse.h"
 #include "base/CCEventMouse.h"
-#include "platform/desktop/CCGLViewImpl-desktop.h"
+#include "platform/Viewport.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -27,16 +27,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#endif
 
 namespace spire {
 namespace {
@@ -92,12 +82,11 @@ std::string trimAscii(std::string_view sv) {
 }
 
 bool parsePort(std::string_view text, std::uint16_t& outPort) {
-    const std::string trimmed = trimAscii(text);
-    if (trimmed.empty() || trimmed.size() > 5) {
+    if (text.empty() || text.size() > 5) {
         return false;
     }
     unsigned long value = 0;
-    for (char ch : trimmed) {
+    for (char ch : text) {
         if (ch < '0' || ch > '9') {
             return false;
         }
@@ -108,122 +97,6 @@ bool parsePort(std::string_view text, std::uint16_t& outPort) {
     }
     outPort = static_cast<std::uint16_t>(value);
     return true;
-}
-
-std::string filterDigits(std::string_view raw, std::size_t maxLen) {
-    std::string result;
-    result.reserve(std::min(raw.size(), maxLen));
-    for (char ch : raw) {
-        if (ch >= '0' && ch <= '9') {
-            result.push_back(ch);
-            if (result.size() >= maxLen) {
-                break;
-            }
-        }
-    }
-    return result;
-}
-
-std::string filterIpv4Chars(std::string_view raw, std::size_t maxLen) {
-    std::string result;
-    result.reserve(std::min(raw.size(), maxLen));
-    for (char ch : raw) {
-        if ((ch >= '0' && ch <= '9') || ch == '.') {
-            result.push_back(ch);
-            if (result.size() >= maxLen) {
-                break;
-            }
-        }
-    }
-    return result;
-}
-
-void parseAddressAndPort(std::string_view raw, std::string& outIp, std::string& outPort) {
-    const std::string trimmed = trimAscii(raw);
-    const std::size_t colonPos = trimmed.find(':');
-    if (colonPos != std::string::npos) {
-        const std::string ipPart = filterIpv4Chars(trimmed.substr(0, colonPos), 45);
-        const std::string portPart = filterDigits(trimmed.substr(colonPos + 1), 5);
-        if (!ipPart.empty()) {
-            outIp = ipPart;
-        }
-        std::uint16_t parsed = 0;
-        if (parsePort(portPart, parsed)) {
-            outPort = std::to_string(parsed);
-        }
-        return;
-    }
-    const std::string ipOnly = filterIpv4Chars(trimmed, 45);
-    if (!ipOnly.empty()) {
-        outIp = ipOnly;
-    }
-}
-
-std::string readClipboardText() {
-#ifdef _WIN32
-    if (!OpenClipboard(nullptr)) {
-        return {};
-    }
-    std::string result;
-    if (HANDLE handle = GetClipboardData(CF_UNICODETEXT)) {
-        if (const auto* wstr = static_cast<const wchar_t*>(GlobalLock(handle))) {
-            const int needed = WideCharToMultiByte(CP_UTF8, 0, wstr, -1, nullptr, 0, nullptr, nullptr);
-            if (needed > 1) {
-                result.resize(static_cast<std::size_t>(needed - 1));
-                WideCharToMultiByte(CP_UTF8, 0, wstr, -1, result.data(), needed, nullptr, nullptr);
-            }
-            GlobalUnlock(handle);
-        }
-    } else if (HANDLE ansiHandle = GetClipboardData(CF_TEXT)) {
-        if (const auto* cstr = static_cast<const char*>(GlobalLock(ansiHandle))) {
-            result = cstr;
-            GlobalUnlock(ansiHandle);
-        }
-    }
-    CloseClipboard();
-    return trimAscii(result);
-#else
-    return {};
-#endif
-}
-
-bool writeClipboardText(const std::string& utf8) {
-#ifdef _WIN32
-    if (utf8.empty()) {
-        return false;
-    }
-    const int wideLen = MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, nullptr, 0);
-    if (wideLen <= 0) {
-        return false;
-    }
-    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, static_cast<SIZE_T>(wideLen) * sizeof(wchar_t));
-    if (!mem) {
-        return false;
-    }
-    auto* dst = static_cast<wchar_t*>(GlobalLock(mem));
-    if (!dst) {
-        GlobalFree(mem);
-        return false;
-    }
-    MultiByteToWideChar(CP_UTF8, 0, utf8.c_str(), -1, dst, wideLen);
-    GlobalUnlock(mem);
-
-    if (!OpenClipboard(nullptr)) {
-        GlobalFree(mem);
-        return false;
-    }
-    EmptyClipboard();
-    if (!SetClipboardData(CF_UNICODETEXT, mem)) {
-        CloseClipboard();
-        GlobalFree(mem);
-        return false;
-    }
-    CloseClipboard();
-    return true;
-#else
-    (void)utf8;
-    return false;
-#endif
 }
 
 Sprite* createCharacterPortrait(game::CharacterId character) {
@@ -461,7 +334,7 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
     _eventDispatcher->addEventListenerWithSceneGraphPriority(keyboard, this);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
-        EventListenerCustom::create(GLViewImpl::EVENT_WINDOW_RESIZED, [this](EventCustom*) { layout(); }),
+        EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }),
         this);
 
     scheduleUpdate();
@@ -482,11 +355,7 @@ void LanLobbyScene::onExit() {
 }
 
 void LanLobbyScene::layout() {
-    const Size canvas = Director::getInstance()->getOpenGLView()->getFrameSize();
-    const float scale = std::min(canvas.width / kLogicalWidth, canvas.height / kLogicalHeight);
-    background_->setContentSize(canvas);
-    root_->setScale(scale);
-    root_->setPosition({canvas.width * 0.5f, canvas.height * 0.5f});
+    platform::layout(*root_, *background_);
 }
 
 void LanLobbyScene::update(float dt) {
@@ -619,29 +488,31 @@ void LanLobbyScene::tryJoinRoom() {
 }
 
 void LanLobbyScene::handlePasteShortcut() {
-    const std::string clip = readClipboardText();
-    if (clip.empty()) {
-        return;
-    }
+    if (focusedField_ == InputField::None) return;
+    const std::string clip = trimAscii(platform::clipboardText());
+    const auto reject = [this](const char* message) {
+        localValidationError_ = message;
+        audio::AudioManager::instance().playSfx("reject");
+        refresh();
+    };
+    std::uint16_t port = 0;
     if (focusedField_ == InputField::JoinIp) {
-        parseAddressAndPort(clip, joinIpInput_, joinPortInput_);
-        audio::AudioManager::instance().playSfx("click");
-        updateInputVisuals();
-    } else if (focusedField_ == InputField::JoinPort) {
-        const std::string digits = filterDigits(clip, 5);
-        if (!digits.empty()) {
-            joinPortInput_ = digits;
-            audio::AudioManager::instance().playSfx("click");
-            updateInputVisuals();
+        const auto colon = clip.find(':');
+        const auto ip = clip.substr(0, colon);
+        if (!net::isValidConnectIPv4(ip)) return reject("粘贴失败，请提供有效的房主 IPv4 地址。");
+        if (colon != std::string::npos && !parsePort(std::string_view(clip).substr(colon + 1), port)) {
+            return reject("粘贴失败，端口必须是 1 ~ 65535 之间的整数（最多 5 位）。");
         }
-    } else if (focusedField_ == InputField::HostPort) {
-        const std::string digits = filterDigits(clip, 5);
-        if (!digits.empty()) {
-            hostPortInput_ = digits;
-            audio::AudioManager::instance().playSfx("click");
-            updateInputVisuals();
-        }
+        joinIpInput_ = ip;
+        if (colon != std::string::npos) joinPortInput_ = std::to_string(port);
+    } else {
+        if (!parsePort(clip, port)) return reject("粘贴失败，端口必须是 1 ~ 65535 之间的整数（最多 5 位）。");
+        auto& field = focusedField_ == InputField::HostPort ? hostPortInput_ : joinPortInput_;
+        field = std::to_string(port);
     }
+    localValidationError_.clear();
+    audio::AudioManager::instance().playSfx("click");
+    refresh();
 }
 
 void LanLobbyScene::refresh() {
@@ -736,15 +607,8 @@ void LanLobbyScene::refresh() {
             updateInputVisuals();
         });
         addKey("粘贴地址", {946.0f, 444.0f}, {184.0f, 34.0f}, [this](Ref*) {
-            const std::string clip = readClipboardText();
-            if (clip.empty()) {
-                audio::AudioManager::instance().playSfx("reject");
-                return;
-            }
-            audio::AudioManager::instance().playSfx("click");
-            parseAddressAndPort(clip, joinIpInput_, joinPortInput_);
             focusedField_ = InputField::JoinIp;
-            updateInputVisuals();
+            handlePasteShortcut();
         });
 
         skin::body(*content_, "房主端口：", {658.0f, 386.0f}, 16.0f, {120.0f, 28.0f}, skin::white);
@@ -841,7 +705,7 @@ void LanLobbyScene::refresh() {
 
     if (isHostView) {
         const auto showCopyToast = [this](const std::string& labelText, const std::string& addr) {
-            if (writeClipboardText(addr)) {
+            if (platform::setClipboardText(addr)) {
                 audio::AudioManager::instance().playSfx("confirm");
                 toastText_ = "已复制 " + labelText + "：" + addr;
             } else {

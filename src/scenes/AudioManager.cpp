@@ -1,6 +1,7 @@
 #include "scenes/AudioManager.hpp"
 
 #include "platform/Audio.hpp"
+#include "platform/Viewport.hpp"
 #include "json/document.h"
 #include "platform/CCFileUtils.h"
 
@@ -68,6 +69,7 @@ void AudioManager::ensureLoaded() {
 }
 
 void AudioManager::playSfx(std::string_view cueId, float volumeScale, int minIntervalMs) {
+    if (platform::backgroundPolling) return;
     ensureLoaded();
     if (sfxMuted_ || sfxVolume_ <= 0.001f || cueId.empty()) return;
 
@@ -88,6 +90,7 @@ void AudioManager::playSfx(std::string_view cueId, float volumeScale, int minInt
 }
 
 void AudioManager::playSceneBgm(BgmScene scene) {
+    if (platform::backgroundPolling) return;
     ensureLoaded();
     if (scene == BgmScene::None) {
         stopBgm();
@@ -96,7 +99,6 @@ void AudioManager::playSceneBgm(BgmScene scene) {
     if (scene == currentScene_ && platform::audio::playingMusic()) return;
 
     stopBgm();
-    currentScene_ = scene;
 
     const BgmTrackSpec& spec = bgmSpec(scene);
     currentTrackGain_ = spec.gainMultiplier;
@@ -126,6 +128,7 @@ void AudioManager::playSceneBgm(BgmScene scene) {
     if (chosenFile.empty()) return;
 
     platform::audio::playMusic(chosenFile, musicGain());
+    currentScene_ = scene;
 }
 
 void AudioManager::stopBgm() {

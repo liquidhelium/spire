@@ -3,12 +3,14 @@
 #include "spire/game/run/Adventure.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <stdexcept>
 #include <utility>
 
 namespace spire::net {
 namespace {
+std::atomic_size_t activeRooms{0};
 
 std::string trimCopy(std::string_view sv) {
     std::size_t start = 0;
@@ -38,6 +40,20 @@ session::PlayerSetupView buildOfficialSeatSetup(session::ActorId seatId, game::C
 }
 
 } // namespace
+
+std::size_t activeLanRoomCount() noexcept {
+    return activeRooms.load(std::memory_order_relaxed);
+}
+
+void LanRoomController::setPhase(LanRoomPhase phase) {
+    const bool wasActive = roomState_.phase != LanRoomPhase::Idle;
+    const bool active = phase != LanRoomPhase::Idle;
+    if (wasActive != active) {
+        if (active) activeRooms.fetch_add(1, std::memory_order_relaxed);
+        else activeRooms.fetch_sub(1, std::memory_order_relaxed);
+    }
+    roomState_.phase = phase;
+}
 
 void setDefaultLanControllerFactory(LanControllerFactory factory) {
     if (factory) {
@@ -80,8 +96,8 @@ void LanRoomController::resetInternalState(bool keepNotice) {
     hostLanAddresses_.clear();
     primaryHostAddress_.clear();
 
+    setPhase(LanRoomPhase::Idle);
     roomState_ = {};
-    roomState_.phase = LanRoomPhase::Idle;
     roomState_.seats[0].seatId = kHostSeatId;
     roomState_.seats[1].seatId = kGuestSeatId;
 
@@ -203,7 +219,12 @@ bool LanRoomController::startHostListening(std::uint16_t port) {
         transport_->poll();
         transport_.reset();
     }
-    transport_ = transportFactory_();
+    try {
+        transport_ = transportFactory_();
+    } catch (const std::exception&) {
+        lastError_ = "无法初始化网络传输模块";
+        return false;
+    }
     if (!transport_) {
         lastError_ = "无法初始化网络传输模块";
         return false;
@@ -249,7 +270,7 @@ bool LanRoomController::hostRoom(std::uint16_t port, std::string playerName) {
 
     roomState_ = {};
     roomState_.roomRevision = 1;
-    roomState_.phase = LanRoomPhase::Hosting;
+    setPhase(LanRoomPhase::Hosting);
     roomState_.assignedSeatId = kHostSeatId;
     roomState_.seats[0] = LanSeatState{
         .seatId = kHostSeatId,
@@ -310,7 +331,7 @@ bool LanRoomController::joinRoom(std::string_view hostIp, std::uint16_t port,
     bindTransportCallbacks();
 
     roomState_ = {};
-    roomState_.phase = LanRoomPhase::Connecting;
+    setPhase(LanRoomPhase::Connecting);
     roomState_.assignedSeatId = kGuestSeatId;
     roomState_.seats[0].seatId = kHostSeatId;
     roomState_.seats[1].seatId = kGuestSeatId;
@@ -523,6 +544,10 @@ void LanRoomController::onTransportConnectionChanged(bool connected) {
         } else {
             if (guestTcpConnected_ || roomState_.seats[1].connected) {
                 handleGuestDisconnectedOnHost("队友连接已断开");
+            } else if (roomState_.phase == LanRoomPhase::Hosting && transport_ && transport_->boundPort() == 0
+                       && !pendingReopenReason_) {
+                // A failed first accept can close the listener before reporting a connected peer.
+                pendingReopenReason_ = "访客接入失败";
             }
         }
         return;
@@ -597,7 +622,7 @@ void LanRoomController::handleHostMessage(std::span<const std::uint8_t> bytes) {
             .ready = false,
             .returnConfirmed = false,
         };
-        roomState_.phase = LanRoomPhase::Lobby;
+        setPhase(LanRoomPhase::Lobby);
         ++roomState_.roomRevision;
         roomState_.statusNotice = roomState_.seats[1].playerName + " 已加入房间，请选择角色并准备";
         statusText_ = roomState_.statusNotice;
@@ -656,6 +681,7 @@ void LanRoomController::handleGuestMessage(std::span<const std::uint8_t> bytes) 
         const bool enteringLobby = (roomState_.phase != LanRoomPhase::Lobby
             && decoded->roomState->phase == LanRoomPhase::Lobby);
         handshakeCompleted_ = true;
+        setPhase(decoded->roomState->phase);
         roomState_ = *decoded->roomState;
         roomState_.assignedSeatId = kGuestSeatId;
         localSeatId_ = kGuestSeatId;
@@ -762,7 +788,7 @@ void LanRoomController::handleHostRoomCommand(session::ActorId senderSeat, const
             roomState_.seats[0].returnConfirmed = false;
             roomState_.seats[1].returnConfirmed = false;
             roomState_.activeBattleId.clear();
-            roomState_.phase = LanRoomPhase::Lobby;
+            setPhase(LanRoomPhase::Lobby);
             roomState_.statusNotice = "双方已返回房间，准备状态已清空，可再次开战";
             statusText_ = roomState_.statusNotice;
             if (hostSession_) hostSession_->clearBattle();
@@ -838,7 +864,7 @@ void LanRoomController::handleHostStartBattle(session::ActorId senderSeat, std::
     roomState_.matchNumber = nextMatch;
     roomState_.activeSeed = seed;
     roomState_.activeBattleId = snap.battleId;
-    roomState_.phase = LanRoomPhase::InBattle;
+    setPhase(LanRoomPhase::InBattle);
     ++roomState_.roomRevision;
     roomState_.statusNotice = "合作战斗开始（" + snap.battleId + "）";
     statusText_ = roomState_.statusNotice;
@@ -851,7 +877,7 @@ void LanRoomController::syncHostBattleCompletion() {
     const auto snap = hostSession_->snapshot();
     if (snap.battleId != roomState_.activeBattleId || snap.battleId.empty()) return;
     if (snap.battlePhase == game::BattlePhase::Victory || snap.battlePhase == game::BattlePhase::Defeat) {
-        roomState_.phase = LanRoomPhase::Result;
+        setPhase(LanRoomPhase::Result);
         roomState_.seats[0].returnConfirmed = false;
         roomState_.seats[1].returnConfirmed = false;
         ++roomState_.roomRevision;
@@ -895,7 +921,7 @@ void LanRoomController::reopenHostAfterGuestDisconnect(std::string reason) {
         .returnConfirmed = false,
     };
     roomState_.seats[0].ready = false;
-    roomState_.phase = LanRoomPhase::Hosting;
+    setPhase(LanRoomPhase::Hosting);
     ++roomState_.roomRevision;
     roomState_.statusNotice = reason + "，房间已恢复等待加入";
     statusText_ = roomState_.statusNotice;

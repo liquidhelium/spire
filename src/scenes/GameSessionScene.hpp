@@ -1,6 +1,11 @@
 #pragma once
 
+#ifndef SPIRE_ENABLE_LAN
+#define SPIRE_ENABLE_LAN 1
+#endif
+#if SPIRE_ENABLE_LAN
 #include "spire/net/LanRoomController.hpp"
+#endif
 #include "spire/session/GameSession.hpp"
 #include "spire/session/SessionFactory.hpp"
 #include "2d/CCScene.h"
@@ -8,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace cocos2d {
 class LayerColor;
@@ -22,10 +28,13 @@ class HandView;
 class GameSessionScene final : public cocos2d::Scene {
 public:
     static GameSessionScene* create(std::shared_ptr<session::IGameSession>, session::SessionFactory);
+#if SPIRE_ENABLE_LAN
     static GameSessionScene* createForLan(std::shared_ptr<net::LanRoomController>, session::SessionFactory);
+#endif
 
 private:
     enum class ModalKind { None, Log, Deck, Relics, Audio, DrawPile };
+#if SPIRE_ENABLE_LAN
     struct PendingRequest {
         game::ActorId playerId = game::kInvalidActorId;
         std::uint64_t requestId = 0;
@@ -33,8 +42,9 @@ private:
         std::unordered_map<game::ActorId, int> previousHp;
         float elapsed = 0.0f;
     };
+#endif
 
-    bool initWithSession(std::shared_ptr<session::IGameSession>, std::shared_ptr<net::LanRoomController> = nullptr);
+    bool initWithSession(std::shared_ptr<session::IGameSession>);
     void onEnter() override;
     void onExit() override;
     void update(float) override;
@@ -48,7 +58,13 @@ private:
     void mergeLog(const session::GameSnapshot&);
     void showError(session::SessionError, const std::string& customMessage = {});
     [[nodiscard]] bool canAct() const;
+#if SPIRE_ENABLE_LAN
+    [[nodiscard]] bool isLan() const { return lan_ != nullptr; }
     [[nodiscard]] bool isLanDisconnected() const { return lan_ && lan_->view().disconnected; }
+#else
+    [[nodiscard]] bool isLan() const { return false; }
+    [[nodiscard]] bool isLanDisconnected() const { return false; }
+#endif
     [[nodiscard]] bool anyModalOpen() const { return modal_ != ModalKind::None || snapshot_.selection.has_value() || isLanDisconnected(); }
     void renderReward();
     void renderResult();
@@ -60,7 +76,6 @@ private:
     [[nodiscard]] cocos2d::Vec2 targetPosition(std::optional<game::ActorId>) const;
 
     std::shared_ptr<session::IGameSession> session_;
-    std::shared_ptr<net::LanRoomController> lan_;
     session::SessionFactory sessions_;
     session::GameSnapshot snapshot_;
     game::ActorId activePlayerId_ = game::kInvalidActorId;
@@ -80,10 +95,13 @@ private:
     ModalKind modal_ = ModalKind::None;
     float motionRemaining_ = 0.0f;
     bool submitting_ = false;
+#if SPIRE_ENABLE_LAN
+    std::shared_ptr<net::LanRoomController> lan_;
     std::optional<PendingRequest> pendingRequest_;
     std::uint64_t lastLanRoomRevision_ = 0;
     bool lanDisconnectShown_ = false;
     bool lanTimeoutWarned_ = false;
+#endif
     cocos2d::LayerColor* background_ = nullptr;
     cocos2d::LayerGradient* gradient_ = nullptr;
     cocos2d::Node* root_ = nullptr;

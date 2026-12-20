@@ -8,10 +8,7 @@ int music = AudioEngine::INVALID_AUDIO_ID;
 }
 
 bool playEffect(const std::string& file, float gain) {
-    cocos2d::AudioProfile cue;
-    cue.name = file;
-    cue.maxInstances = 3;
-    return AudioEngine::play2d(file, false, gain, &cue) != AudioEngine::INVALID_AUDIO_ID;
+    return AudioEngine::play2d(file, false, gain) != AudioEngine::INVALID_AUDIO_ID;
 }
 
 void playMusic(const std::string& file, float gain) {

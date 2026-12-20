@@ -53,9 +53,14 @@ struct LanLobbyView {
     bool canStartBattle = false;
     bool canConfirmReturn = false;
     bool canLeaveRoom = false;
+
+    [[nodiscard]] bool shouldReturnToLobby() const noexcept {
+        return !disconnected && (phase == LanRoomPhase::Lobby || phase == LanRoomPhase::Hosting);
+    }
 };
 
 using TransportFactory = std::function<std::unique_ptr<ITransport>()>;
+[[nodiscard]] std::size_t activeLanRoomCount() noexcept;
 
 class LanRoomController {
 public:
@@ -104,6 +109,7 @@ private:
     using Clock = std::chrono::steady_clock;
 
     void resetInternalState(bool keepNotice);
+    void setPhase(LanRoomPhase phase);
     void teardownTransport();
     bool startHostListening(std::uint16_t port);
     void bindTransportCallbacks();

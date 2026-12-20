@@ -52,5 +52,7 @@ bool initializeView() {
 
 const char* fontName(bool monospace) { return monospace ? "monospace" : "sans-serif"; }
 bool touchFirst() { return true; }
+std::string clipboardText() { return {}; }
+bool setClipboardText(const std::string&) { return false; }
 bool prefersReducedMotion() { return display.reducedMotion; }
 } // namespace spire::platform

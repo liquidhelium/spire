@@ -142,16 +142,24 @@ void RemoteGameSession::markDisconnected(std::string reason) {
 
 HostGameSession::HostGameSession() = default;
 void HostGameSession::attach(ActorId playerId, std::shared_ptr<IConnection> connection) {
+    lastSentEventEnd_.erase(playerId);
     connections_[playerId] = std::move(connection);
     reply(playerId, Update{.accepted = true, .snapshot = local_.snapshot()});
 }
-void HostGameSession::detach(ActorId playerId) { connections_.erase(playerId); }
+void HostGameSession::detach(ActorId playerId) {
+    connections_.erase(playerId);
+    if (!localSinks_.contains(playerId)) lastSentEventEnd_.erase(playerId);
+}
 
 void HostGameSession::attachLocalSink(ActorId playerId, std::function<void(Update)> sink) {
+    lastSentEventEnd_.erase(playerId);
     localSinks_[playerId] = std::move(sink);
     reply(playerId, Update{.accepted = true, .snapshot = local_.snapshot()});
 }
-void HostGameSession::detachLocalSink(ActorId playerId) { localSinks_.erase(playerId); }
+void HostGameSession::detachLocalSink(ActorId playerId) {
+    localSinks_.erase(playerId);
+    if (!connections_.contains(playerId)) lastSentEventEnd_.erase(playerId);
+}
 
 GameSnapshot HostGameSession::tailoredSnapshot(ActorId recipient) const {
     return tailorFor(recipient, local_.snapshot());
@@ -174,6 +182,11 @@ GameSnapshot HostGameSession::tailorFor(ActorId recipient, GameSnapshot snapshot
     if (snapshot.selection && snapshot.selection->playerId != recipient) snapshot.selection->candidates.clear();
     // Keep event indices stable without revealing the contents of another hand.
     for (auto& event : snapshot.events) {
+        if (event.type == game::BattleEventType::CommandRejected && event.sourceId != recipient) {
+            // An anonymous rejection occupies one index but has no visible log entry.
+            event = game::BattleEvent{.type = game::BattleEventType::CommandRejected};
+            continue;
+        }
         const bool privateCard = event.type == game::BattleEventType::CardDrawn
             || event.type == game::BattleEventType::CardMoved || event.type == game::BattleEventType::CardUpgraded;
         if (privateCard && event.targetId != recipient) {
@@ -185,14 +198,31 @@ GameSnapshot HostGameSession::tailorFor(ActorId recipient, GameSnapshot snapshot
 }
 
 void HostGameSession::reply(ActorId recipient, const Update& update) {
-    Update tailored{update.context, update.accepted, update.error, update.message, tailorFor(recipient, update.snapshot)};
-    if (const auto localIt = localSinks_.find(recipient); localIt != localSinks_.end() && localIt->second) {
+    const auto localIt = localSinks_.find(recipient);
+    const auto it = connections_.find(recipient);
+    const auto connection = it != connections_.end() ? it->second : nullptr;
+    const bool hasSink = localIt != localSinks_.end() && localIt->second;
+    if (!hasSink && (!connection || !connection->connected())) return;
+
+    auto snapshot = update.snapshot;
+    auto& cursor = lastSentEventEnd_[recipient];
+    if (cursor.battleId != snapshot.battleId) cursor = {snapshot.battleId, 0};
+    if (!snapshot.battleId.empty() && cursor.end < snapshot.eventBegin) {
+        // A private rejection advanced the shared event log without a broadcast.
+        const auto full = local_.snapshot();
+        if (full.battleId == snapshot.battleId && cursor.end <= snapshot.eventEnd
+            && snapshot.eventEnd <= full.events.size()) {
+            snapshot.events.assign(full.events.begin() + static_cast<std::ptrdiff_t>(cursor.end),
+                                   full.events.begin() + static_cast<std::ptrdiff_t>(snapshot.eventEnd));
+            snapshot.eventBegin = cursor.end;
+        }
+    }
+    cursor.end = std::max(cursor.end, snapshot.eventEnd);
+    Update tailored{update.context, update.accepted, update.error, update.message, tailorFor(recipient, std::move(snapshot))};
+    if (hasSink) {
         auto sink = localIt->second;
         sink(tailored);
     }
-    const auto it = connections_.find(recipient);
-    if (it == connections_.end()) return;
-    const auto connection = it->second;
     if (!connection || !connection->connected()) return;
     sendFrame(*connection, WireMessage{.kind = MessageKind::Update, .requestId = update.context.id,
         .sequence = ++nextBroadcastSequence_, .context = update.context, .update = std::move(tailored)});
@@ -267,6 +297,7 @@ void HostGameSession::processAuthoritative(ActorId playerId, const RequestContex
     for (auto& update : local_.drainUpdates()) {
         if (opening && update.accepted) {
             ++hostGeneration_;
+            lastSentEventEnd_.clear();
             responses_.clear(); order_.clear();
         }
         const Key receipt{hostGeneration_, playerId, context.id};
@@ -287,6 +318,7 @@ void HostGameSession::processAuthoritative(ActorId playerId, const RequestContex
 
 GameSnapshot HostGameSession::startAuthoritativeBattle(const StartCoopBattle& start) {
     ++hostGeneration_;
+    lastSentEventEnd_.clear();
     responses_.clear();
     order_.clear();
     const auto ctx = local_.nextContext(1);
@@ -299,6 +331,7 @@ GameSnapshot HostGameSession::startAuthoritativeBattle(const StartCoopBattle& st
 
 void HostGameSession::clearBattle() {
     ++hostGeneration_;
+    lastSentEventEnd_.clear();
     responses_.clear();
     order_.clear();
     local_.disconnect();

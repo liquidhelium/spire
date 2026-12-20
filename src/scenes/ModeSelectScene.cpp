@@ -2,10 +2,15 @@
 
 #include "platform/Viewport.hpp"
 #include "scenes/CharacterSelectScene.hpp"
-#include "scenes/LanLobbyScene.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/MainMenuScene.hpp"
+#ifndef SPIRE_ENABLE_LAN
+#define SPIRE_ENABLE_LAN 1
+#endif
+#if SPIRE_ENABLE_LAN
+#include "scenes/LanLobbyScene.hpp"
 #include "spire/net/LanRoomController.hpp"
+#endif
 
 #include "2d/CCMenu.h"
 #include "base/CCDirector.h"
@@ -116,6 +121,7 @@ bool ModeSelectScene::init() {
     });
     backBtn->setPosition({146, 66});
 
+#if SPIRE_ENABLE_LAN
     auto* lanBtn = skin::key("局域网合作 (2P) · TCP 联机", {356, 54}, [this](Ref*) {
         if (auto* next = LanLobbyScene::create(sessions_, net::createDefaultLanController())) {
             Director::getInstance()->replaceScene(next);
@@ -124,6 +130,9 @@ bool ModeSelectScene::init() {
     lanBtn->setPosition({922, 66});
 
     auto* menu = Menu::create(soloBtn, coopBtn, lanBtn, backBtn, nullptr);
+#else
+    auto* menu = Menu::create(soloBtn, coopBtn, backBtn, nullptr);
+#endif
     menu->setPosition(Vec2::ZERO);
     root_->addChild(menu);
 

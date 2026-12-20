@@ -22,6 +22,7 @@ public:
     void update(float) override;
     void setHandlers(ResolveTarget, TargetPosition, PlayCard);
     void setCards(std::vector<session::CardView>, bool interactive);
+    void setImmediateSubmit(bool value) { immediateSubmit_ = value; }
     void reset();
     void setResolving(bool value) {
         resolving_ = value;
@@ -71,5 +72,6 @@ private:
     cocos2d::Vec2 grabOffset_;
     bool dragging_ = false;
     bool playing_ = false;
+    bool immediateSubmit_ = false;
 };
 } // namespace spire

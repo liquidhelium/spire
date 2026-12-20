@@ -101,6 +101,19 @@ std::string merchantRecommendClip(game::MerchantId m) {
     return m == game::MerchantId::WhiteDragon ? "appraise" : "recommend";
 }
 
+std::string soldOutClip(game::MerchantId merchant) {
+    const char* clip = merchant == game::MerchantId::Doubao ? "empty"
+        : merchant == game::MerchantId::WhiteDragon ? "hoard" : nullptr;
+    if (!clip) return "refuse";
+    const auto* timeline = assets::Act1AssetCatalog::instance().actorTimeline(
+        assets::Act1AssetCatalog::merchantActorId(merchant));
+    if (timeline) {
+        const auto it = timeline->clips.find(clip);
+        if (it != timeline->clips.end() && !it->second.frames.empty()) return clip;
+    }
+    return "refuse";
+}
+
 const char* stationStatus(const session::StationView& st) {
     if (st.isVault) return st.freeRelicChoices.empty() ? "联合商店已开放" : "领取赠礼后开放交易";
     switch (st.campfireState) {
@@ -407,7 +420,9 @@ void StationView::showStock(Menu& menu) {
                 deckPick_ = 0;
                 const auto& selected = *selectedOffer_;
                 audio::AudioManager::instance().playSfx(selected.canBuy ? "select" : "reject");
-                playMerchantReaction(selected.merchant, selected.canBuy ? merchantRecommendClip(selected.merchant) : "refuse");
+                const auto clip = selected.remainingStock <= 0 ? soldOutClip(selected.merchant)
+                    : selected.canBuy ? merchantRecommendClip(selected.merchant) : "refuse";
+                playMerchantReaction(selected.merchant, clip);
                 rebuildShelf();
             });
         tile->setPosition({x, y});

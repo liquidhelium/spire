@@ -85,6 +85,7 @@ target("spire_assets")
 
 target("spire")
     set_kind("binary")
+    add_defines("SPIRE_ENABLE_LAN=1")
     set_languages("cxx20")
     set_runtimes("MD")
     set_warnings("allextra")

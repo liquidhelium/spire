@@ -294,7 +294,7 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
             return true;
         },
         .move = [this](Vec2 point) {
-            if (input_.dragged()) applyScroll(dragStartScrollY_ + point.y - input_.start().y);
+            if (input_.dragged()) applyScroll(dragStartScrollY_ - (point.y - input_.start().y));
         },
         .release = [this](Vec2 point) {
             if (input_.dragged() || !kViewport.containsPoint(point) || (isBlocked_ && isBlocked_())) return;
