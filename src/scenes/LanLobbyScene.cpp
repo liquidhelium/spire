@@ -3,6 +3,7 @@
 #include "scenes/AudioManager.hpp"
 #include "scenes/GameSessionScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "spire/net/Transport.hpp"
 
@@ -187,7 +188,7 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
     skin::traces(*root_);
     root_->addChild(content_, 0);
 
-    toastLabel_ = Label::createWithSystemFont("", "Microsoft YaHei", 32.0f);
+    toastLabel_ = Label::createWithSystemFont("", platform::fontName(), 32.0f);
     toastLabel_->setScale(0.5f);
     toastLabel_->setAlignment(TextHAlignment::CENTER, TextVAlignment::CENTER);
     toastLabel_->setDimensions(1020.0f * 2.0f, 28.0f * 2.0f);
@@ -241,7 +242,7 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
             return;
         }
 
-        if (key == EventKeyboard::KeyCode::KEY_TAB) {
+        if (key == EventKeyboard::KeyCode::KEY_TAB && !platform::touchFirst()) {
             switch (focusedField_) {
             case InputField::None:
                 focusedField_ = InputField::HostPort;
@@ -262,17 +263,16 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
         }
 
         if (key == EventKeyboard::KeyCode::KEY_ESCAPE) {
-            if (focusedField_ != InputField::None) {
-                focusedField_ = InputField::None;
-                updateInputVisuals();
-            }
+            if (focusedField_ != InputField::None) finishEditing();
             return;
         }
 
         if (key == EventKeyboard::KeyCode::KEY_RETURN ||
             key == EventKeyboard::KeyCode::KEY_ENTER ||
             key == EventKeyboard::KeyCode::KEY_KP_ENTER) {
-            if (focusedField_ == InputField::HostPort) {
+            if (keypadLabel_) {
+                finishEditing();
+            } else if (focusedField_ == InputField::HostPort) {
                 tryHostRoom();
             } else if (focusedField_ == InputField::JoinIp ||
                        focusedField_ == InputField::JoinPort) {
@@ -281,49 +281,10 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
             return;
         }
 
-        if (focusedField_ == InputField::None) {
-            return;
-        }
-
-        std::string* target = nullptr;
-        std::size_t maxLen = 5;
-        bool allowDot = false;
-        if (focusedField_ == InputField::HostPort) {
-            target = &hostPortInput_;
-        } else if (focusedField_ == InputField::JoinIp) {
-            target = &joinIpInput_;
-            maxLen = 45;
-            allowDot = true;
-        } else if (focusedField_ == InputField::JoinPort) {
-            target = &joinPortInput_;
-        }
-        if (!target) {
-            return;
-        }
-
-        if (key == EventKeyboard::KeyCode::KEY_BACKSPACE) {
-            if (!target->empty()) {
-                target->pop_back();
-                updateInputVisuals();
-            }
-            return;
-        }
-
-        if (allowDot && (key == EventKeyboard::KeyCode::KEY_PERIOD ||
-                         key == EventKeyboard::KeyCode::KEY_KP_DELETE)) {
-            if (target->size() < maxLen) {
-                target->push_back('.');
-                updateInputVisuals();
-            }
-            return;
-        }
-
-        if (const auto digit = keyCodeToDigit(key)) {
-            if (target->size() < maxLen) {
-                target->push_back(*digit);
-                updateInputVisuals();
-            }
-        }
+        if (key == EventKeyboard::KeyCode::KEY_BACKSPACE) editField('\b');
+        else if (key == EventKeyboard::KeyCode::KEY_PERIOD || key == EventKeyboard::KeyCode::KEY_KP_DELETE)
+            editField('.');
+        else if (const auto digit = keyCodeToDigit(key)) editField(*digit);
     };
     keyboard->onKeyReleased = [this](EventKeyboard::KeyCode key, Event*) {
         if (key == EventKeyboard::KeyCode::KEY_CTRL ||
@@ -418,7 +379,36 @@ LanLobbyScene::ViewSignature LanLobbyScene::makeSignature(const net::LanLobbyVie
     return sig;
 }
 
+std::string& LanLobbyScene::focusedValue() {
+    if (focusedField_ == InputField::JoinIp) return joinIpInput_;
+    return focusedField_ == InputField::HostPort ? hostPortInput_ : joinPortInput_;
+}
+
+void LanLobbyScene::editField(char key) {
+    if (focusedField_ == InputField::None) return;
+    const bool ip = focusedField_ == InputField::JoinIp;
+    auto& field = focusedValue();
+    if (key == '\b') {
+        if (!field.empty()) field.pop_back();
+    } else if (key == '\0') {
+        field.clear();
+    } else if ((key != '.' || ip) && field.size() < (ip ? 15u : 5u)) {
+        field.push_back(key);
+    }
+    updateInputVisuals();
+}
+
+void LanLobbyScene::finishEditing() {
+    focusedField_ = InputField::None;
+    if (keypadLabel_) refresh();
+    else updateInputVisuals();
+}
+
 void LanLobbyScene::updateInputVisuals() {
+    if (keypadLabel_) {
+        keypadLabel_->setString(focusedValue() + "_");
+        return;
+    }
     auto updateBox = [](DrawNode* box, Label* label, const Rect& rect,
                         const std::string& value, const std::string& placeholder, bool focused) {
         if (!box || !label) {
@@ -476,7 +466,7 @@ void LanLobbyScene::tryJoinRoom() {
     }
     const std::string ip = trimAscii(joinIpInput_);
     if (ip.empty()) {
-        localValidationError_ = "请输入房主 IPv4 地址（或点击“填入本机 127.0.0.1”进行本机双开测试）。";
+        localValidationError_ = "请输入房主的局域网或 Tailscale IPv4 地址。";
         audio::AudioManager::instance().playSfx("reject");
         refresh();
         return;
@@ -490,13 +480,15 @@ void LanLobbyScene::tryJoinRoom() {
 void LanLobbyScene::handlePasteShortcut() {
     if (focusedField_ == InputField::None) return;
     const std::string clip = trimAscii(platform::clipboardText());
+    const auto fieldType = focusedField_;
+    if (platform::touchFirst()) focusedField_ = InputField::None;
     const auto reject = [this](const char* message) {
         localValidationError_ = message;
         audio::AudioManager::instance().playSfx("reject");
         refresh();
     };
     std::uint16_t port = 0;
-    if (focusedField_ == InputField::JoinIp) {
+    if (fieldType == InputField::JoinIp) {
         const auto colon = clip.find(':');
         const auto ip = clip.substr(0, colon);
         if (!net::isValidConnectIPv4(ip)) return reject("粘贴失败，请提供有效的房主 IPv4 地址。");
@@ -507,7 +499,7 @@ void LanLobbyScene::handlePasteShortcut() {
         if (colon != std::string::npos) joinPortInput_ = std::to_string(port);
     } else {
         if (!parsePort(clip, port)) return reject("粘贴失败，端口必须是 1 ~ 65535 之间的整数（最多 5 位）。");
-        auto& field = focusedField_ == InputField::HostPort ? hostPortInput_ : joinPortInput_;
+        auto& field = fieldType == InputField::HostPort ? hostPortInput_ : joinPortInput_;
         field = std::to_string(port);
     }
     localValidationError_.clear();
@@ -523,11 +515,12 @@ void LanLobbyScene::refresh() {
     hostPortLabel_ = nullptr;
     joinIpLabel_ = nullptr;
     joinPortLabel_ = nullptr;
+    keypadLabel_ = nullptr;
 
     const net::LanLobbyView view = controller_->view();
     lastViewSig_ = makeSignature(view);
 
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu, 3);
 
@@ -540,8 +533,39 @@ void LanLobbyScene::refresh() {
     };
 
     if (view.phase == net::LanRoomPhase::Idle) {
+        const bool touch = platform::touchFirst();
+        if (touch && focusedField_ != InputField::None) {
+            const bool ip = focusedField_ == InputField::JoinIp;
+            skin::heading(*content_, "03 // LAN INPUT", ip ? "房主 IPv4 地址" :
+                          focusedField_ == InputField::HostPort ? "监听端口" : "房主端口");
+            addChamferPanel(*content_, {268, 553, 616, 92}, 10, skin::panel, Color4F(skin::cyan));
+            keypadLabel_ = makeInputLabel(*content_, {576, 599}, {580, 82}, 44, platform::fontName(true));
+            updateInputVisuals();
+            constexpr std::string_view digits = "123456789.0";
+            for (int i = 0; i < 11; ++i) {
+                const char ch = digits[i];
+                if (ch == '.' && !ip) continue;
+                addKey(std::string(1, ch), {368.f + 208.f * (i % 3), 475.f - 98.f * (i / 3)},
+                       {192, 82}, [this, ch](Ref*) { editField(ch); });
+            }
+            addKey("退格", {784, 181}, {192, 82}, [this](Ref*) { editField('\b'); });
+            addKey("清空", {368, 78}, {192, 76}, [this](Ref*) { editField('\0'); });
+            addKey("完成", {680, 78}, {400, 76}, [this](Ref*) { finishEditing(); }, true);
+            return;
+        }
+        const auto inputTarget = [this, menu, touch](InputField field, Rect rect) {
+            if (!touch) return;
+            auto* target = MenuItem::create([this, field](Ref*) {
+                focusedField_ = field;
+                localValidationError_.clear();
+                refresh();
+            });
+            target->setPosition({rect.getMidX(), rect.getMidY()});
+            target->setContentSize(rect.size);
+            menu->addChild(target);
+        };
         skin::heading(*content_, "03 // LAN CO-OP", "局域网双人合作");
-        skin::caption(*content_, "TCP 联机   /   房主 P1 · 访客 P2",
+        skin::caption(*content_, "单场合作战斗   /   房主 P1 · 访客 P2",
                       {1100.0f, 726.0f}, 22.0f, 340.0f, skin::cyan)
             ->setAnchorPoint({1.0f, 0.5f});
 
@@ -556,10 +580,10 @@ void LanLobbyScene::refresh() {
             ->setAnchorPoint({0.0f, 0.5f});
 
         const auto localIfaces = net::detectLocalNetworkInterfaces();
-        skin::body(*content_, "本机局域网网卡（优先物理网卡）：", {76.0f, 540.0f},
+        skin::body(*content_, "本机地址（同一局域网或 Tailscale）：", {76.0f, 540.0f},
                    15.0f, {456.0f, 24.0f}, skin::muted);
         if (localIfaces.empty()) {
-            skin::body(*content_, "未检测到局域网网卡（仅本机回环可用）", {76.0f, 508.0f},
+            skin::body(*content_, "未发现可用地址，请连接 Wi-Fi 或 Tailscale", {76.0f, 508.0f},
                        15.0f, {456.0f, 24.0f}, kGold);
         } else {
             const std::size_t maxShown = std::min<std::size_t>(localIfaces.size(), 3);
@@ -576,9 +600,10 @@ void LanLobbyScene::refresh() {
                    15.5f, {456.0f, 24.0f}, skin::white);
         hostPortRect_ = {164.0f, 368.0f, 280.0f, 46.0f};
         hostPortBox_ = skin::layer(*content_, -1);
-        hostPortLabel_ = makeInputLabel(*content_, {304.0f, 391.0f}, hostPortRect_.size, 22.0f, "Consolas");
+        hostPortLabel_ = makeInputLabel(*content_, {304, 391}, hostPortRect_.size, 22, platform::fontName(true));
+        inputTarget(InputField::HostPort, hostPortRect_);
 
-        skin::caption(*content_, "创建后将显示可复制的房主地址，发给访客即可加入",
+        skin::caption(*content_, touch ? "轻触端口可编辑，联机期间请保持游戏在前台" : "创建后可复制房主地址，发给访客即可加入",
                       {304.0f, 340.0f}, 14.0f, 456.0f, skin::muted);
 
         addKey("创建房间", {304.0f, 244.0f}, {260.0f, 54.0f},
@@ -598,13 +623,17 @@ void LanLobbyScene::refresh() {
                    15.5f, {456.0f, 24.0f}, skin::white);
         joinIpRect_ = {658.0f, 478.0f, 380.0f, 46.0f};
         joinIpBox_ = skin::layer(*content_, -1);
-        joinIpLabel_ = makeInputLabel(*content_, {848.0f, 501.0f}, joinIpRect_.size, 21.0f, "Microsoft YaHei");
+        joinIpLabel_ = makeInputLabel(*content_, {848, 501}, joinIpRect_.size, 21, platform::fontName());
+        inputTarget(InputField::JoinIp, joinIpRect_);
 
-        addKey("填入本机 127.0.0.1", {750.0f, 444.0f}, {184.0f, 34.0f}, [this](Ref*) {
+        addKey(touch ? "输入地址" : "填入本机 127.0.0.1", {750, 444}, {184, 34}, [this, touch](Ref*) {
             audio::AudioManager::instance().playSfx("click");
-            joinIpInput_ = "127.0.0.1";
             focusedField_ = InputField::JoinIp;
-            updateInputVisuals();
+            if (touch) refresh();
+            else {
+                joinIpInput_ = "127.0.0.1";
+                updateInputVisuals();
+            }
         });
         addKey("粘贴地址", {946.0f, 444.0f}, {184.0f, 34.0f}, [this](Ref*) {
             focusedField_ = InputField::JoinIp;
@@ -614,9 +643,10 @@ void LanLobbyScene::refresh() {
         skin::body(*content_, "房主端口：", {658.0f, 386.0f}, 16.0f, {120.0f, 28.0f}, skin::white);
         joinPortRect_ = {788.0f, 364.0f, 250.0f, 44.0f};
         joinPortBox_ = skin::layer(*content_, -1);
-        joinPortLabel_ = makeInputLabel(*content_, {913.0f, 386.0f}, joinPortRect_.size, 21.0f, "Consolas");
+        joinPortLabel_ = makeInputLabel(*content_, {913, 386}, joinPortRect_.size, 21, platform::fontName(true));
+        inputTarget(InputField::JoinPort, joinPortRect_);
 
-        skin::caption(*content_, "双机实测请填房主局域网 IPv4（勿填 127.0.0.1 / 0.0.0.0）",
+        skin::caption(*content_, "填写对方的局域网或 Tailscale 地址，也可粘贴 IP:端口",
                       {848.0f, 336.0f}, 14.0f, 456.0f, skin::cyan);
 
         addKey("加入房间", {848.0f, 244.0f}, {260.0f, 54.0f},
@@ -739,7 +769,22 @@ void LanLobbyScene::refresh() {
                    showCopyToast(selectedName, addrText);
                }, true);
 
-        if (!view.hostInterfaces.empty()) {
+        if (platform::touchFirst() || view.hostInterfaces.size() > 4) {
+            const auto count = view.hostInterfaces.size();
+            if (count == 0) {
+                skin::caption(*content_, "仅本机可用，请连接网络后重新建房", {576, 560}, 21, 940, kGold);
+            } else {
+                const auto index = view.selectedHostAddressIndex;
+                skin::caption(*content_, addrText, {492, 560}, 32, 694, skin::lime);
+                if (count > 1) {
+                    addKey("切换地址 " + std::to_string(index + 1) + "/" + std::to_string(count),
+                           {977, 560}, {210, 52}, [this, index, count](Ref*) {
+                        controller_->selectHostAddress((index + 1) % count);
+                        refresh();
+                    });
+                }
+            }
+        } else if (!view.hostInterfaces.empty()) {
             const std::size_t maxCards = std::min<std::size_t>(view.hostInterfaces.size(), 4);
             for (std::size_t idx = 0; idx < maxCards; ++idx) {
                 const auto& iface = view.hostInterfaces[idx];

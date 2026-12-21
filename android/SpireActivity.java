@@ -1,6 +1,8 @@
 package org.spire.game;
 
 import android.animation.ValueAnimator;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.DisplayCutout;
@@ -17,11 +19,35 @@ public final class SpireActivity extends Cocos2dxActivity {
         View surface = getGLSurfaceView();
         if (surface == null) return; // Cocos finishes duplicate launcher activities.
         setEnableAudioFocusGain(true);
+        setKeepScreenOn(true);
         surface.setOnApplyWindowInsetsListener((view, insets) -> {
             updateDisplay(insets);
             return insets;
         });
         surface.requestApplyInsets();
+    }
+
+    // Clipboard access is explicit, never triggered by lobby refresh.
+    private static String readAddress() {
+        ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+        try {
+            ClipData clip = clipboard.getPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return "";
+            CharSequence text = clip.getItemAt(0).getText();
+            return text != null && text.length() <= 64 ? text.toString() : "";
+        } catch (SecurityException denied) {
+            return "";
+        }
+    }
+
+    private static boolean copyAddress(String address) {
+        ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+        try {
+            clipboard.setPrimaryClip(ClipData.newPlainText("Spire", address));
+            return true;
+        } catch (SecurityException denied) {
+            return false;
+        }
     }
 
     private void updateDisplay(WindowInsets insets) {

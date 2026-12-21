@@ -71,6 +71,9 @@ private:
     void layout();
     void refresh();
     void updateInputVisuals();
+    std::string& focusedValue();
+    void editField(char key);
+    void finishEditing();
 
     void tryHostRoom();
     void tryJoinRoom();
@@ -107,6 +110,7 @@ private:
     cocos2d::Label* hostPortLabel_ = nullptr;
     cocos2d::Label* joinIpLabel_ = nullptr;
     cocos2d::Label* joinPortLabel_ = nullptr;
+    cocos2d::Label* keypadLabel_ = nullptr;
 
     std::optional<ViewSignature> lastViewSig_;
     bool transitioningToBattle_ = false;

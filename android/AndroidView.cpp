@@ -4,10 +4,13 @@
 #include "base/CCDirector.h"
 #include "base/CCEventDispatcher.h"
 #include "platform/CCGLView.h"
+#include "platform/android/jni/JniHelper.h"
 #include "renderer/CCTextureCache.h"
 #include <jni.h>
 
 namespace {
+constexpr char activity[] = "org/spire/game/SpireActivity";
+
 class AndroidApplication final : public spire::Application {
     void applicationScreenSizeChanged(int width, int height) override {
         spire::platform::resizeView(static_cast<float>(width), static_cast<float>(height));
@@ -52,7 +55,11 @@ bool initializeView() {
 
 const char* fontName(bool monospace) { return monospace ? "monospace" : "sans-serif"; }
 bool touchFirst() { return true; }
-std::string clipboardText() { return {}; }
-bool setClipboardText(const std::string&) { return false; }
+std::string clipboardText() {
+    return cocos2d::JniHelper::callStaticStringMethod(activity, "readAddress");
+}
+bool setClipboardText(const std::string& text) {
+    return cocos2d::JniHelper::callStaticBooleanMethod(activity, "copyAddress", text);
+}
 bool prefersReducedMotion() { return display.reducedMotion; }
 } // namespace spire::platform

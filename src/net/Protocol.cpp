@@ -24,7 +24,11 @@ struct Writer {
     }
     void text(std::string_view v) { integer<std::uint32_t>(static_cast<std::uint32_t>(v.size())); bytes(v.data(), v.size()); }
     template<typename T> void optional(const std::optional<T>& v) { boolean(v.has_value()); if (v) write(*v); }
-    template<typename T> void list(const std::vector<T>& v) { integer<std::uint32_t>(static_cast<std::uint32_t>(v.size())); for (const auto& x : v) write(x); }
+    template<typename T> void list(const std::vector<T>& v) {
+        integer<std::uint32_t>(static_cast<std::uint32_t>(v.size()));
+        // libc++ can return a proxy even for const vector<bool>. Encode the element type.
+        for (const auto& x : v) write<T>(x);
+    }
     template<typename... T> void variant(const std::variant<T...>& v) {
         integer<std::uint8_t>(static_cast<std::uint8_t>(v.index()));
         std::visit([this](const auto& x) { write(x); }, v);

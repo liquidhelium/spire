@@ -534,49 +534,6 @@ std::vector<LocalNetworkInterface> rankLocalNetworkInterfaces(std::vector<LocalN
     return ranked;
 }
 
-std::vector<LocalNetworkInterface> detectLocalNetworkInterfaces() {
-    uv_interface_address_t* interfaces = nullptr;
-    int count = 0;
-    if (uv_interface_addresses(&interfaces, &count) != 0) {
-        return {};
-    }
-
-    std::vector<LocalNetworkInterface> raw;
-    if (count > 0) {
-        raw.reserve(static_cast<std::size_t>(count));
-    }
-
-    for (int i = 0; i < count; ++i) {
-        const auto& iface = interfaces[i];
-        if (iface.is_internal) continue;
-        if (iface.address.address4.sin_family != AF_INET) continue;
-
-        char buf[INET_ADDRSTRLEN]{};
-        if (uv_ip4_name(&iface.address.address4, buf, sizeof(buf)) != 0) continue;
-
-        const std::uint32_t hostOrder = ntohl(iface.address.address4.sin_addr.s_addr);
-        const std::uint8_t a = static_cast<std::uint8_t>((hostOrder >> 24) & 0xFFu);
-        const std::uint8_t b = static_cast<std::uint8_t>((hostOrder >> 16) & 0xFFu);
-        const std::uint8_t c = static_cast<std::uint8_t>((hostOrder >> 8) & 0xFFu);
-        const std::uint8_t d = static_cast<std::uint8_t>(hostOrder & 0xFFu);
-
-        if (a == 0 && b == 0 && c == 0 && d == 0) continue;
-        if (a == 127) continue;
-        if (a == 169 && b == 254) continue;
-
-        LocalNetworkInterface entry;
-        entry.name = iface.name ? std::string(iface.name) : std::string();
-        entry.ipv4 = std::string(buf);
-        raw.push_back(std::move(entry));
-    }
-
-    if (interfaces) {
-        uv_free_interface_addresses(interfaces, count);
-    }
-
-    return rankLocalNetworkInterfaces(std::move(raw));
-}
-
 std::vector<std::string> detectLocalIPv4Addresses() {
     auto interfaces = detectLocalNetworkInterfaces();
     std::vector<std::string> addresses;
