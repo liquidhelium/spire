@@ -53,7 +53,14 @@ bool initializeView() {
     return true;
 }
 
-const char* fontName(bool monospace) { return monospace ? "monospace" : "sans-serif"; }
+const char* fontName(FontRole role) {
+    switch (role) {
+    case FontRole::Display: return "fonts/SmileySans-Oblique.ttf";
+    case FontRole::Code: return "fonts/ChakraPetch-SemiBold.ttf";
+    case FontRole::Body: return "fonts/MiSans-Demibold.ttf";
+    }
+    return "fonts/MiSans-Demibold.ttf";
+}
 bool touchFirst() { return true; }
 std::string clipboardText() {
     return cocos2d::JniHelper::callStaticStringMethod(activity, "readAddress");

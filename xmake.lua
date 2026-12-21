@@ -75,7 +75,7 @@ target("spire_assets")
                 end
             end
         end
-        for _, dir in ipairs({"main-menu", "cards", "characters", "enemies", "backgrounds", "relics"}) do
+        for _, dir in ipairs({"main-menu", "cards", "characters", "enemies", "backgrounds", "relics", "bgm", "fonts"}) do
             sync_dir(path.join(assets, dir), path.join(resources, dir))
         end
         for _, dir in ipairs({"actors", "vfx", "icons", "sfx"}) do

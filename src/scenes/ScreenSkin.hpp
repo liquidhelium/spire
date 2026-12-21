@@ -1,5 +1,6 @@
 #pragma once
 
+#include "platform/Viewport.hpp"
 #include "2d/CCDrawNode.h"
 #include "2d/CCLabel.h"
 #include "2d/CCLayer.h"
@@ -19,7 +20,8 @@ void heading(cocos2d::Node& parent, const std::string& code, const std::string& 
 cocos2d::DrawNode* layer(cocos2d::Node& parent, int z = 0);
 void plate(cocos2d::DrawNode&, cocos2d::Vec2 center, cocos2d::Size size, float cut, cocos2d::Color4F color);
 cocos2d::Label* caption(cocos2d::Node&, const std::string&, cocos2d::Vec2 center, float font, float width,
-                        cocos2d::Color4B color = white, float maxHeight = 0);
+                        cocos2d::Color4B color = white, float maxHeight = 0,
+                        platform::FontRole role = platform::FontRole::Display);
 // Left-aligned, vertically centered. Body wraps within the supplied box; code is for ASCII identifiers.
 cocos2d::Label* body(cocos2d::Node&, const std::string&, cocos2d::Vec2 left, float font, cocos2d::Size box,
                      cocos2d::Color4B color = muted);

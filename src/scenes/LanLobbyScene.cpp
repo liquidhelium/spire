@@ -306,6 +306,7 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
 void LanLobbyScene::onEnter() {
     Scene::onEnter();
     layout();
+    audio::AudioManager::instance().playSceneBgm(audio::BgmScene::CharSelect);
 }
 
 void LanLobbyScene::onExit() {

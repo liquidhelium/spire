@@ -92,43 +92,74 @@ bool decodeWavBytes(const std::uint8_t* bytes, std::size_t size, DecodedPcm& out
     return false;
 }
 
-bool decodeMp3File(const std::string& fullPath, DecodedPcm& out) {
+bool decodeMp3Bytes(const std::uint8_t* bytes, std::size_t size, DecodedPcm& out) {
+    if (!bytes || size == 0) return false;
     static bool mpgInit = []() { return mpg123_init() == MPG123_OK; }();
     if (!mpgInit) return false;
     int err = 0;
     mpg123_handle* mh = mpg123_new(nullptr, &err);
     if (!mh) return false;
-    if (mpg123_open(mh, fullPath.c_str()) != MPG123_OK) {
+    mpg123_format_none(mh);
+    for (long r : {44100L, 48000L, 32000L, 24000L, 22050L, 16000L, 12000L, 11025L, 8000L}) {
+        mpg123_format(mh, r, MPG123_MONO | MPG123_STEREO, MPG123_ENC_SIGNED_16);
+    }
+    if (mpg123_open_feed(mh) != MPG123_OK) {
         mpg123_delete(mh);
         return false;
     }
+
     long rate = 0;
     int channels = 0, encoding = 0;
-    if (mpg123_getformat(mh, &rate, &channels, &encoding) != MPG123_OK) {
-        mpg123_close(mh);
-        mpg123_delete(mh);
-        return false;
+    bool gotFormat = false;
+    std::array<std::uint8_t, 32768> chunk{};
+    constexpr std::size_t kFeedStep = 65536;
+    std::size_t offset = 0;
+    bool failed = false;
+
+    while (offset < size && !failed) {
+        const std::size_t feedLen = std::min(kFeedStep, size - offset);
+        if (mpg123_feed(mh, bytes + offset, feedLen) != MPG123_OK) {
+            failed = true;
+            break;
+        }
+        offset += feedLen;
+        while (true) {
+            std::size_t done = 0;
+            const int r = mpg123_read(mh, chunk.data(), chunk.size(), &done);
+            if (r == MPG123_NEW_FORMAT) {
+                if (mpg123_getformat(mh, &rate, &channels, &encoding) == MPG123_OK && rate > 0) {
+                    out.format = (channels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
+                    out.sampleRate = static_cast<ALsizei>(rate);
+                    gotFormat = true;
+                }
+            }
+            if (done > 0) {
+                out.data.insert(out.data.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(done));
+            }
+            if (r == MPG123_NEED_MORE || r == MPG123_DONE) break;
+            if (r != MPG123_OK && r != MPG123_NEW_FORMAT) {
+                failed = true;
+                break;
+            }
+        }
     }
-    mpg123_format_none(mh);
-    mpg123_format(mh, rate, channels, MPG123_ENC_SIGNED_16);
-    out.format = (channels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
-    out.sampleRate = static_cast<ALsizei>(rate);
-    std::array<std::uint8_t, 16384> chunk{};
-    std::size_t done = 0;
-    while (true) {
-        const int r = mpg123_read(mh, chunk.data(), chunk.size(), &done);
-        if (done > 0) out.data.insert(out.data.end(), chunk.begin(), chunk.begin() + static_cast<std::ptrdiff_t>(done));
-        if (r == MPG123_DONE || (r != MPG123_OK && r != MPG123_NEW_FORMAT)) break;
+
+    if (!gotFormat && !failed && mpg123_getformat(mh, &rate, &channels, &encoding) == MPG123_OK && rate > 0) {
+        out.format = (channels == 1) ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
+        out.sampleRate = static_cast<ALsizei>(rate);
+        gotFormat = true;
     }
     mpg123_close(mh);
     mpg123_delete(mh);
-    return !out.data.empty();
+    return !failed && gotFormat && !out.data.empty();
 }
 
 struct OpenAlBackend {
     ALCdevice* device = nullptr;
     ALCcontext* context = nullptr;
     ALuint bgmSource = 0;
+    ALuint bgmBuffer = 0;
+    std::string bgmFile;
     std::vector<ALuint> sfxSources;
     std::unordered_map<std::string, ALuint> buffers;
 
@@ -150,22 +181,21 @@ struct OpenAlBackend {
         return true;
     }
 
-    ALuint loadBuffer(const std::string& resourcePath) {
-        if (!init()) return 0;
-        if (const auto it = buffers.find(resourcePath); it != buffers.end()) return it->second;
+    ALuint decodeToBuffer(const std::string& resourcePath) {
         auto* fu = cocos2d::FileUtils::getInstance();
         if (!fu->isFileExist(resourcePath)) return 0;
 
+        // Always read via FileUtils::getDataFromFile so UTF-8 paths (e.g. non-ASCII folders on Windows) work reliably.
+        const auto raw = fu->getDataFromFile(resourcePath);
+        if (raw.isNull() || raw.getSize() <= 0) return 0;
+
         DecodedPcm pcm;
-        bool ok = false;
-        if (resourcePath.ends_with(".mp3")) {
-            ok = decodeMp3File(fu->fullPathForFilename(resourcePath), pcm);
-        } else {
-            const auto raw = fu->getDataFromFile(resourcePath);
-            if (!raw.isNull()) ok = decodeWavBytes(raw.getBytes(), static_cast<std::size_t>(raw.getSize()), pcm);
-        }
+        const bool ok = resourcePath.ends_with(".mp3")
+            ? decodeMp3Bytes(raw.getBytes(), static_cast<std::size_t>(raw.getSize()), pcm)
+            : decodeWavBytes(raw.getBytes(), static_cast<std::size_t>(raw.getSize()), pcm);
         if (!ok || pcm.data.empty()) return 0;
 
+        (void)alGetError();
         ALuint buf = 0;
         alGenBuffers(1, &buf);
         alBufferData(buf, pcm.format, pcm.data.data(), static_cast<ALsizei>(pcm.data.size()), pcm.sampleRate);
@@ -173,18 +203,52 @@ struct OpenAlBackend {
             alDeleteBuffers(1, &buf);
             return 0;
         }
+        return buf;
+    }
+
+    ALuint loadEffectBuffer(const std::string& resourcePath) {
+        if (!init()) return 0;
+        if (const auto it = buffers.find(resourcePath); it != buffers.end()) return it->second;
+        const ALuint buf = decodeToBuffer(resourcePath);
+        if (!buf) return 0;
         buffers[resourcePath] = buf;
         return buf;
+    }
+
+    ALuint loadBgmBuffer(const std::string& resourcePath) {
+        if (!init()) return 0;
+        if (bgmBuffer && bgmFile == resourcePath) return bgmBuffer;
+        if (bgmSource) {
+            alSourceStop(bgmSource);
+            alSourcei(bgmSource, AL_BUFFER, 0);
+        }
+        if (bgmBuffer) {
+            alDeleteBuffers(1, &bgmBuffer);
+            bgmBuffer = 0;
+            bgmFile.clear();
+        }
+        const ALuint buf = decodeToBuffer(resourcePath);
+        if (!buf) return 0;
+        bgmBuffer = buf;
+        bgmFile = resourcePath;
+        return bgmBuffer;
     }
 
     ~OpenAlBackend() {
         if (!context) return;
         if (bgmSource) {
             alSourceStop(bgmSource);
+            alSourcei(bgmSource, AL_BUFFER, 0);
             alDeleteSources(1, &bgmSource);
         }
+        if (bgmBuffer) {
+            alDeleteBuffers(1, &bgmBuffer);
+        }
         for (ALuint s : sfxSources) {
-            if (s) alSourceStop(s);
+            if (s) {
+                alSourceStop(s);
+                alSourcei(s, AL_BUFFER, 0);
+            }
         }
         if (!sfxSources.empty()) {
             alDeleteSources(static_cast<ALsizei>(sfxSources.size()), sfxSources.data());
@@ -208,7 +272,7 @@ OpenAlBackend& backend() {
 
 bool playEffect(const std::string& file, float gain) {
     auto& al = backend();
-    const ALuint buf = al.loadBuffer(file);
+    const ALuint buf = al.loadEffectBuffer(file);
     if (!buf) return false;
     std::size_t overlapping = 0;
     ALuint source = 0;
@@ -234,7 +298,7 @@ void stopEffects() {
 
 void playMusic(const std::string& file, float gain) {
     auto& al = backend();
-    const auto buffer = al.loadBuffer(file);
+    const auto buffer = al.loadBgmBuffer(file);
     if (!buffer || !al.bgmSource) return;
     alSourcei(al.bgmSource, AL_BUFFER, static_cast<ALint>(buffer));
     alSourcei(al.bgmSource, AL_LOOPING, AL_TRUE);

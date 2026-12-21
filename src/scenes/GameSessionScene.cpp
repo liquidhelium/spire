@@ -79,6 +79,30 @@ MenuItem* cardButton(const CardView& card, Size size, const ccMenuCallback& call
     return item;
 }
 
+std::string battleArenaBackdropPath(const session::GameSnapshot& snapshot, bool darioPhase2Triggered) {
+    for (const auto& e : snapshot.enemies) {
+        if (e.archetypeId == "boss_dario") {
+            return (e.phase >= 2 || darioPhase2Triggered)
+                ? "backgrounds/bg_arena_boss_p2.png"
+                : "backgrounds/bg_arena_boss_p1.png";
+        }
+        if (e.archetypeId == "compute_monopolist" || e.archetypeId == "security_paranoid"
+            || e.archetypeId == "twins_discriminator" || e.archetypeId == "twins_generator") {
+            return "backgrounds/bg_arena_parallel.png";
+        }
+    }
+    int layer = 1;
+    for (const auto& node : snapshot.mapNodes) {
+        if (node.inProgress) {
+            layer = node.layer;
+            break;
+        }
+    }
+    if (layer >= 7) return "backgrounds/bg_arena_boss_p1.png";
+    if (layer >= 4) return "backgrounds/bg_arena_parallel.png";
+    return "backgrounds/bg_arena_outer.png";
+}
+
 } // namespace
 
 GameSessionScene* GameSessionScene::create(std::shared_ptr<session::IGameSession> session, session::SessionFactory sessions) {
@@ -167,6 +191,14 @@ void GameSessionScene::layout() {
     const bool arena = snapshot_.phase == game::RunPhase::InBattle && !anyModalOpen();
     const float floorHeight = root_->getPositionY() - background_->getPositionY() + (210.f - kHeight * .5f) * scale;
     gradient_->setContentSize({frame.width, arena ? floorHeight : frame.height});
+    if (arenaBackdrop_) {
+        const Size tex = arenaBackdrop_->getContentSize();
+        if (tex.width > 0.0f && tex.height > 0.0f) {
+            const float coverScale = std::max(frame.width / tex.width, frame.height / tex.height);
+            arenaBackdrop_->setScale(coverScale);
+            arenaBackdrop_->setPosition({frame.width * 0.5f, frame.height * 0.5f});
+        }
+    }
 }
 
 void GameSessionScene::syncBgm() {
@@ -485,6 +517,29 @@ void GameSessionScene::refresh() {
     const bool arena = battle && !modal;
     const Color3B navy{0, 0, 60};
     background_->setColor(navy);
+    bool arenaArtVisible = false;
+    if (arena) {
+        const std::string desiredPath = battleArenaBackdropPath(snapshot_, darioPhase2MusicTriggered_);
+        if (!arenaBackdrop_ || arenaBackdropPath_ != desiredPath) {
+            if (arenaBackdrop_) {
+                arenaBackdrop_->removeFromParent();
+                arenaBackdrop_ = nullptr;
+            }
+            arenaBackdropPath_.clear();
+            if (auto* sprite = Sprite::create(desiredPath)) {
+                arenaBackdrop_ = sprite;
+                arenaBackdropPath_ = desiredPath;
+                background_->addChild(arenaBackdrop_, 1);
+            }
+        }
+        if (arenaBackdrop_) {
+            arenaBackdrop_->setVisible(true);
+            arenaArtVisible = true;
+        }
+    } else if (arenaBackdrop_) {
+        arenaBackdrop_->setVisible(false);
+    }
+    gradient_->setVisible(!arenaArtVisible);
     gradient_->setStartColor(arena ? navy : map && !modal ? Color3B{64, 0, 64} : Color3B(skin::sky));
     gradient_->setEndColor(arena ? Color3B{82, 102, 0} : map && !modal ? Color3B{0, 8, 140} : Color3B(skin::deep));
     layout();
@@ -846,7 +901,8 @@ void GameSessionScene::renderBattle() {
             + (lv.role == net::LanRole::Host ? "房主 P1" : "访客 P2")
             + " · " + (snapshot_.battleId.empty() ? "-" : snapshot_.battleId);
         if (pendingRequest_) header += " · 确认中...";
-        auto* hdr = skin::caption(*content_, header, {40.0f, 793.0f}, 13.5f, 392.0f, skin::cyan, 20.0f);
+        auto* hdr = skin::caption(*content_, header, {40.0f, 793.0f}, 13.5f, 392.0f, skin::cyan, 20.0f,
+                                  platform::FontRole::Body);
         hdr->setAnchorPoint({0.0f, 0.5f});
         hdr->setHorizontalAlignment(TextHAlignment::LEFT);
         hdr->setLocalZOrder(4);
@@ -865,7 +921,8 @@ void GameSessionScene::renderBattle() {
                 << " 能" << en << "/" << maxEn
                 << " " << turnState;
         }
-        auto* row = skin::caption(*content_, oss.str(), {40.0f, 767.0f}, 12.5f, 392.0f, skin::white, 20.0f);
+        auto* row = skin::caption(*content_, oss.str(), {40.0f, 767.0f}, 12.5f, 392.0f, skin::white, 20.0f,
+                                  platform::FontRole::Body);
         row->setAnchorPoint({0.0f, 0.5f});
         row->setHorizontalAlignment(TextHAlignment::LEFT);
         row->setLocalZOrder(4);
@@ -1049,6 +1106,30 @@ void GameSessionScene::renderResult() {
         audio::AudioManager::instance().playSfx("confirm");
         submit(session::RestartAdventure{snapshot_.seed + 1});
     }, true);
+}
+
+std::string battleArenaBackdropPath(const session::GameSnapshot& snapshot, bool darioPhase2Triggered) {
+    for (const auto& e : snapshot.enemies) {
+        if (e.archetypeId == "boss_dario") {
+            return (e.phase >= 2 || darioPhase2Triggered)
+                ? "backgrounds/bg_arena_boss_p2.png"
+                : "backgrounds/bg_arena_boss_p1.png";
+        }
+        if (e.archetypeId == "compute_monopolist" || e.archetypeId == "security_paranoid"
+            || e.archetypeId == "twins_discriminator" || e.archetypeId == "twins_generator") {
+            return "backgrounds/bg_arena_parallel.png";
+        }
+    }
+    int layer = 1;
+    for (const auto& node : snapshot.mapNodes) {
+        if (node.inProgress) {
+            layer = node.layer;
+            break;
+        }
+    }
+    if (layer >= 7) return "backgrounds/bg_arena_boss_p1.png";
+    if (layer >= 4) return "backgrounds/bg_arena_parallel.png";
+    return "backgrounds/bg_arena_outer.png";
 }
 
 } // namespace spire

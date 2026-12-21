@@ -53,8 +53,8 @@ void pile(Node& parent, float x, const std::string& title, std::size_t count) {
         plate(*cards, p, {54, 69}, 4, i == 0 ? Color4F(cyan) : Color4F{.26f, .54f, .64f, 1});
         plate(*cards, p, {51, 66}, 3, panel);
     }
-    caption(*cards, std::to_string(count), {4, 4}, 26, 48, cyan);
-    caption(parent, title, {x, 47}, 16, 96);
+    caption(*cards, std::to_string(count), {4, 4}, 26, 48, cyan, 0, platform::FontRole::Code);
+    caption(parent, title, {x, 47}, 16, 96, white, 0, platform::FontRole::Body);
 }
 
 } // namespace
@@ -86,12 +86,14 @@ Node* cardFace(const session::CardView& card, Size size, bool playable) {
     auto* trim = layer(*node);
     plate(*trim, costPos, {.25f*w, .17f*h}, 6, panel);
     plate(*trim, costPos, {.22f*w, .15f*h}, 4, playable ? Color4F(lime) : Color4F{.61f,.65f,.73f,1});
-    caption(*node, card.isXCost ? "X" : std::to_string(card.cost), costPos, w*.16f, .21f*w, ink);
-    caption(*node, card.name, {0, -.13f*h}, w*.129f, .88f*w,
-            card.definitionId.ends_with('+') ? lime : white);
+    caption(*node, card.isXCost ? "X" : std::to_string(card.cost), costPos, w*.16f, .21f*w, ink, 0,
+            platform::FontRole::Code);
+    caption(*node, card.name, {0, -.13f*h}, w*.136f, .88f*w,
+            card.definitionId.ends_with('+') ? lime : white, 0, platform::FontRole::Display);
     trim->drawSolidRect({-.42f*w,-.208f*h}, {.42f*w,-.208f*h+1}, {.26f,.51f,.75f,.8f});
     const auto description = effectText(card.description, card.description.size() > 78 ? 12 : 9);
-    caption(*node, description, {0, -.34f*h}, w*.099f, .88f*w, {212,228,255,255}, .215f*h);
+    caption(*node, description, {0, -.34f*h}, w*.099f, .88f*w, {212,228,255,255}, .215f*h,
+            platform::FontRole::Body);
     if (!playable) plate(*layer(*node), {}, size, 8, {.02f,.02f,.12f,.29f});
     return node;
 }
@@ -104,8 +106,9 @@ void roundPlate(Node& parent, int round) {
 }
 
 void console(Node& parent, int energy, int maxEnergy, std::size_t draw, std::size_t discard, std::size_t exhausted) {
-    caption(parent, "能量", {76, 266}, 16, 104, lime);
-    caption(parent, std::to_string(energy) + " / " + std::to_string(maxEnergy), {76, 230}, 30, 110);
+    caption(parent, "能量", {76, 266}, 16, 104, lime, 0, platform::FontRole::Body);
+    caption(parent, std::to_string(energy) + " / " + std::to_string(maxEnergy), {76, 230}, 30, 110, white, 0,
+            platform::FontRole::Code);
     auto* meter = layer(parent);
     const int slots = std::clamp(maxEnergy, 1, 8);
     const float step = 98.f / slots;
@@ -117,7 +120,7 @@ void console(Node& parent, int energy, int maxEnergy, std::size_t draw, std::siz
     pile(parent, 76, "抽牌堆", draw);
     pile(parent, 1076, "弃牌堆", discard);
     if (exhausted)
-        caption(parent, "量化 " + std::to_string(exhausted), {1076, 168}, 15, 112, cyan);
+        caption(parent, "量化 " + std::to_string(exhausted), {1076, 168}, 15, 112, cyan, 0, platform::FontRole::Body);
 }
 
 void health(Node& parent, float x, float width, const std::string& name, int hp, int maxHp, int block, bool active) {
@@ -132,15 +135,17 @@ void health(Node& parent, float x, float width, const std::string& name, int hp,
         const float tick = left + width*i/10.f;
         bar->drawSolidRect({tick,kHealthY-7}, {tick+1,kHealthY-2}, panel);
     }
-    caption(parent, name, {left,kHealthY+29}, 21, width*.56f, active ? lime : white)->setAnchorPoint({0,.5f});
+    caption(parent, name, {left,kHealthY+29}, 22, width*.56f, active ? lime : white, 0,
+            platform::FontRole::Display)->setAnchorPoint({0,.5f});
     caption(parent, std::to_string(hp) + " / " + std::to_string(maxHp),
-            {right,kHealthY+29}, 18, width*.41f, accent)->setAnchorPoint({1,.5f});
+            {right,kHealthY+29}, 19, width*.41f, accent, 0, platform::FontRole::Code)->setAnchorPoint({1,.5f});
     if (block > 0)
-        caption(parent, "护盾 " + std::to_string(block), {right,kHealthY-33}, 16, 78, cyan)->setAnchorPoint({1,.5f});
+        caption(parent, "护盾 " + std::to_string(block), {right,kHealthY-33}, 16, 78, cyan, 0,
+                platform::FontRole::Body)->setAnchorPoint({1,.5f});
 }
 
 void intent(Node& parent, Vec2 pos, const std::string& text) {
-    caption(parent, text, pos, 17, 130, {255, 180, 113, 255})->setAnchorPoint({0,.5f});
+    caption(parent, text, pos, 17, 130, {255, 180, 113, 255}, 0, platform::FontRole::Body)->setAnchorPoint({0,.5f});
 }
 
 bool reducedMotion() {

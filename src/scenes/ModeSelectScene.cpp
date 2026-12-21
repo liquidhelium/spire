@@ -1,6 +1,7 @@
 #include "scenes/ModeSelectScene.hpp"
 
 #include "platform/Viewport.hpp"
+#include "scenes/AudioManager.hpp"
 #include "scenes/CharacterSelectScene.hpp"
 #include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
@@ -68,7 +69,7 @@ MenuItem* modePoster(BattleMode mode, const ccMenuCallback& callback) {
         wing(*art, {467, 398}, 201, accent);
     }
     skin::code(*item, coop ? "LOCAL CO-OP" : "SOLO", {34, 388}, 20, accent);
-    skin::caption(*item, coop ? "2P" : "1P", {27, 283}, 146, 220, skin::white, 177)
+    skin::caption(*item, coop ? "2P" : "1P", {27, 283}, 146, 220, skin::white, 177, platform::FontRole::Code)
         ->setAnchorPoint({0, .5f});
     skin::caption(*item, coop ? "双人调试" : "单人冒险", {32, 128}, 44, 300)
         ->setAnchorPoint({0, .5f});
@@ -147,6 +148,7 @@ bool ModeSelectScene::init() {
 void ModeSelectScene::onEnter() {
     Scene::onEnter();
     layout();
+    audio::AudioManager::instance().playSceneBgm(audio::BgmScene::MainMenu);
 }
 
 void ModeSelectScene::layout() {

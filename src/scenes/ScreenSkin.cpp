@@ -11,7 +11,7 @@ LayerGradient* backdrop() {
 }
 
 Label* body(Node& parent, const std::string& text, Vec2 left, float font, Size box, Color4B color) {
-    auto* label = Label::createWithSystemFont(text, platform::fontName(), font * 2);
+    auto* label = Label::createWithSystemFont(text, platform::fontName(platform::FontRole::Body), font * 2);
     label->setScale(.5f);
     label->setAlignment(TextHAlignment::LEFT, TextVAlignment::CENTER);
     label->setAnchorPoint({0, .5f});
@@ -24,7 +24,7 @@ Label* body(Node& parent, const std::string& text, Vec2 left, float font, Size b
 }
 
 Label* code(Node& parent, const std::string& text, Vec2 left, float font, Color4B color) {
-    auto* label = Label::createWithSystemFont(text, platform::fontName(true), font * 2);
+    auto* label = Label::createWithSystemFont(text, platform::fontName(platform::FontRole::Code), font * 2);
     label->setScale(.5f);
     label->setAnchorPoint({0, .5f});
     label->setPosition(left);
@@ -60,11 +60,10 @@ void heading(Node& parent, const std::string& id, const std::string& title) {
 }
 
 Label* caption(Node& parent, const std::string& text, Vec2 center, float font, float width,
-               Color4B color, float maxHeight) {
+               Color4B color, float maxHeight, platform::FontRole role) {
     // A shared dynamic TTF atlas drops glyphs as successive pages introduce new
-    // Chinese text. Rasterize each caption at 2x; use a same-color offset for weight.
-    auto* label = Label::createWithSystemFont(text, platform::fontName(), font * 2);
-    label->enableShadow(color, {std::max(1.f, font * .052f), 0}, 0);
+    // Chinese text. Rasterize each caption at 2x using the bundled private font.
+    auto* label = Label::createWithSystemFont(text, platform::fontName(role), font * 2);
     label->setHorizontalAlignment(TextHAlignment::CENTER);
     label->setTextColor(color);
     const Size actual = label->getContentSize();
@@ -105,9 +104,10 @@ Node* keyFace(const std::string& title, Size size, bool primary, bool pressed) {
         plate(*draw, center, size, 5, pressed ? Color4F{0, .44f, .62f, .6f} : Color4F{.2f, .28f, .74f, .19f});
         draw->drawSolidRect({8, 0}, {size.width-8, 1}, {.36f, .72f, 1, .64f});
     }
-    const float font = platform::touchFirst() ? (primary ? 22.f : 19.f) : (primary ? 20.f : 16.f);
+    const float font = platform::touchFirst() ? (primary ? 22.f : 19.f) : (primary ? 21.f : 16.f);
     caption(*face, title, center + Vec2{0, pressed ? -2.f : 0.f}, font,
-            size.width - 14, primary ? ink : white, size.height - 8);
+            size.width - 14, primary ? ink : white, size.height - 8,
+            primary ? platform::FontRole::Display : platform::FontRole::Body);
     return face;
 }
 

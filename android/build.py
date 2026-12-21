@@ -70,7 +70,8 @@ def dex():
             shutil.rmtree(path)
         path.mkdir()
     for aidl in (java / 'src').rglob('*.aidl'):
-        run(BT / 'aidl.exe', '-I', java / 'src', '-o', 'generated', aidl)
+        # Pass relative paths so aidl.exe never embeds localized/non-UTF-8 ancestor paths in generated comments.
+        run(BT / 'aidl.exe', '-I', os.path.relpath(java / 'src', OUT), '-o', 'generated', os.path.relpath(aidl, OUT))
     sources = [HERE / 'SpireActivity.java', *(java / 'src').rglob('*.java'), *(OUT / 'generated').rglob('*.java')]
     run('javac', '-encoding', 'UTF-8', '-source', '8', '-target', '8', '-bootclasspath',
         os.pathsep.join(map(str, [ANDROID_JAR, BT / 'core-lambda-stubs.jar'])),
@@ -82,13 +83,13 @@ def dex():
 
 def write_assets(apk):
     assets = ROOT / 'assets'
-    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics')]
+    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics', 'bgm', 'fonts')]
     dirs.extend(assets / 'runtime' / name for name in ('actors', 'vfx', 'icons', 'sfx'))
     cache = OUT / 'cards'
     cache.mkdir(exist_ok=True)
     for folder in dirs:
         for src in sorted(folder.rglob('*')):
-            if not src.is_file() or src.suffix not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp'}:
+            if not src.is_file() or src.suffix not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp', '.ttf'}:
                 continue
             name = 'assets/' + src.relative_to(folder.parent).as_posix()
             # Card crops are proportional. Frame atlases and character hit boxes use absolute pixels.
@@ -100,7 +101,7 @@ def write_assets(apk):
                         image.save(small)
                 src = small
             # Cocos/OpenSL needs a seekable AssetFileDescriptor for audio.
-            apk.write(src, name, ZIP_DEFLATED if src.suffix == '.json' else ZIP_STORED)
+            apk.write(src, name, ZIP_DEFLATED if src.suffix in {'.json', '.ttf'} else ZIP_STORED)
     for notice in (COCOS / 'licenses').rglob('*'):
         if notice.is_file():
             apk.write(notice, 'assets/' + notice.relative_to(COCOS).as_posix(), ZIP_DEFLATED)
@@ -125,6 +126,9 @@ def package():
             entry = apk.getinfo('assets/sfx/' + cue['file'])
             if entry.compress_type != ZIP_STORED:
                 raise SystemExit(f'Audio must be seekable: {entry.filename}')
+        for entry in apk.infolist():
+            if entry.filename.startswith('assets/bgm/') and entry.compress_type != ZIP_STORED:
+                raise SystemExit(f'BGM must be seekable: {entry.filename}')
     print(OUT / 'spire.apk')
 
 

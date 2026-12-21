@@ -15,19 +15,19 @@ constexpr float kFallbackAmbientScale = 0.34f;
 
 constexpr BgmTrackSpec kBgmSpecs[] = {
     {BgmScene::None, "无", "无", "", "", 1.0f},
-    {BgmScene::MainMenu, "主菜单", "Into the Unknown", "bgm/into_the_unknown.wav", "sfx/08-ambient/abyss.wav", 1.0f},
-    {BgmScene::CharSelect, "角色选择", "Engi (Explore)", "bgm/engi_explore.wav", "sfx/08-ambient/water.wav", 1.0f},
-    {BgmScene::Map, "服务器地图", "Deepspace (Explore)", "bgm/deepspace_explore.wav", "sfx/08-ambient/room.wav", 1.0f},
-    {BgmScene::BattleNormal, "普通战", "Debris (Battle)", "bgm/debris_battle.wav", "sfx/08-ambient/room.wav", 1.0f},
-    {BgmScene::EliteMonopolist, "算力垄断者", "Advance Australia", "bgm/advance_australia.wav", "sfx/08-ambient/core.wav", kBattlefieldGain},
-    {BgmScene::EliteParanoid, "安全偏执狂", "The Ambush", "bgm/the_ambush.wav", "sfx/08-ambient/core.wav", kBattlefieldGain},
-    {BgmScene::EliteTwins, "双子训练师", "The Swindle", "bgm/the_swindle.wav", "sfx/08-ambient/core.wav", kBattlefieldGain},
-    {BgmScene::CampfireDoubao, "豆包营火", "Civil (Explore)", "bgm/civil_explore.wav", "sfx/08-ambient/coolant.wav", 1.0f},
-    {BgmScene::CampfireWhiteDragon, "白龙娘营火", "Shallows", "bgm/shallows.wav", "sfx/08-ambient/coolant.wav", 1.0f},
-    {BgmScene::CampfireCatGirl, "猫娘营火", "Good Riddance", "bgm/good_riddance.wav", "sfx/08-ambient/water.wav", 1.0f},
-    {BgmScene::BossDarioP1, "达里奥一阶段", "Something Big Is Coming", "bgm/something_big_is_coming.wav", "sfx/08-ambient/core.wav", 1.0f},
-    {BgmScene::BossDarioP2, "达里奥二阶段", "Battlefield Classic Theme – Mayhem View", "bgm/bf_mayhem_view.wav", "sfx/08-ambient/core.wav", kBattlefieldGain},
-    {BgmScene::Victory, "第一章通关", "Battle Victorious", "bgm/battle_victorious.wav", "sfx/08-ambient/water.wav", 1.0f},
+    {BgmScene::MainMenu, "主菜单", "Into the Unknown", "bgm/into_the_unknown.mp3", "sfx/08-ambient/abyss.wav", 1.0f},
+    {BgmScene::CharSelect, "角色选择", "Engi (Explore)", "bgm/engi_explore.mp3", "sfx/08-ambient/water.wav", 1.0f},
+    {BgmScene::Map, "服务器地图", "Deepspace (Explore)", "bgm/deepspace_explore.mp3", "sfx/08-ambient/room.wav", 1.0f},
+    {BgmScene::BattleNormal, "普通战", "Debris (Battle)", "bgm/debris_battle.mp3", "sfx/08-ambient/room.wav", 1.0f},
+    {BgmScene::EliteMonopolist, "算力垄断者", "Advance Australia", "bgm/advance_australia.mp3", "sfx/08-ambient/core.wav", kBattlefieldGain},
+    {BgmScene::EliteParanoid, "安全偏执狂", "The Ambush", "bgm/the_ambush.mp3", "sfx/08-ambient/core.wav", kBattlefieldGain},
+    {BgmScene::EliteTwins, "双子训练师", "The Swindle", "bgm/the_swindle.mp3", "sfx/08-ambient/core.wav", kBattlefieldGain},
+    {BgmScene::CampfireDoubao, "豆包营火", "Civil (Explore)", "bgm/civil_explore.mp3", "sfx/08-ambient/coolant.wav", 1.0f},
+    {BgmScene::CampfireWhiteDragon, "白龙娘营火", "Shallows", "bgm/shallows.mp3", "sfx/08-ambient/coolant.wav", 1.0f},
+    {BgmScene::CampfireCatGirl, "猫娘营火", "Good Riddance", "bgm/good_riddance.mp3", "sfx/08-ambient/water.wav", 1.0f},
+    {BgmScene::BossDarioP1, "达里奥一阶段", "Something Big Is Coming", "bgm/something_big_is_coming.mp3", "sfx/08-ambient/core.wav", kBattlefieldGain},
+    {BgmScene::BossDarioP2, "达里奥二阶段", "Battlefield Classic Theme – Mayhem View", "bgm/bf_mayhem_view.mp3", "sfx/08-ambient/core.wav", kBattlefieldGain},
+    {BgmScene::Victory, "第一章通关", "Battle Victorious", "bgm/battle_victorious.mp3", "sfx/08-ambient/water.wav", kBattlefieldGain},
 };
 
 std::string replaceExtension(std::string_view path, std::string_view newExt) {

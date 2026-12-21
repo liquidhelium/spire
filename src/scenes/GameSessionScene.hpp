@@ -19,6 +19,7 @@ namespace cocos2d {
 class LayerColor;
 class LayerGradient;
 class Node;
+class Sprite;
 }
 namespace spire {
 class Act1MapView;
@@ -104,6 +105,8 @@ private:
 #endif
     cocos2d::LayerColor* background_ = nullptr;
     cocos2d::LayerGradient* gradient_ = nullptr;
+    cocos2d::Sprite* arenaBackdrop_ = nullptr;
+    std::string arenaBackdropPath_;
     cocos2d::Node* root_ = nullptr;
     cocos2d::Node* content_ = nullptr;
     Act1MapView* mapView_ = nullptr;
