@@ -2,11 +2,15 @@
 
 #include "math/Vec2.h"
 
+#include <initializer_list>
 #include <functional>
 
-namespace cocos2d { class Node; }
+namespace cocos2d { class Node; class Menu; class MenuItem; }
 
 namespace spire {
+
+// A menu gesture can activate only the item it began on, and only if it stayed a tap.
+cocos2d::Menu* tapMenu(std::initializer_list<cocos2d::MenuItem*> items = {});
 
 // One binding belongs to one scene-graph node. All positions are local to that node.
 class PointerInput {

@@ -2,6 +2,7 @@
 
 #include "platform/Viewport.hpp"
 #include "scenes/AudioManager.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "2d/CCClippingRectangleNode.h"
 #include "2d/CCDrawNode.h"
@@ -230,7 +231,7 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
     text(*this, "GOLD " + std::to_string(snapshot.gold), 18, {278,785}, {255,221,124,255});
     text(*this, "新增遗物  " + std::to_string(snapshot.newRelicsAcquired) + "/3", 16, {402,785}, kMuted);
 
-    auto* tools = Menu::create();
+    auto* tools = tapMenu();
     tools->setPosition(Vec2::ZERO);
     addChild(tools, 4);
     const auto tool = [this, tools](float x, const std::string& title, SimpleCallback open) {
@@ -300,7 +301,9 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
             if (input_.dragged() || !kViewport.containsPoint(point) || (isBlocked_ && isBlocked_())) return;
             const Vec2 canvasPt = point - canvas_->getPosition();
             for (const auto& node : nodes_) {
-                if (canvasPt.distanceSquared(nodeCanvasPos(node)) <= 46.f * 46.f) {
+                const Vec2 center = nodeCanvasPos(node);
+                if (canvasPt.distanceSquared(center) <= 46.f * 46.f &&
+                    (input_.start() + Vec2{0, dragStartScrollY_}).distanceSquared(center) <= 46.f * 46.f) {
                     audio::AudioManager::instance().playSfx("select");
                     if (selectedNodeId_ != node.id) showPreview(node);
                     break;
@@ -410,7 +413,7 @@ void Act1MapView::showPreview(const session::MapNodeView& node) {
 
     text(panel, platform::touchFirst() ? "滑动浏览地图，轻触节点预览" : "滚轮或拖拽浏览地图，点击节点预览",
          15, {0,145}, kMuted);
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     panel.addChild(menu, 2);
     const char* title = node.available ? "确认进入该站点" : node.completed ? "该站点已完成"

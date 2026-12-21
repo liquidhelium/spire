@@ -1,6 +1,7 @@
 #include "scenes/DeckBuilderScene.hpp"
 
 #include "scenes/CharacterSelectScene.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 
 #include "2d/CCMenu.h"
@@ -135,7 +136,7 @@ void DeckBuilderScene::confirm() {
 
 void DeckBuilderScene::refresh() {
     content_->removeAllChildren();
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu, 2);
     auto button = [&](Vec2 pos, Size size, const std::string& text, std::function<void()> action,

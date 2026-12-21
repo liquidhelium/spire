@@ -11,6 +11,7 @@
 #include "scenes/LanLobbyScene.hpp"
 #endif
 #include "scenes/MainMenuScene.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/StationView.hpp"
 
@@ -498,7 +499,7 @@ void GameSessionScene::refresh() {
         return;
     }
 
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu, 12, kControls);
 
@@ -590,7 +591,7 @@ void GameSessionScene::refresh() {
 
 void GameSessionScene::renderModal() {
     auto& pageRoot = *content_;
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     pageRoot.addChild(menu, 2);
 

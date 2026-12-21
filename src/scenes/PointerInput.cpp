@@ -1,6 +1,8 @@
 #include "scenes/PointerInput.hpp"
 
 #include "platform/Viewport.hpp"
+#include "2d/CCMenu.h"
+#include "2d/CCMenuItem.h"
 #include "2d/CCNode.h"
 #include "base/CCEventDispatcher.h"
 #include "base/CCEventListenerCustom.h"
@@ -13,6 +15,71 @@
 
 namespace spire {
 using namespace cocos2d;
+namespace {
+bool exceedsTapSlop(Vec2 start, Vec2 point) {
+    constexpr float slop = 10.f; // logical canvas units
+    return point.distanceSquared(start) > slop * slop;
+}
+
+// Cocos Menu retargets a moving touch and activates the last highlighted item.
+// Keep its hit testing and highlight handling, but never transfer a press.
+class TapMenu final : public Menu {
+public:
+    CREATE_FUNC(TapMenu);
+
+    bool init() override {
+        if (!Menu::init()) return false;
+        _eventDispatcher->addEventListenerWithSceneGraphPriority(
+            EventListenerCustom::create(platform::inputCancelled, [this](EventCustom*) {
+                if (_state == State::TRACKING_TOUCH) Menu::onTouchCancelled(nullptr, nullptr);
+            }), this);
+        return true;
+    }
+
+    bool onTouchBegan(Touch* touch, Event* event) override {
+        if (!Menu::onTouchBegan(touch, event)) return false;
+        active_ = touch->getID();
+        start_ = convertToNodeSpace(touch->getLocation());
+        return true;
+    }
+
+    void onTouchMoved(Touch* touch, Event* event) override {
+        if (tracking(touch) && !stillTap(touch)) Menu::onTouchCancelled(touch, event);
+    }
+
+    void onTouchEnded(Touch* touch, Event* event) override {
+        if (!tracking(touch)) return;
+        // A fast swipe may deliver no intermediate move.
+        if (stillTap(touch)) Menu::onTouchEnded(touch, event);
+        else Menu::onTouchCancelled(touch, event);
+    }
+
+    void onTouchCancelled(Touch* touch, Event* event) override {
+        if (tracking(touch)) Menu::onTouchCancelled(touch, event);
+    }
+
+private:
+    bool tracking(Touch* touch) const {
+        return _state == State::TRACKING_TOUCH && touch->getID() == active_;
+    }
+
+    bool stillTap(Touch* touch) {
+        return isEnabled() && _selectedItem &&
+               !exceedsTapSlop(start_, convertToNodeSpace(touch->getLocation())) &&
+               getItemForTouch(touch, _selectedWithCamera) == _selectedItem;
+    }
+
+    int active_ = -1;
+    Vec2 start_;
+};
+} // namespace
+
+Menu* tapMenu(std::initializer_list<MenuItem*> items) {
+    auto* menu = TapMenu::create();
+    int z = 0;
+    for (auto* item : items) menu->addChild(item, z++);
+    return menu;
+}
 
 void PointerInput::bind(Node& node, Handlers handlers) {
     handlers_ = std::move(handlers);
@@ -36,8 +103,7 @@ void PointerInput::bind(Node& node, Handlers handlers) {
         if (active_ != t->getID()) return;
         if (!node.isVisible()) { cancel(); return; }
         const auto point = node.convertToNodeSpace(t->getLocation());
-        constexpr float slop = 10.f;
-        if (!dragged_ && point.distanceSquared(start_) > slop * slop) dragged_ = true;
+        if (!dragged_ && exceedsTapSlop(start_, point)) dragged_ = true;
         handlers_.move(point);
         if (ended && active_ == t->getID()) {
             active_ = -1;

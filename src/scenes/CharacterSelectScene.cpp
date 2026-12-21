@@ -4,6 +4,7 @@
 #include "scenes/GameSessionScene.hpp"
 #include "scenes/DeckBuilderScene.hpp"
 #include "scenes/ModeSelectScene.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 
 #include "2d/CCMenu.h"
@@ -176,7 +177,7 @@ void CharacterSelectScene::refresh() {
     content_->removeAllChildren();
 
     const bool coop = config_.mode == BattleMode::Coop;
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu);
 

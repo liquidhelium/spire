@@ -5,6 +5,7 @@
 #include "scenes/AudioManager.hpp"
 #include "scenes/BattleMotionPlan.hpp"
 #include "scenes/BattleSkin.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/TimelineSprite.hpp"
 #include "scenes/VfxOverlay.hpp"
@@ -161,7 +162,9 @@ bool CombatHud::init() {
             updateStatusTooltip(point);
             return tooltipNode_ != nullptr;
         },
-        .move = inspect,
+        .move = [this](Vec2 point) {
+            if (input_.dragged() || !tooltipHit_ || !tooltipHit_->bounds.containsPoint(point)) input_.cancel();
+        },
         .release = [this](Vec2) {
             // Leave a tapped badge readable after the finger lifts.
             if (tooltipNode_) tooltipNode_->runAction(Sequence::create(DelayTime::create(3.5f),
@@ -246,7 +249,7 @@ void CombatHud::render(const session::GameSnapshot& snapshot, game::ActorId acti
         label(*this, "总控室警报 · 达里奥二阶段", 15.0f, {576.0f, 738.0f}, {255, 118, 124, 245});
     }
 
-    auto* menu = Menu::create();
+    auto* menu = tapMenu();
     menu->setPosition(Vec2::ZERO);
     addChild(menu, 4);
 

@@ -2,6 +2,7 @@
 
 #include "platform/Viewport.hpp"
 #include "scenes/CharacterSelectScene.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/MainMenuScene.hpp"
 #ifndef SPIRE_ENABLE_LAN
@@ -129,9 +130,9 @@ bool ModeSelectScene::init() {
     }, true);
     lanBtn->setPosition({922, 66});
 
-    auto* menu = Menu::create(soloBtn, coopBtn, lanBtn, backBtn, nullptr);
+    auto* menu = tapMenu({soloBtn, coopBtn, lanBtn, backBtn});
 #else
-    auto* menu = Menu::create(soloBtn, coopBtn, backBtn, nullptr);
+    auto* menu = tapMenu({soloBtn, coopBtn, backBtn});
 #endif
     menu->setPosition(Vec2::ZERO);
     root_->addChild(menu);

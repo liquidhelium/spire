@@ -107,12 +107,12 @@ bool MainMenuScene::init() {
             updateMenuColors();
             return pressed_ >= 0;
         },
-        .move = hover,
+        .move = [this](Vec2 point) {
+            if (input_.dragged() || itemAt(point) != pressed_) input_.cancel();
+        },
         .release = [this](Vec2) {
-            const bool confirmed = hovered_ == pressed_;
-            if (confirmed) clicked_ = pressed_;
+            clicked_ = pressed_;
             clearPointerState();
-            if (!confirmed) return;
             audio::AudioManager::instance().playSfx("confirm");
             if (clicked_ == 0) {
                 if (auto* next = ModeSelectScene::create(sessions_)) Director::getInstance()->replaceScene(next);

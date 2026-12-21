@@ -1,4 +1,5 @@
 #include "scenes/DemoScene.hpp"
+#include "scenes/PointerInput.hpp"
 
 #include "2d/CCDrawNode.h"
 #include "2d/CCLabel.h"
@@ -65,7 +66,7 @@ bool DemoScene::init() {
                                         });
     reset->setPosition({480, 54});
 
-    auto* menu = Menu::create(strike_, reset, nullptr);
+    auto* menu = tapMenu({strike_, reset});
     menu->setPosition(Vec2::ZERO);
     addChild(menu);
     refresh();

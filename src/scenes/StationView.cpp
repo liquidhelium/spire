@@ -2,6 +2,7 @@
 
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/AudioManager.hpp"
+#include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "scenes/TimelineSprite.hpp"
 #include "2d/CCActionInstant.h"
@@ -219,7 +220,7 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
         : "欢迎光临深海营火补给站。查看商品或余额不足不影响休整。首次成交后不能休整；休整后本站停止交易。";
     skin::body(*this, st.lastFeedback.empty() ? welcome : st.lastFeedback, {52, 162}, 16, {382, 100}, skin::white);
 
-    auto* actions = Menu::create();
+    auto* actions = tapMenu();
     actions->setPosition(Vec2::ZERO);
     addChild(actions, 3);
     const auto deckCount = snapshot.players.empty() ? 0 : snapshot.players.front().deckIds.size();
@@ -270,7 +271,7 @@ void StationView::playMerchantReaction(game::MerchantId speaker, const std::stri
 
 void StationView::rebuildShelf() {
     shelfRoot_->removeAllChildren();
-    shelfMenu_ = Menu::create();
+    shelfMenu_ = tapMenu();
     shelfMenu_->setPosition(Vec2::ZERO);
     shelfRoot_->addChild(shelfMenu_, 1);
     if (!station_.freeRelicChoices.empty()) showGifts(*shelfMenu_);

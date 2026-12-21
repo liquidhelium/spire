@@ -114,6 +114,12 @@ void HandView::reset() {
 
 void HandView::setCards(std::vector<session::CardView> cards, bool interactive) {
     cancelGesture();
+    // Only replacing the hand invalidates a released play. Pointer cancellation
+    // (e.g. leaving the window during the flight) ends an active drag only.
+    if (playing_) {
+        targetLine_->stopAllActions();
+        playing_ = false;
+    }
     for (auto& slot : cards_) {
         if (slot.node) slot.node->removeFromParent();
     }
@@ -199,11 +205,6 @@ void HandView::setupInput() {
             cancelGesture();
         },
         .cancel = [this] {
-            targetLine_->stopAllActions();
-            if (playing_) {
-                for (auto& slot : cards_) slot.node->stopAllActions();
-                playing_ = false;
-            }
             dragging_ = false;
             pressedCardId_ = selectedCardId_ = 0;
             selectedTargetId_ = game::kInvalidActorId;
