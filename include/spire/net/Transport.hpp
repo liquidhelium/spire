@@ -39,6 +39,8 @@ struct LocalNetworkInterface {
     std::string ipv4;
     bool isVirtual = false;
     bool isPhysicalLan = false;
+
+    bool operator==(const LocalNetworkInterface&) const = default;
 };
 
 [[nodiscard]] std::unique_ptr<ITransport> createTcpTransport();

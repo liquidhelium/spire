@@ -25,6 +25,23 @@ RUNTIME_ROOT = REPO_ROOT / "assets" / "runtime"
 DOCS_MANIFEST_PATH = REPO_ROOT / "docs" / "asset_manifest.json"
 EXTERNAL_ICONS_ROOT = REPO_ROOT.parent / "素材库" / "05-战斗UI图标"
 
+# Scene ID, display name, track title, bundled MP3, fallback ambience (AudioManager::kBgmSpecs).
+BGM_TRACKS = (
+    ("bgm.main_menu", "主菜单", "Into the Unknown", "into_the_unknown.mp3", "abyss.wav"),
+    ("bgm.char_select", "角色选择", "Engi (Explore)", "engi_explore.mp3", "water.wav"),
+    ("bgm.map", "服务器地图", "Deepspace (Explore)", "deepspace_explore.mp3", "room.wav"),
+    ("bgm.battle_normal", "普通战", "Debris (Battle)", "debris_battle.mp3", "room.wav"),
+    ("bgm.elite_monopolist", "算力垄断者", "Advance Australia", "advance_australia.mp3", "core.wav"),
+    ("bgm.elite_paranoid", "安全偏执狂", "The Ambush", "the_ambush.mp3", "core.wav"),
+    ("bgm.elite_twins", "双子训练师", "The Swindle", "the_swindle.mp3", "core.wav"),
+    ("bgm.campfire_doubao", "豆包营火", "Civil (Explore)", "civil_explore.mp3", "coolant.wav"),
+    ("bgm.campfire_white_dragon", "白龙娘营火", "Shallows", "shallows.mp3", "coolant.wav"),
+    ("bgm.campfire_cat_girl", "猫娘营火", "Good Riddance", "good_riddance.mp3", "water.wav"),
+    ("bgm.boss_dario_p1", "达里奥一阶段", "Something Big Is Coming", "something_big_is_coming.mp3", "core.wav"),
+    ("bgm.boss_dario_p2", "达里奥二阶段", "Battlefield Classic Theme – Mayhem View", "bf_mayhem_view.mp3", "core.wav"),
+    ("bgm.victory", "第一章通关", "Battle Victorious", "battle_victorious.mp3", "water.wav"),
+)
+
 ACTORS: dict[str, str] = {
     "cache_hermit_crab": "assets/素材参考/第一章深海机房/小怪/缓存寄居蟹",
     "retry_jellyfish": "assets/素材参考/第一章深海机房/小怪/重试水母",
@@ -478,6 +495,18 @@ def verify_assets() -> dict[str, Any]:
                     errors.append(str(exc))
         sfx_count = len(sfx_m)
 
+    # 6. Verify the bundled tracks and their runtime fallback paths.
+    seen_bgm_ids: set[str] = set()
+    seen_tracks: set[str] = set()
+    for bgm_id, _, _, filename, ambient in BGM_TRACKS:
+        check(bgm_id not in seen_bgm_ids, f"Duplicate BGM id: {bgm_id}")
+        check(filename not in seen_tracks, f"Duplicate BGM file: {filename}")
+        seen_bgm_ids.add(bgm_id)
+        seen_tracks.add(filename)
+        track = REPO_ROOT / "assets" / "bgm" / filename
+        check(track.is_file() and track.stat().st_size > 0, f"Missing or empty BGM: {track}")
+        check((sfx_dir / "08-ambient" / ambient).is_file(), f"Missing BGM fallback: {ambient}")
+
     if errors:
         for err in errors:
             print(f"[VERIFY ERROR] {err}", file=sys.stderr)
@@ -493,6 +522,7 @@ def verify_assets() -> dict[str, Any]:
         "v3Clips": len(v3_unique_files),
         "uiIcons": icon_count,
         "sfxCues": sfx_count,
+        "bgmSlots": len(BGM_TRACKS),
     }
 
 
@@ -652,31 +682,19 @@ def generate_asset_manifest(summary: dict[str, Any]) -> None:
             "testEntry": "AudioManager cue playback & volume control",
         })
 
-    # 7. BGM placeholders per GEMINI.md Section 7
-    bgm_tracks = [
-        ("bgm.menu_map", "Menu / Character Select / Server Map", "Into the Unknown / Engi (Explore) / Deepspace (Explore)"),
-        ("bgm.battle_normal", "Normal Battle", "Debris (Battle)"),
-        ("bgm.elite_monopolist", "Elite: Compute Monopolist", "Advance Australia"),
-        ("bgm.elite_paranoid", "Elite: Security Paranoid", "The Ambush"),
-        ("bgm.elite_twins", "Elite: Twins Trainer", "The Swindle"),
-        ("bgm.campfire_doubao", "Campfire: Doubao", "Civil (Explore)"),
-        ("bgm.campfire_white_dragon", "Campfire: White Dragon", "Shallows"),
-        ("bgm.campfire_cat_girl", "Campfire: Cat Girl", "Good Riddance"),
-        ("bgm.boss_dario_p1", "Boss Dario Phase 1", "Something Big Is Coming"),
-        ("bgm.boss_dario_p2", "Boss Dario Phase 2 (<= 105 HP)", "Battlefield Classic Theme - Mayhem View"),
-        ("bgm.victory", "Act 1 Victory", "Battle Victorious"),
-    ]
-    for bgm_id, scene_desc, target_track in bgm_tracks:
+    # 7. BGM ships directly from assets/bgm on both platforms.
+    for bgm_id, scene, title, filename, ambient in BGM_TRACKS:
+        path = f"assets/bgm/{filename}"
         assets.append({
             "id": bgm_id,
             "category": "bgm",
-            "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-            "runtimePath": None,
-            "trigger": f"Enter scene: {scene_desc}",
-            "usage": f"Target BGM track: {target_track}",
-            "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-            "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-            "testEntry": "AudioManager scene BGM table & crossfade",
+            "source": path,
+            "runtimePath": path,
+            "trigger": f"Enter scene: {scene}",
+            "usage": f"Loop BGM: {title}",
+            "fallback": f"assets/runtime/sfx/08-ambient/{ambient}",
+            "reservedReason": None,
+            "testEntry": "AudioManager scene BGM playback and ambient fallback",
         })
 
     manifest_doc = {
@@ -684,7 +702,6 @@ def generate_asset_manifest(summary: dict[str, Any]) -> None:
         "generatedBy": "scripts/prepare_runtime_assets.py",
         "summary": {
             **summary,
-            "bgmSlots": len(bgm_tracks),
             "totalEntries": len(assets),
             "reservedEntries": sum(1 for a in assets if a["reservedReason"] is not None),
         },

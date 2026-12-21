@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace cocos2d {
 class DrawNode;
@@ -47,6 +48,7 @@ private:
         net::LanRoomPhase phase = net::LanRoomPhase::Idle;
         session::ActorId localSeatId = 0;
         std::uint16_t port = 0;
+        std::vector<net::LocalNetworkInterface> hostInterfaces;
         std::size_t selectedHostAddressIndex = 0;
         std::string primaryHostAddress;
         std::string connectedHostIp;

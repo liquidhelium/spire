@@ -1108,28 +1108,4 @@ void GameSessionScene::renderResult() {
     }, true);
 }
 
-std::string battleArenaBackdropPath(const session::GameSnapshot& snapshot, bool darioPhase2Triggered) {
-    for (const auto& e : snapshot.enemies) {
-        if (e.archetypeId == "boss_dario") {
-            return (e.phase >= 2 || darioPhase2Triggered)
-                ? "backgrounds/bg_arena_boss_p2.png"
-                : "backgrounds/bg_arena_boss_p1.png";
-        }
-        if (e.archetypeId == "compute_monopolist" || e.archetypeId == "security_paranoid"
-            || e.archetypeId == "twins_discriminator" || e.archetypeId == "twins_generator") {
-            return "backgrounds/bg_arena_parallel.png";
-        }
-    }
-    int layer = 1;
-    for (const auto& node : snapshot.mapNodes) {
-        if (node.inProgress) {
-            layer = node.layer;
-            break;
-        }
-    }
-    if (layer >= 7) return "backgrounds/bg_arena_boss_p1.png";
-    if (layer >= 4) return "backgrounds/bg_arena_parallel.png";
-    return "backgrounds/bg_arena_outer.png";
-}
-
 } // namespace spire

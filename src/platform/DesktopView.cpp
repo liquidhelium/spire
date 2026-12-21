@@ -79,6 +79,14 @@ bool initializeView() {
     glfwSetCursorEnterCallback(window, [](GLFWwindow*, int entered) {
         if (!entered) cocos2d::Director::getInstance()->getEventDispatcher()->dispatchCustomEvent(inputCancelled);
     });
+    // GLFW sends synthetic button releases immediately after the focus callback.
+    auto* events = cocos2d::Director::getInstance()->getEventDispatcher();
+    const auto& unfocused = cocos2d::GLViewImpl::EVENT_WINDOW_UNFOCUSED;
+    if (!events->hasEventListener(unfocused)) {
+        events->addCustomEventListener(unfocused, [](cocos2d::EventCustom*) {
+            cocos2d::Director::getInstance()->getEventDispatcher()->dispatchCustomEvent(inputCancelled);
+        });
+    }
     ensureFontsRegistered();
     return true;
 }

@@ -297,6 +297,11 @@ bool LanLobbyScene::initWithController(session::SessionFactory sessions,
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
         EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }),
         this);
+    _eventDispatcher->addEventListenerWithSceneGraphPriority(
+        EventListenerCustom::create(platform::foregroundRestored, [this](EventCustom*) {
+            audio::AudioManager::instance().playSceneBgm(audio::BgmScene::CharSelect);
+            if (controller_->refreshHostInterfaces()) refresh();
+        }), this);
 
     scheduleUpdate();
     refresh();
@@ -359,6 +364,7 @@ LanLobbyScene::ViewSignature LanLobbyScene::makeSignature(const net::LanLobbyVie
     sig.phase = view.phase;
     sig.localSeatId = view.localSeatId;
     sig.port = view.port;
+    sig.hostInterfaces = view.hostInterfaces;
     sig.selectedHostAddressIndex = view.selectedHostAddressIndex;
     sig.primaryHostAddress = view.primaryHostAddress;
     sig.connectedHostIp = view.connectedHostIp;
@@ -773,14 +779,19 @@ void LanLobbyScene::refresh() {
         if (platform::touchFirst() || view.hostInterfaces.size() > 4) {
             const auto count = view.hostInterfaces.size();
             if (count == 0) {
-                skin::caption(*content_, "仅本机可用，请连接网络后重新建房", {576, 560}, 21, 940, kGold);
+                skin::caption(*content_, "仅本机可用，请连接网络后将游戏切回前台", {576, 560}, 21, 940, kGold);
             } else {
                 const auto index = view.selectedHostAddressIndex;
                 skin::caption(*content_, addrText, {492, 560}, 32, 694, skin::lime);
                 if (count > 1) {
                     addKey("切换地址 " + std::to_string(index + 1) + "/" + std::to_string(count),
-                           {977, 560}, {210, 52}, [this, index, count](Ref*) {
-                        controller_->selectHostAddress((index + 1) % count);
+                           {977, 560}, {210, 52}, [this](Ref*) {
+                        controller_->refreshHostInterfaces();
+                        const auto current = controller_->view();
+                        if (current.hostInterfaces.size() > 1) {
+                            controller_->selectHostAddress((current.selectedHostAddressIndex + 1) %
+                                                           current.hostInterfaces.size());
+                        }
                         refresh();
                     });
                 }

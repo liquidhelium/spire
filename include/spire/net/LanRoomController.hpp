@@ -60,11 +60,13 @@ struct LanLobbyView {
 };
 
 using TransportFactory = std::function<std::unique_ptr<ITransport>()>;
+using InterfaceDetector = std::function<std::vector<LocalNetworkInterface>()>;
 [[nodiscard]] std::size_t activeLanRoomCount() noexcept;
 
 class LanRoomController {
 public:
-    explicit LanRoomController(TransportFactory transportFactory = createTcpTransport);
+    explicit LanRoomController(TransportFactory transportFactory = createTcpTransport,
+                               InterfaceDetector detectInterfaces = detectLocalNetworkInterfaces);
     ~LanRoomController();
 
     LanRoomController(const LanRoomController&) = delete;
@@ -81,6 +83,8 @@ public:
     void setReady(bool ready);
     void startBattle(std::optional<std::uint64_t> seedOverride = std::nullopt);
     void confirmReturnToLobby();
+    // Returns true only when the host's advertised interface list changed.
+    bool refreshHostInterfaces();
     void selectHostAddress(std::size_t index);
     [[nodiscard]] std::string formattedHostAddress(std::size_t index) const;
     void leaveRoom();
@@ -129,9 +133,10 @@ private:
     void handleGuestDisconnectedOnHost(std::string reason);
     void reopenHostAfterGuestDisconnect(std::string reason);
     void triggerFatalDisconnect(std::string reason);
-    void updateHostAddressDisplay();
+    void updateHostAddressDisplay(std::vector<LocalNetworkInterface> interfaces);
 
     TransportFactory transportFactory_;
+    InterfaceDetector detectInterfaces_;
     std::unique_ptr<ITransport> transport_;
     std::shared_ptr<HostGameSession> hostSession_;
     std::shared_ptr<session::IGameSession> localHostAdapter_;

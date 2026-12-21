@@ -24,7 +24,9 @@ Label* body(Node& parent, const std::string& text, Vec2 left, float font, Size b
 }
 
 Label* code(Node& parent, const std::string& text, Vec2 left, float font, Color4B color) {
-    auto* label = Label::createWithSystemFont(text, platform::fontName(platform::FontRole::Code), font * 2);
+    const bool ascii = std::all_of(text.begin(), text.end(), [](unsigned char c) { return c < 128; });
+    const auto role = ascii ? platform::FontRole::Code : platform::FontRole::Body;
+    auto* label = Label::createWithSystemFont(text, platform::fontName(role), font * 2);
     label->setScale(.5f);
     label->setAnchorPoint({0, .5f});
     label->setPosition(left);

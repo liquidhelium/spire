@@ -98,14 +98,11 @@ void AudioManager::playSceneBgm(BgmScene scene) {
     }
     if (scene == currentScene_ && platform::audio::playingMusic()) return;
 
-    stopBgm();
-
     const BgmTrackSpec& spec = bgmSpec(scene);
+    usingFallbackAmbient_ = false;
     currentTrackGain_ = spec.gainMultiplier;
     auto* fu = cocos2d::FileUtils::getInstance();
 
-    std::string chosenFile;
-    usingFallbackAmbient_ = false;
     if (spec.primaryFile && spec.primaryFile[0] != '\0') {
         const std::string candidates[] = {
             std::string(spec.primaryFile),
@@ -113,22 +110,22 @@ void AudioManager::playSceneBgm(BgmScene scene) {
             replaceExtension(spec.primaryFile, ".wav"),
         };
         for (const auto& candidate : candidates) {
-            if (fu->isFileExist(candidate)) {
-                chosenFile = candidate;
-                break;
+            if (!fu->isFileExist(candidate)) continue;
+            if (platform::audio::playMusic(candidate, musicGain())) {
+                currentScene_ = scene;
+                return;
             }
+            break;
         }
     }
-    if (chosenFile.empty() && spec.fallbackFile && spec.fallbackFile[0] != '\0') {
-        if (fu->isFileExist(spec.fallbackFile)) {
-            chosenFile = spec.fallbackFile;
-            usingFallbackAmbient_ = true;
+    if (spec.fallbackFile && spec.fallbackFile[0] != '\0' && fu->isFileExist(spec.fallbackFile)) {
+        usingFallbackAmbient_ = true;
+        if (platform::audio::playMusic(spec.fallbackFile, musicGain())) {
+            currentScene_ = scene;
+            return;
         }
     }
-    if (chosenFile.empty()) return;
-
-    platform::audio::playMusic(chosenFile, musicGain());
-    currentScene_ = scene;
+    stopBgm();
 }
 
 void AudioManager::stopBgm() {

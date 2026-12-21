@@ -65,8 +65,10 @@ std::shared_ptr<LanRoomController> createDefaultLanController() {
     return defaultFactoryStorage()();
 }
 
-LanRoomController::LanRoomController(TransportFactory transportFactory)
-    : transportFactory_(transportFactory ? std::move(transportFactory) : TransportFactory(createTcpTransport)) {
+LanRoomController::LanRoomController(TransportFactory transportFactory, InterfaceDetector detectInterfaces)
+    : transportFactory_(transportFactory ? std::move(transportFactory) : TransportFactory(createTcpTransport)),
+      detectInterfaces_(detectInterfaces ? std::move(detectInterfaces)
+                                         : InterfaceDetector(detectLocalNetworkInterfaces)) {
     resetInternalState(false);
 }
 
@@ -143,29 +145,43 @@ void LanRoomController::teardownTransport() {
     }
 }
 
-void LanRoomController::updateHostAddressDisplay() {
-    hostInterfaces_ = detectLocalNetworkInterfaces();
+bool LanRoomController::refreshHostInterfaces() {
+    if (role_ != LanRole::Host ||
+        (phase() != LanRoomPhase::Hosting && phase() != LanRoomPhase::Lobby)) return false;
+
+    auto interfaces = detectInterfaces_();
+    if (interfaces == hostInterfaces_) return false;
+    updateHostAddressDisplay(std::move(interfaces));
+    return true;
+}
+
+void LanRoomController::updateHostAddressDisplay(std::vector<LocalNetworkInterface> interfaces) {
+    std::size_t selected = 0;
+    if (selectedHostAddressIndex_ < hostInterfaces_.size()) {
+        const auto& previousIp = hostInterfaces_[selectedHostAddressIndex_].ipv4;
+        for (std::size_t i = 0; i < interfaces.size(); ++i) {
+            if (interfaces[i].ipv4 == previousIp) {
+                selected = i;
+                break;
+            }
+        }
+    }
+    hostInterfaces_ = std::move(interfaces);
+    selectedHostAddressIndex_ = selected;
     hostLanAddresses_.clear();
     hostLanAddresses_.reserve(hostInterfaces_.size());
     for (const auto& iface : hostInterfaces_) {
         hostLanAddresses_.push_back(iface.ipv4);
     }
-    if (selectedHostAddressIndex_ >= hostInterfaces_.size()) {
-        selectedHostAddressIndex_ = 0;
-    }
-    const std::uint16_t displayPort = boundPort_ != 0 ? boundPort_ : requestedPort_;
-    if (!hostInterfaces_.empty()) {
-        primaryHostAddress_ = hostInterfaces_[selectedHostAddressIndex_].ipv4 + ":" + std::to_string(displayPort);
-    } else {
-        primaryHostAddress_ = "127.0.0.1:" + std::to_string(displayPort);
-    }
+    primaryHostAddress_ = hostInterfaces_.empty()
+        ? "127.0.0.1:" + std::to_string(boundPort_ != 0 ? boundPort_ : requestedPort_)
+        : formattedHostAddress(selected);
 }
 
 void LanRoomController::selectHostAddress(std::size_t index) {
     if (index >= hostInterfaces_.size()) return;
     selectedHostAddressIndex_ = index;
-    const std::uint16_t displayPort = boundPort_ != 0 ? boundPort_ : requestedPort_;
-    primaryHostAddress_ = hostInterfaces_[selectedHostAddressIndex_].ipv4 + ":" + std::to_string(displayPort);
+    primaryHostAddress_ = formattedHostAddress(index);
 }
 
 std::string LanRoomController::formattedHostAddress(std::size_t index) const {
@@ -177,19 +193,8 @@ std::string LanRoomController::formattedHostAddress(std::size_t index) const {
 }
 
 void LanRoomController::setDetectedInterfacesForTest(std::vector<LocalNetworkInterface> interfaces) {
-    hostInterfaces_ = rankLocalNetworkInterfaces(std::move(interfaces));
-    hostLanAddresses_.clear();
-    hostLanAddresses_.reserve(hostInterfaces_.size());
-    for (const auto& iface : hostInterfaces_) {
-        hostLanAddresses_.push_back(iface.ipv4);
-    }
-    selectedHostAddressIndex_ = 0;
-    const std::uint16_t displayPort = boundPort_ != 0 ? boundPort_ : requestedPort_;
-    if (!hostInterfaces_.empty()) {
-        primaryHostAddress_ = hostInterfaces_.front().ipv4 + ":" + std::to_string(displayPort);
-    } else {
-        primaryHostAddress_ = "127.0.0.1:" + std::to_string(displayPort);
-    }
+    updateHostAddressDisplay(rankLocalNetworkInterfaces(std::move(interfaces)));
+    selectHostAddress(0);
 }
 
 void LanRoomController::bindTransportCallbacks() {
@@ -244,7 +249,7 @@ bool LanRoomController::startHostListening(std::uint16_t port) {
     const std::uint16_t actualPort = transport_->boundPort();
     boundPort_ = actualPort != 0 ? actualPort : port;
     requestedPort_ = boundPort_;
-    updateHostAddressDisplay();
+    updateHostAddressDisplay(detectInterfaces_());
     return true;
 }
 

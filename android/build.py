@@ -47,11 +47,46 @@ def dependency(name, url, digest, destination):
     stamp.write_text(digest)
 
 
+def _patch_url_audio_player(source: str) -> str:
+    volume = '''    int dbVolume = 2000 * log10(volume);
+    if (dbVolume < SL_MILLIBEL_MIN)
+    {
+        dbVolume = SL_MILLIBEL_MIN;
+    }'''
+    safe_volume = '''    int dbVolume = SL_MILLIBEL_MIN;
+    if (volume > 0.0f)
+    {
+        const float level = 2000.0f * log10f(volume);
+        dbVolume = static_cast<int>(std::max(static_cast<float>(SL_MILLIBEL_MIN), std::min(0.0f, level)));
+    }'''
+    destructor = '''    __playerContainerMutex.unlock();
+}
+
+void UrlAudioPlayer::playEventCallback(SLPlayItf caller, SLuint32 playEvent)'''
+    # Unregister and release the callback lock before destroying the OpenSL object.
+    cleanup = destructor.replace('unlock();', 'unlock();\n    destroy();')
+    for name, original, patched in (('setVolumeToSLPlayer', volume, safe_volume),
+                                    ('~UrlAudioPlayer', destructor, cleanup)):
+        if source.count(original) + source.count(patched) != 1:
+            raise RuntimeError(f'UrlAudioPlayer.cpp: missing or ambiguous {name} patch context in Cocos2d-x 4.0')
+        source = source.replace(original, patched)
+    return source
+
+
+def patch_cocos():
+    path = COCOS / 'cocos/audio/android/UrlAudioPlayer.cpp'
+    source = path.read_text(encoding='utf-8')
+    patched = _patch_url_audio_player(source)
+    if patched != source:
+        path.write_text(patched, encoding='utf-8', newline='\n')
+
+
 def native():
     dependency('cocos.tar.gz', 'https://codeload.github.com/cocos2d/cocos2d-x/tar.gz/refs/tags/cocos2d-x-4.0',
                'b6e5a6d7036fec2c7031c10ba7d56901eef018a20b406a84f09a28435655c332', COCOS)
     dependency('external.zip', 'https://github.com/cocos2d/cocos2d-x-3rd-party-libs-bin/archive/refs/tags/metal-support-22.zip',
                '721c0588f10c7e445d4b4103efcf3869203fffa9bf7836deb3c6bb51b2f8a764', COCOS / 'external')
+    patch_cocos()
     run('cmake', '-G', 'Ninja', '-S', HERE, '-B', 'native', '-DCMAKE_BUILD_TYPE=Release',
         f'-DCMAKE_TOOLCHAIN_FILE={NDK.as_posix()}/build/cmake/android.toolchain.cmake',
         f'-DANDROID_ABI={ABI}', '-DANDROID_PLATFORM=android-24', '-DANDROID_STL=c++_static',

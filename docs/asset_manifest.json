@@ -11,9 +11,9 @@
     "v3Clips": 34,
     "uiIcons": 43,
     "sfxCues": 70,
-    "bgmSlots": 11,
-    "totalEntries": 399,
-    "reservedEntries": 22
+    "bgmSlots": 13,
+    "totalEntries": 401,
+    "reservedEntries": 11
   },
   "assets": [
     {
@@ -4285,125 +4285,147 @@
       "testEntry": "AudioManager cue playback & volume control"
     },
     {
-      "id": "bgm.menu_map",
+      "id": "bgm.main_menu",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Menu / Character Select / Server Map",
-      "usage": "Target BGM track: Into the Unknown / Engi (Explore) / Deepspace (Explore)",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/into_the_unknown.mp3",
+      "runtimePath": "assets/bgm/into_the_unknown.mp3",
+      "trigger": "Enter scene: 主菜单",
+      "usage": "Loop BGM: Into the Unknown",
+      "fallback": "assets/runtime/sfx/08-ambient/abyss.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
+    },
+    {
+      "id": "bgm.char_select",
+      "category": "bgm",
+      "source": "assets/bgm/engi_explore.mp3",
+      "runtimePath": "assets/bgm/engi_explore.mp3",
+      "trigger": "Enter scene: 角色选择",
+      "usage": "Loop BGM: Engi (Explore)",
+      "fallback": "assets/runtime/sfx/08-ambient/water.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
+    },
+    {
+      "id": "bgm.map",
+      "category": "bgm",
+      "source": "assets/bgm/deepspace_explore.mp3",
+      "runtimePath": "assets/bgm/deepspace_explore.mp3",
+      "trigger": "Enter scene: 服务器地图",
+      "usage": "Loop BGM: Deepspace (Explore)",
+      "fallback": "assets/runtime/sfx/08-ambient/room.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.battle_normal",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Normal Battle",
-      "usage": "Target BGM track: Debris (Battle)",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/debris_battle.mp3",
+      "runtimePath": "assets/bgm/debris_battle.mp3",
+      "trigger": "Enter scene: 普通战",
+      "usage": "Loop BGM: Debris (Battle)",
+      "fallback": "assets/runtime/sfx/08-ambient/room.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.elite_monopolist",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Elite: Compute Monopolist",
-      "usage": "Target BGM track: Advance Australia",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/advance_australia.mp3",
+      "runtimePath": "assets/bgm/advance_australia.mp3",
+      "trigger": "Enter scene: 算力垄断者",
+      "usage": "Loop BGM: Advance Australia",
+      "fallback": "assets/runtime/sfx/08-ambient/core.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.elite_paranoid",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Elite: Security Paranoid",
-      "usage": "Target BGM track: The Ambush",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/the_ambush.mp3",
+      "runtimePath": "assets/bgm/the_ambush.mp3",
+      "trigger": "Enter scene: 安全偏执狂",
+      "usage": "Loop BGM: The Ambush",
+      "fallback": "assets/runtime/sfx/08-ambient/core.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.elite_twins",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Elite: Twins Trainer",
-      "usage": "Target BGM track: The Swindle",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/the_swindle.mp3",
+      "runtimePath": "assets/bgm/the_swindle.mp3",
+      "trigger": "Enter scene: 双子训练师",
+      "usage": "Loop BGM: The Swindle",
+      "fallback": "assets/runtime/sfx/08-ambient/core.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.campfire_doubao",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Campfire: Doubao",
-      "usage": "Target BGM track: Civil (Explore)",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/civil_explore.mp3",
+      "runtimePath": "assets/bgm/civil_explore.mp3",
+      "trigger": "Enter scene: 豆包营火",
+      "usage": "Loop BGM: Civil (Explore)",
+      "fallback": "assets/runtime/sfx/08-ambient/coolant.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.campfire_white_dragon",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Campfire: White Dragon",
-      "usage": "Target BGM track: Shallows",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/shallows.mp3",
+      "runtimePath": "assets/bgm/shallows.mp3",
+      "trigger": "Enter scene: 白龙娘营火",
+      "usage": "Loop BGM: Shallows",
+      "fallback": "assets/runtime/sfx/08-ambient/coolant.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.campfire_cat_girl",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Campfire: Cat Girl",
-      "usage": "Target BGM track: Good Riddance",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/good_riddance.mp3",
+      "runtimePath": "assets/bgm/good_riddance.mp3",
+      "trigger": "Enter scene: 猫娘营火",
+      "usage": "Loop BGM: Good Riddance",
+      "fallback": "assets/runtime/sfx/08-ambient/water.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.boss_dario_p1",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Boss Dario Phase 1",
-      "usage": "Target BGM track: Something Big Is Coming",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/something_big_is_coming.mp3",
+      "runtimePath": "assets/bgm/something_big_is_coming.mp3",
+      "trigger": "Enter scene: 达里奥一阶段",
+      "usage": "Loop BGM: Something Big Is Coming",
+      "fallback": "assets/runtime/sfx/08-ambient/core.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.boss_dario_p2",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Boss Dario Phase 2 (<= 105 HP)",
-      "usage": "Target BGM track: Battlefield Classic Theme - Mayhem View",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/bf_mayhem_view.mp3",
+      "runtimePath": "assets/bgm/bf_mayhem_view.mp3",
+      "trigger": "Enter scene: 达里奥二阶段",
+      "usage": "Loop BGM: Battlefield Classic Theme – Mayhem View",
+      "fallback": "assets/runtime/sfx/08-ambient/core.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     },
     {
       "id": "bgm.victory",
       "category": "bgm",
-      "source": "../素材库/07-BGM试听/第一章配乐试听.html",
-      "runtimePath": null,
-      "trigger": "Enter scene: Act 1 Victory",
-      "usage": "Target BGM track: Battle Victorious",
-      "fallback": "Bundled local fallback track or silent fade-out per GEMINI.md Section 7",
-      "reservedReason": "pending full BGM audio file per GEMINI.md Section 7 (HTML audition reference only)",
-      "testEntry": "AudioManager scene BGM table & crossfade"
+      "source": "assets/bgm/battle_victorious.mp3",
+      "runtimePath": "assets/bgm/battle_victorious.mp3",
+      "trigger": "Enter scene: 第一章通关",
+      "usage": "Loop BGM: Battle Victorious",
+      "fallback": "assets/runtime/sfx/08-ambient/water.wav",
+      "reservedReason": null,
+      "testEntry": "AudioManager scene BGM playback and ambient fallback"
     }
   ]
 }

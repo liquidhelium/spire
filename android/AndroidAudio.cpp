@@ -11,8 +11,12 @@ bool playEffect(const std::string& file, float gain) {
     return AudioEngine::play2d(file, false, gain) != AudioEngine::INVALID_AUDIO_ID;
 }
 
-void playMusic(const std::string& file, float gain) {
-    music = AudioEngine::play2d(file, true, gain);
+bool playMusic(const std::string& file, float gain) {
+    const int next = AudioEngine::play2d(file, true, gain);
+    if (next == AudioEngine::INVALID_AUDIO_ID) return false;
+    if (music != AudioEngine::INVALID_AUDIO_ID) AudioEngine::stop(music);
+    music = next;
+    return true;
 }
 
 bool playingMusic() {

@@ -1444,6 +1444,52 @@ private:
     HostScript& script_;
 };
 
+void lanRefreshHostInterfacesKeepsSelectedIp() {
+    HostScript script;
+    std::vector<LocalNetworkInterface> interfaces{{"WLAN", "192.168.1.8"}, {"tun0", "100.80.1.2"}};
+    LanRoomController host([&script] { return std::make_unique<ScriptedHostTransport>(script); },
+                           [&interfaces] { return rankLocalNetworkInterfaces(interfaces); });
+    checkStage(!host.refreshHostInterfaces() && host.view().hostInterfaces.empty(), "idle skips refresh");
+    checkStage(host.hostRoom(32123), "host listens before interface refresh");
+    host.selectHostAddress(1);
+    interfaces.push_back({"Ethernet", "10.0.0.3"});
+    checkStage(host.refreshHostInterfaces(), "new physical interface changes ranking");
+    const auto view = host.view();
+    checkStage(view.selectedHostAddressIndex == 2 && view.primaryHostAddress == "100.80.1.2:32123",
+               "keep selected VPN by IP after its index changes");
+    checkStage(view.hostLanAddresses == std::vector<std::string>{"192.168.1.8", "10.0.0.3", "100.80.1.2"},
+               "address list follows refreshed ranking");
+    checkStage(!host.refreshHostInterfaces() && script.listens == 1, "unchanged list does not rebind");
+}
+
+void lanRefreshHostInterfacesFallsBackWhenIpDisappears() {
+    HostScript script;
+    std::vector<LocalNetworkInterface> interfaces{{"WLAN", "192.168.1.8"}, {"tun0", "100.80.1.2"}};
+    LanRoomController host([&script] { return std::make_unique<ScriptedHostTransport>(script); },
+                           [&interfaces] { return rankLocalNetworkInterfaces(interfaces); });
+    checkStage(host.hostRoom(32123), "host listens before VPN disconnects");
+    script.nextPoll = [](ITransport& transport) {
+        transport.onConnectionChanged(true);
+        transport.onMessage(MessageCodec::encode({.kind = MessageKind::Hello, .hello = "P2"}));
+    };
+    host.poll();
+    checkStage(host.phase() == LanRoomPhase::Lobby, "guest joined before refresh");
+    host.selectHostAddress(1);
+    interfaces[1] = {"Ethernet", "10.0.0.3"};
+    checkStage(host.refreshHostInterfaces(), "selected IP disappeared but old index is still valid");
+    const auto view = host.view();
+    checkStage(view.selectedHostAddressIndex == 0 && view.primaryHostAddress == "192.168.1.8:32123",
+               "missing VPN falls back to first ranked IP");
+    interfaces.clear();
+    checkStage(host.refreshHostInterfaces(), "last interface disappeared");
+    const auto empty = host.view();
+    checkStage(empty.hostInterfaces.empty() && empty.hostLanAddresses.empty() &&
+                   empty.selectedHostAddressIndex == 0 && empty.primaryHostAddress == "127.0.0.1:32123",
+               "empty list clears stale addresses and falls back to loopback");
+    checkStage(script.listens == 1 && empty.phase == LanRoomPhase::Lobby && empty.seats[1].connected,
+               "refresh preserves listener and guest seat");
+}
+
 void lanReturnConfirmationAndDisconnectSamePoll() {
     HostScript script;
     LanRoomController host([&] { return std::make_unique<ScriptedHostTransport>(script); });
@@ -1533,6 +1579,8 @@ int runLanCoopTests(int& registered) {
         {"lanBattleVictoryReturnToLobbyAndRematch", lanBattleVictoryReturnToLobbyAndRematch},
         {"lanDisconnectHeartbeatTimeoutAndRehost", lanDisconnectHeartbeatTimeoutAndRehost},
         {"lanHostInterfaceRankingAndManualSelection", lanHostInterfaceRankingAndManualSelection},
+        {"lanRefreshHostInterfacesKeepsSelectedIp", lanRefreshHostInterfacesKeepsSelectedIp},
+        {"lanRefreshHostInterfacesFallsBackWhenIpDisappears", lanRefreshHostInterfacesFallsBackWhenIpDisappears},
         {"lanSameSeedRematchRejectsStaleBattleRequest", lanSameSeedRematchRejectsStaleBattleRequest},
         {"lanCoopDefeatSyncWhenBothPlayersOnlyEndTurn", lanCoopDefeatSyncWhenBothPlayersOnlyEndTurn},
         {"lanEventContinuityAfterPrivateRejection", lanEventContinuityAfterPrivateRejection},

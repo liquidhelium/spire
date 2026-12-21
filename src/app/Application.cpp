@@ -50,12 +50,11 @@ void Application::applicationDidEnterBackground() {
 void Application::applicationWillEnterForeground() {
     auto* director = cocos2d::Director::getInstance();
     director->startAnimation();
-    platform::audio::resume();
 #if SPIRE_ENABLE_LAN && !defined(__ANDROID__)
-    if (platform::backgroundPolling) {
-        platform::backgroundPolling = false;
-        director->getEventDispatcher()->dispatchCustomEvent(platform::foregroundRestored);
-    }
+    platform::backgroundPolling = false;
 #endif
+    // A LAN scene can change while minimized. Select its track before resuming audio.
+    director->getEventDispatcher()->dispatchCustomEvent(platform::foregroundRestored);
+    platform::audio::resume();
 }
 } // namespace spire
