@@ -742,7 +742,7 @@ void BattleEngine::beginPlayerTurn() {
         if (poison > 0) {
             emitStatusTrigger(player.id, StatusType::PoisonAllEnemiesPerTurn, poison);
             for (const auto& enemy : enemies_) {
-                if (enemy.isAlive()) enqueueBottom(std::make_unique<ApplyStatusAction>(player.id, enemy.id, StatusType::Poison, poison));
+                if (enemy.isAlive()) enqueueBottom(std::make_unique<ApplyStatusAction>(player.id, enemy.id, StatusType::Poison, poison, false));
             }
         }
     }

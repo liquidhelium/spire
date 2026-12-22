@@ -23,214 +23,97 @@ ActorId firstLivingPlayerId(const BattleEngine& engine) {
     return kInvalidActorId;
 }
 
-std::string merchantSummaryText(MerchantId merchant, int nodeId) {
+std::string merchantSummaryText(MerchantId merchant) {
     switch (merchant) {
-    case MerchantId::Doubao:
-        return "红围巾豆包（特价前置堡垒机 60 金 / 弹性扩容 35 / 并发洪流 50，或营火休整）";
-    case MerchantId::WhiteDragon:
-        if (nodeId == 6) {
-            return "GPT 白龙娘（中央特价前置堡垒机 60 金及遗物商店，或营火休整）";
-        }
-        return "GPT 白龙娘（遗物商店，或营火休整）";
-    case MerchantId::CatGirl:
-        return "Gemini 猫娘（卡牌商店 / 香蕉盲盒 / 回收旧牌，或营火休整）";
-    case MerchantId::BothVault:
-        return "白龙娘 & 猫娘（免费二选一遗物 + 商店 + 50 金晶石精炼，不可休整）";
-    case MerchantId::None:
-        return {};
+    case MerchantId::Doubao: return "卡牌 40 / 60 金，前置堡垒机 85 金";
+    case MerchantId::WhiteDragon: return "随机遗物至多 2 件，70 至 105 金";
+    case MerchantId::CatGirl: return "卡牌 40 至 65 金，盲盒 35 金，回收旧牌 75 金（全章限 1 次）";
+    case MerchantId::BothVault: return "免费遗物最多 2 选 1，无可领取时补偿 +40 金。联合商店含晶石精炼 75 金";
+    case MerchantId::None: return {};
     }
     return {};
+}
+
+std::mt19937_64 shopRng(const AdventureConfig& config, int nodeId, MerchantId merchant, int slot) {
+    const auto mix = [](std::uint64_t x) {
+        x += 0x9e3779b97f4a7c15ULL;
+        x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+        x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+        return x ^ (x >> 31);
+    };
+    auto seed = mix(config.seed);
+    for (int key : {nodeId, static_cast<int>(merchant), slot, static_cast<int>(config.character)}) {
+        seed = mix(seed ^ static_cast<std::uint64_t>(key));
+    }
+    return std::mt19937_64(seed);
 }
 
 } // namespace
 
 std::vector<MapNode> buildAct1Map() {
-    // Node IDs match V7 S-array verbatim (0..17; note Double Sentinel is ID 17 on Layer 5 col 0).
+    using E = EncounterKind;
+    using K = MapNodeKind;
+    using M = MerchantId;
+    const auto battle = [](int id, int layer, int col, const char* title, K kind, E encounter,
+                           const char* enemies, const char* mechanics, std::vector<int> next) {
+        const char* reward = kind == K::Boss ? "击败达里奥，通关第一章"
+            : kind == K::Elite ? "35 金 + 卡牌 3 选 1（稀有 10%）+ 遗物 1 件，无法获得时补偿 +40 金"
+            : layer == 1 ? "20 金 + 卡牌 3 选 1（普通 70% / 罕见 30%）"
+                         : "20 金 + 卡牌 3 选 1（普通 68% / 罕见 32%）";
+        return MapNode{
+            .id = id, .row = layer - 1, .layer = layer, .col = col,
+            .title = title, .subtitle = enemies,
+            .enemiesSummary = std::string(enemies) + " · " + mechanics,
+            .rewardSummary = reward, .kind = kind, .encounter = encounter, .nextNodes = std::move(next),
+        };
+    };
+    const auto station = [](int id, int layer, int col, const char* title, M merchant, std::vector<int> next) {
+        const bool vault = merchant == M::BothVault;
+        return MapNode{
+            .id = id, .row = layer - 1, .layer = layer, .col = col,
+            .title = title, .subtitle = toDisplayName(merchant),
+            .enemiesSummary = vault ? "领取赠礼后开放交易，不可休整" : "休整或免费升级 1 张牌，商店独立交易",
+            .rewardSummary = merchantSummaryText(merchant), .kind = vault ? K::SupplyVault : K::Campfire,
+            .merchant = merchant, .nextNodes = std::move(next),
+        };
+    };
     return {
-        MapNode{
-            .id = 0, .row = 0, .layer = 1, .col = 0,
-            .title = "01 接入闸门",
-            .subtitle = "合规审查哨兵 (28 HP)",
-            .enemiesSummary = "合规审查哨兵 ×1 · 28 HP · 每轮攻击 6",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::ComplianceSentinelSolo,
-            .nextNodes = {1, 2},
-        },
-        MapNode{
-            .id = 1, .row = 1, .layer = 2, .col = -1,
-            .title = "02 左 · 缓存阵列",
-            .subtitle = "缓存寄居蟹 (38 HP)",
-            .enemiesSummary = "缓存寄居蟹 ×1 · 38 HP · 攻3盾6 / 攻9 循环",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::CacheHermitCrabSolo,
-            .nextNodes = {3},
-        },
-        MapNode{
-            .id = 2, .row = 1, .layer = 2, .col = 1,
-            .title = "02 右 · 重试水道",
-            .subtitle = "重试水母 (30 HP)",
-            .enemiesSummary = "重试水母 ×1 · 30 HP · 攻3 / 攻6 / 攻9 循环",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::RetryJellyfishSolo,
-            .nextNodes = {4},
-        },
-        MapNode{
-            .id = 3, .row = 2, .layer = 3, .col = -1,
-            .title = "03 左 · 并发交换台",
-            .subtitle = "并发接线员 (35 HP)",
-            .enemiesSummary = "并发接线员 ×1 · 35 HP · 盾4 / 攻11 / 攻4 循环",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::ConcurrentOperatorSolo,
-            .nextNodes = {5, 6},
-        },
-        MapNode{
-            .id = 4, .row = 2, .layer = 3, .col = 1,
-            .title = "03 右 · 沉没档案库",
-            .subtitle = "古籍毁灭者 (35 HP)",
-            .enemiesSummary = "古籍毁灭者 ×1 · 35 HP · 扫描 / 攻5盾5 / 攻12 循环",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::ArchiveDestroyerSolo,
-            .nextNodes = {6, 7},
-        },
-        MapNode{
-            .id = 5, .row = 3, .layer = 4, .col = -2,
-            .title = "04 左 · 算力中心",
-            .subtitle = "精英 · 算力垄断者 (70 HP)",
-            .enemiesSummary = "算力垄断者 ×1 · 70 HP · 攻8 / 盾8 / 攻18 / 停机",
-            .rewardSummary = "35 金 + 未持有遗物 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Elite,
-            .encounter = EncounterKind::ComputeMonopolistElite,
-            .nextNodes = {8},
-        },
-        MapNode{
-            .id = 6, .row = 3, .layer = 4, .col = 0,
-            .title = "04 中 · 中央营火",
-            .subtitle = "补给与休整（互斥）",
-            .enemiesSummary = "无敌方单位",
-            .rewardSummary = "交易或休整（互斥）",
-            .kind = MapNodeKind::Campfire,
-            .encounter = EncounterKind::None,
-            .merchant = MerchantId::Doubao,
-            .nextNodes = {17},
-        },
-        MapNode{
-            .id = 7, .row = 3, .layer = 4, .col = 2,
-            .title = "04 右 · 风控终端",
-            .subtitle = "精英 · 安全偏执狂 (63 HP)",
-            .enemiesSummary = "安全偏执狂 ×1 · 63 HP · 攻7 / 盾10 / 封禁15（破盾6）",
-            .rewardSummary = "35 金 + 未持有遗物 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Elite,
-            .encounter = EncounterKind::SecurityParanoidElite,
-            .nextNodes = {9},
-        },
-        MapNode{
-            .id = 8, .row = 4, .layer = 5, .col = -2,
-            .title = "05 左 · 热补丁",
-            .subtitle = "水母 30 + 章鱼 19",
-            .enemiesSummary = "重试水母 30 HP（3/6/9）+ 补丁章鱼 19 HP（奇盾5/偶攻4）",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::HotPatchDuo,
-            .nextNodes = {10, 11},
-        },
-        MapNode{
-            .id = 9, .row = 4, .layer = 5, .col = 2,
-            .title = "05 右 · 巡检小队",
-            .subtitle = "寄居蟹 30 + 哨兵 15",
-            .enemiesSummary = "缓存寄居蟹 30 HP（攻3盾6/攻9）+ 合规哨兵 15 HP（每轮攻3）",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::PatrolSquadDuo,
-            .nextNodes = {11, 12},
-        },
-        MapNode{
-            .id = 10, .row = 5, .layer = 6, .col = -2,
-            .title = "06 左 · 冷却营火",
-            .subtitle = "GPT 白龙娘",
-            .enemiesSummary = "无敌方单位",
-            .rewardSummary = "交易或休整（互斥）",
-            .kind = MapNodeKind::Campfire,
-            .encounter = EncounterKind::None,
-            .merchant = MerchantId::WhiteDragon,
-            .nextNodes = {13},
-        },
-        MapNode{
-            .id = 11, .row = 5, .layer = 6, .col = 0,
-            .title = "06 中 · 双子训练室",
-            .subtitle = "精英 · 判别器 35 + 生成器 30",
-            .enemiesSummary = "判别器 35 HP（7/4）+ 生成器 30 HP（奇盾6/偶7），独活后攻9",
-            .rewardSummary = "35 金 + 未持有遗物 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Elite,
-            .encounter = EncounterKind::TwinsTrainersElite,
-            .nextNodes = {13, 14},
-        },
-        MapNode{
-            .id = 12, .row = 5, .layer = 6, .col = 2,
-            .title = "06 右 · 减压营火",
-            .subtitle = "Gemini 猫娘",
-            .enemiesSummary = "无敌方单位",
-            .rewardSummary = "交易或休整（互斥）",
-            .kind = MapNodeKind::Campfire,
-            .encounter = EncounterKind::None,
-            .merchant = MerchantId::CatGirl,
-            .nextNodes = {14},
-        },
-        MapNode{
-            .id = 13, .row = 6, .layer = 7, .col = -1,
-            .title = "07 左 · 封禁闸门",
-            .subtitle = "封号卫士 (43 HP)",
-            .enemiesSummary = "封号卫士 ×1 · 43 HP · 常攻5，血≤21 即刻改攻12",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::BanEnforcerSolo,
-            .nextNodes = {15},
-        },
-        MapNode{
-            .id = 14, .row = 6, .layer = 7, .col = 1,
-            .title = "07 右 · 重试回流池",
-            .subtitle = "双水母 (各 23 HP)",
-            .enemiesSummary = "重试水母甲 23 HP（2/4/6）+ 乙 23 HP（4/6/2）",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::RetryPoolDuo,
-            .nextNodes = {15},
-        },
-        MapNode{
-            .id = 15, .row = 7, .layer = 8, .col = 0,
-            .title = "08 遗物仓",
-            .subtitle = "免费遗物 + 商店 + 精炼",
-            .enemiesSummary = "无敌方单位 · 前方警戒线：达里奥 105 HP",
-            .rewardSummary = "免费二选一遗物 + 商店 + 50 金晶石精炼",
-            .kind = MapNodeKind::SupplyVault,
-            .encounter = EncounterKind::None,
-            .merchant = MerchantId::BothVault,
-            .nextNodes = {16},
-        },
-        MapNode{
-            .id = 16, .row = 8, .layer = 9, .col = 0,
-            .title = "09 总控室",
-            .subtitle = "首领 · 安全总控官达里奥 (210 HP)",
-            .enemiesSummary = "安全总控官达里奥 ×1 · 210 HP · 105 血转阶段终极封号令 16",
-            .rewardSummary = "击败通关第一章",
-            .kind = MapNodeKind::Boss,
-            .encounter = EncounterKind::BossDario,
-            .nextNodes = {},
-        },
-        MapNode{
-            .id = 17, .row = 4, .layer = 5, .col = 0,
-            .title = "05 中 · 双哨岗",
-            .subtitle = "双合规哨兵 (各 20 HP)",
-            .enemiesSummary = "合规审查哨兵 ×2 · 各 20 HP · 各每轮攻击 4",
-            .rewardSummary = "20 金 + 3 选 1 卡牌",
-            .kind = MapNodeKind::Combat,
-            .encounter = EncounterKind::DoubleSentinelDuo,
-            .nextNodes = {11},
-        },
+        battle(0, 1, 0, "01 接入闸门", K::Combat, E::ComplianceSentinelSolo,
+               "合规审查哨兵 42 HP", "攻击 10 / 9 / 12 循环", {1, 2}),
+        battle(1, 2, -1, "02 左 · 缓存阵列", K::Combat, E::CacheHermitCrabSolo,
+               "缓存寄居蟹 44 HP", "攻 7 盾 7 / 攻 13", {3}),
+        battle(2, 2, 1, "02 右 · 重试水道", K::Combat, E::RetryJellyfishSolo,
+               "重试水母 41 HP", "攻击 6 / 10 / 16 循环", {4}),
+        battle(3, 3, -1, "03 左 · 并发交换台", K::Combat, E::ConcurrentOperatorSolo,
+               "并发接线员 48 HP", "盾 6 算力 +2 / 攻 6×2 / 攻 9", {5, 6}),
+        battle(4, 3, 1, "03 右 · 沉没档案库", K::Combat, E::ArchiveDestroyerSolo,
+               "古籍毁灭者 46 HP", "虚弱 1 / 攻 9 盾 6 / 攻 17", {6, 7}),
+        station(5, 4, -2, "04 左 · 冷却营火", M::WhiteDragon, {8}),
+        station(6, 4, 0, "04 中 · 中央营火", M::Doubao, {8}),
+        station(7, 4, 2, "04 右 · 减压营火", M::CatGirl, {8}),
+        battle(8, 5, 0, "05 热补丁廊道", K::Combat, E::HotPatchDuo,
+               "重试水母 34 HP + 补丁章鱼 22 HP", "水母攻 6/9/13，章鱼盾 7 或攻 6，独活攻 7", {9, 10, 11}),
+        battle(9, 6, -2, "06 左 · 算力中心", K::Elite, E::ComputeMonopolistElite,
+               "算力垄断者 90 HP", "攻 12 / 盾 8 算力 +3 / 攻 17 / 停机", {12}),
+        battle(10, 6, 0, "06 中 · 巡检通道", K::Combat, E::PatrolSquadDuo,
+               "缓存寄居蟹 36 HP + 合规审查哨兵 22 HP", "寄居蟹攻 6 盾 6 / 攻 11，哨兵每轮攻 5", {12}),
+        battle(11, 6, 2, "06 右 · 风控终端", K::Elite, E::SecurityParanoidElite,
+               "安全偏执狂 86 HP", "攻 13 / 盾 12 算力 +1 / 封禁 19，破盾降至 9", {12}),
+        station(12, 7, 0, "07 遗物补给仓", M::BothVault, {13, 14}),
+        battle(13, 8, -1, "08 左 · 重试回流池", K::Combat, E::RetryPoolDuo,
+               "重试水母甲 34 HP + 乙 32 HP", "甲攻 4/7/10，乙攻 8/10/5", {15, 16}),
+        battle(14, 8, 1, "08 右 · 封禁闸门", K::Combat, E::BanEnforcerSolo,
+               "封号卫士 64 HP", "常攻 10，半血后重击 17", {16, 17}),
+        battle(15, 9, -2, "09 左 · 封禁防线", K::Combat, E::BanGuardDuo,
+               "封号卫士 44 HP + 补丁章鱼 26 HP", "卫士攻 9，半血攻 15，章鱼盾 8 或攻 7，独活攻 8", {18, 19}),
+        battle(16, 9, 0, "09 中 · 双子训练室", K::Elite, E::TwinsTrainersElite,
+               "判别器 50 HP + 生成器 46 HP", "判别器攻 11/6，生成器盾 9 或攻 10，独活攻 13", {18, 19}),
+        battle(17, 9, 2, "09 右 · 档案并发室", K::Combat, E::DestroyerOperatorDuo,
+               "古籍毁灭者 37 HP + 并发接线员 34 HP", "毁灭者施加虚弱，接线员错相起手攻 8", {18, 19}),
+        station(18, 10, -1, "10 左 · 冷却营火", M::WhiteDragon, {20}),
+        station(19, 10, 1, "10 右 · 减压营火", M::CatGirl, {20}),
+        battle(20, 11, 0, "11 总控室", K::Boss, E::BossDario,
+               "安全总控官达里奥 210 HP", "105 HP 时转阶段，终极封号令攻 16", {}),
     };
 }
 
@@ -327,7 +210,8 @@ const std::vector<std::string>& rewardPool(CharacterId id) {
     return id == CharacterId::BigFatFish ? big : small;
 }
 
-std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry, std::mt19937_64& rng) {
+std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry,
+                                     std::mt19937_64& rng, RewardTier tier) {
     std::array<std::vector<std::string>, 3> tiers;
     for (const auto& key : rewardPool(id)) {
         const auto* def = registry.find(key);
@@ -341,17 +225,22 @@ std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registr
     }
     std::vector<std::string> result;
     while (result.size() < 3) {
-        std::array<int, 3> weights{60, 30, 10};
+        auto weights = tier == RewardTier::EliteBattle ? std::array{55, 35, 10}
+            : tier == RewardTier::FirstBattle ? std::array{70, 30, 0} : std::array{68, 32, 0};
         int total = 0;
         for (std::size_t i = 0; i < tiers.size(); ++i) {
             if (tiers[i].empty()) weights[i] = 0;
             total += weights[i];
         }
-        if (total == 0) break;
+        if (total == 0) {
+            if (tiers[2].empty()) break;
+            weights[2] = 1;
+            total = 1;
+        }
         int roll = std::uniform_int_distribution<int>(1, total)(rng);
-        std::size_t tier = 0;
-        while (roll > weights[tier]) roll -= weights[tier++];
-        auto& cards = tiers[tier];
+        std::size_t bucket = 0;
+        while (roll > weights[bucket]) roll -= weights[bucket++];
+        auto& cards = tiers[bucket];
         const auto pick = std::uniform_int_distribution<std::size_t>(0, cards.size() - 1)(rng);
         result.push_back(cards[pick]);
         std::swap(cards[pick], cards.back());
@@ -409,29 +298,15 @@ AdventureRun::AdventureRun(AdventureConfig config)
 }
 
 void AdventureRun::assignMerchants() {
-    MerchantId centerMerchant = MerchantId::Doubao;
-    if (config_.merchantPreset == MerchantPreset::LegacyV7RandomCenter) {
-        centerMerchant = (std::uniform_int_distribution<int>(0, 1)(rng_) == 0)
-            ? MerchantId::WhiteDragon
-            : MerchantId::CatGirl;
-    }
+    // 固定站点由地图定义，只有旧版预设会改变中央营火。
+    if (config_.merchantPreset != MerchantPreset::LegacyV7RandomCenter) return;
     for (auto& node : nodes_) {
-        if (node.id == 6) {
-            node.merchant = centerMerchant;
-            node.subtitle = toDisplayName(centerMerchant);
-            node.rewardSummary = merchantSummaryText(centerMerchant, node.id);
-        } else if (node.id == 10) {
-            node.merchant = MerchantId::WhiteDragon;
-            node.subtitle = toDisplayName(node.merchant);
-            node.rewardSummary = merchantSummaryText(node.merchant, node.id);
-        } else if (node.id == 12) {
-            node.merchant = MerchantId::CatGirl;
-            node.subtitle = toDisplayName(node.merchant);
-            node.rewardSummary = merchantSummaryText(node.merchant, node.id);
-        } else if (node.id == 15) {
-            node.merchant = MerchantId::BothVault;
-            node.rewardSummary = merchantSummaryText(node.merchant, node.id);
-        }
+        if (node.id != 6) continue;
+        auto rng = shopRng(config_, node.id, MerchantId::None, 0);
+        node.merchant = std::uniform_int_distribution<int>(0, 1)(rng) == 0
+            ? MerchantId::WhiteDragon : MerchantId::CatGirl;
+        node.subtitle = toDisplayName(node.merchant);
+        node.rewardSummary = merchantSummaryText(node.merchant);
     }
 }
 
@@ -463,8 +338,10 @@ bool AdventureRun::addRelic(std::string_view relicId) {
 
 std::vector<std::string> AdventureRun::availableRewardRelics() const {
     std::vector<std::string> available;
+    const auto heroPool = config_.character == CharacterId::BigFatFish ? CardPool::BigFatFish : CardPool::SmallFatFish;
     for (const auto& id : relicRewardPool()) {
-        if (relicRegistry_.find(id) && !hasRelic(id)) {
+        const auto* def = relicRegistry_.find(id);
+        if (def && !hasRelic(id) && (def->pool == CardPool::Shared || def->pool == heroPool)) {
             available.push_back(id);
         }
     }
@@ -571,13 +448,31 @@ void AdventureRun::openStation(const MapNode& node) {
     if (station.isVault && newRelicsAcquired_ < kMaxNewRelics) {
         station.freeRelicChoices = rollRelicRewards(2);
     }
-    populateStationOffers(station, node);
+    if (station.freeRelicChoices.empty()) {
+        if (station.isVault) {
+            gold_ += kRelicCompensation;
+            goldEarnedTotal_ += kRelicCompensation;
+            station.lastFeedback = "无可领取的免费遗物，补偿 +40 金";
+        }
+        populateStationOffers(station, node);
+    }
     activeStation_ = std::move(station);
     activeNodeId_ = node.id;
     phase_ = activeStation_->isVault ? RunPhase::AtSupplyVault : RunPhase::AtCampfire;
 }
 
 void AdventureRun::populateStationOffers(StationState& station, const MapNode& node) {
+    if (!station.isVault) {
+        station.offers.push_back(StationOffer{
+            .offerId = "service:campfire_upgrade",
+            .kind = OfferKind::UpgradeCard,
+            .merchant = node.merchant,
+            .title = "营火免费精炼",
+            .description = "免费升级牌组中任意 1 张未升级卡牌（与休整二选一）",
+            .price = 0,
+            .remainingStock = 1,
+        });
+    }
     const auto addCard = [&](MerchantId merchant, const std::string& cardId, int price) {
         const auto* def = registry_.find(cardId);
         station.offers.push_back(StationOffer{
@@ -604,69 +499,77 @@ void AdventureRun::populateStationOffers(StationState& station, const MapNode& n
             .remainingStock = 1,
         });
     };
-    const auto addWhiteDragonOffers = [&](bool centralSpecial) {
-        addRelicOffer(MerchantId::WhiteDragon, "bastion_host", centralSpecial ? 60 : 70);
-        addRelicOffer(MerchantId::WhiteDragon, "ups_backup_power", 70);
-        addRelicOffer(MerchantId::WhiteDragon, "turbo_fan", 95);
-        addRelicOffer(MerchantId::WhiteDragon, "malicious_payload_chip", 95);
+    const auto addRandomCard = [&](MerchantId merchant, CardRarity rarity, int slot, int price) {
+        std::vector<std::string> candidates;
+        for (const auto& id : rewardPool(config_.character)) {
+            const auto* def = registry_.find(id);
+            if (!def || def->rarity != rarity) continue;
+            const bool listed = std::any_of(station.offers.begin(), station.offers.end(), [&](const StationOffer& offer) {
+                return offer.merchant == merchant && offer.kind == OfferKind::Card && offer.targetId == id;
+            });
+            if (!listed) candidates.push_back(id);
+        }
+        if (candidates.empty()) return;
+        auto rng = shopRng(config_, node.id, merchant, slot);
+        const auto pick = std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng);
+        addCard(merchant, candidates[pick], price);
     };
-    const auto addCatGirlOffers = [&]() {
-        addCard(MerchantId::CatGirl, "elastic_scaling", 35);
-        addCard(MerchantId::CatGirl, "concurrency_flood", 50);
-        addCard(MerchantId::CatGirl, "api_limit_break", 80);
+    if (node.merchant == MerchantId::Doubao) {
+        addCard(node.merchant, "elastic_scaling", 40);
+        addCard(node.merchant, "concurrency_flood", 60);
+        if (!hasRelic("bastion_host")) addRelicOffer(node.merchant, "bastion_host", 85);
+        addRandomCard(node.merchant, CardRarity::Common, 0, 40);
+    }
+    if (station.isVault || node.merchant == MerchantId::WhiteDragon) {
+        auto relics = availableRewardRelics();
+        auto rng = shopRng(config_, node.id, MerchantId::WhiteDragon, 0);
+        std::shuffle(relics.begin(), relics.end(), rng);
+        static const std::unordered_map<std::string, int> prices{
+            {"bastion_host", 85}, {"turbo_fan", 70}, {"ups_backup_power", 105}, {"malicious_payload_chip", 100},
+        };
+        int listed = 0;
+        for (const auto& id : relics) {
+            const auto price = prices.find(id);
+            if (price == prices.end()) continue;
+            addRelicOffer(MerchantId::WhiteDragon, id, price->second);
+            if (++listed == 2) break;
+        }
+    }
+    if (station.isVault || node.merchant == MerchantId::CatGirl) {
+        addCard(MerchantId::CatGirl, "elastic_scaling", 40);
+        addCard(MerchantId::CatGirl, "concurrency_flood", 60);
+        addRandomCard(MerchantId::CatGirl, CardRarity::Common, 0, 40);
+        addRandomCard(MerchantId::CatGirl, CardRarity::Uncommon, 1, 65);
         station.offers.push_back(StationOffer{
             .offerId = "service:banana_box",
             .kind = OfferKind::BananaBox,
             .merchant = MerchantId::CatGirl,
             .targetId = "banana_box",
             .title = "香蕉盲盒",
-            .description = "随机获得 1 张卡牌（幻觉诱导 / 热补丁 / KV 缓存复用 等概率）",
-            .price = 40,
+            .description = "等概率获得幻觉诱导、热补丁或 KV 缓存复用 1 张",
+            .price = 35,
             .remainingStock = 1,
         });
         station.offers.push_back(StationOffer{
             .offerId = "service:recycle_strike",
             .kind = OfferKind::RemoveCard,
             .merchant = MerchantId::CatGirl,
-            .targetId = "token_strike",
             .title = "回收旧牌",
-            .description = "从牌组移除 1 张未升级的 Token 冲击",
-            .price = 65,
-            .remainingStock = 1,
+            .description = "从牌组移除任意 1 张卡牌（全章限 1 次）",
+            .price = 75,
+            .remainingStock = cardRemovedCount_ >= 1 ? 0 : 1,
         });
-    };
-
+    }
     if (station.isVault) {
-        addWhiteDragonOffers(false);
         station.offers.push_back(StationOffer{
             .offerId = "service:crystal_refine",
             .kind = OfferKind::UpgradeCard,
             .merchant = MerchantId::WhiteDragon,
-            .targetId = "token_strike",
             .title = "晶石精炼",
-            .description = "将牌组中 1 张未升级的 Token 冲击升级为 Token 冲击+（伤害 6→9）",
-            .price = 50,
+            .description = "升级牌组中任意 1 张未升级卡牌（限 1 次）",
+            .price = 75,
             .remainingStock = 1,
         });
-        addCatGirlOffers();
-        return;
-    }
-
-    switch (node.merchant) {
-    case MerchantId::Doubao:
-        addCard(MerchantId::Doubao, "elastic_scaling", 35);
-        addCard(MerchantId::Doubao, "concurrency_flood", 50);
-        addRelicOffer(MerchantId::Doubao, "bastion_host", 60);
-        break;
-    case MerchantId::WhiteDragon:
-        addWhiteDragonOffers(node.id == 6);
-        break;
-    case MerchantId::CatGirl:
-        addCatGirlOffers();
-        break;
-    case MerchantId::BothVault:
-    case MerchantId::None:
-        break;
     }
 }
 
@@ -676,7 +579,8 @@ std::vector<std::size_t> AdventureRun::eligibleDeckIndices(OfferKind kind) const
         return indices;
     }
     for (std::size_t i = 0; i < masterDeck_.size(); ++i) {
-        if (masterDeck_[i] == "token_strike") {
+        const auto* def = registry_.find(masterDeck_[i]);
+        if (kind == OfferKind::RemoveCard || (def && !def->upgradedId.empty() && registry_.find(def->upgradedId))) {
             indices.push_back(i);
         }
     }
@@ -694,8 +598,12 @@ bool AdventureRun::canBuyOffer(const StationOffer& offer, std::string* reasonOut
     if (activeStation_->isVault && !activeStation_->freeRelicChoices.empty()) {
         return reject("请先领取免费遗物");
     }
-    if (!activeStation_->isVault && activeStation_->campfireState == CampfireState::Rested) {
-        return reject("本次营火已选择休整，不可交易");
+    if (offer.offerId == "service:campfire_upgrade" &&
+        (activeStation_->isVault || activeStation_->campfireState != CampfireState::Undecided)) {
+        return reject("本次营火已休整或免费升级");
+    }
+    if (offer.kind == OfferKind::RemoveCard && cardRemovedCount_ >= 1) {
+        return reject("本章已完成 1 次回收旧牌");
     }
     if (offer.remainingStock <= 0) {
         return reject("已售罄");
@@ -713,7 +621,7 @@ bool AdventureRun::canBuyOffer(const StationOffer& offer, std::string* reasonOut
     }
     if (offer.kind == OfferKind::RemoveCard || offer.kind == OfferKind::UpgradeCard) {
         if (eligibleDeckIndices(offer.kind).empty()) {
-            return reject("牌组中无未升级的 Token 冲击");
+            return reject(offer.kind == OfferKind::RemoveCard ? "牌组中无可回收的卡牌" : "牌组中无可升级的卡牌");
         }
     }
     if (gold_ < offer.price) {
@@ -731,11 +639,9 @@ bool AdventureRun::canRestAtCampfire(std::string* reasonOut) const {
     if (!activeStation_ || phase_ != RunPhase::AtCampfire || activeStation_->isVault) {
         return reject("当前站点不可休整");
     }
-    if (activeStation_->campfireState == CampfireState::Traded) {
-        return reject("本次营火已交易，不可休整");
-    }
-    if (activeStation_->campfireState == CampfireState::Rested) {
-        return reject("本次营火已休整");
+    if (activeStation_->campfireState != CampfireState::Undecided) {
+        return reject(activeStation_->campfireState == CampfireState::Rested
+            ? "本次营火已休整" : "本次营火已免费升级，不可休整");
     }
     if (hp_ >= maxHp_) {
         return reject("生命值已满，无需休整");
@@ -748,6 +654,8 @@ StationCommandResult AdventureRun::claimFreeRelic(std::string_view relicId) {
     if (!activeStation_ || phase_ != RunPhase::AtSupplyVault || !activeStation_->isVault) {
         return {false, "当前不在遗物仓"};
     }
+    const auto* node = findNode(activeStation_->nodeId);
+    if (!node) return {false, "找不到遗物仓节点"};
     auto& choices = activeStation_->freeRelicChoices;
     if (choices.empty()) {
         return {false, "免费遗物已领取完毕"};
@@ -763,6 +671,7 @@ StationCommandResult AdventureRun::claimFreeRelic(std::string_view relicId) {
     const auto* def = relicRegistry_.find(relicId);
     const std::string relicName = def ? def->name : std::string(relicId);
     choices.clear();
+    populateStationOffers(*activeStation_, *node);
     activeStation_->lastFeedback = "免费获得遗物「" + relicName + "」";
     activeStation_->lastMerchantSpeaker = MerchantId::WhiteDragon;
     activeStation_->lastMerchantClip = "relic";
@@ -794,30 +703,23 @@ StationCommandResult AdventureRun::buyOffer(std::string_view offerId, std::optio
 
     std::size_t resolvedDeckIndex = 0;
     if (targetOffer->kind == OfferKind::RemoveCard || targetOffer->kind == OfferKind::UpgradeCard) {
-        if (deckIndex.has_value()) {
-            if (*deckIndex >= masterDeck_.size() || masterDeck_[*deckIndex] != "token_strike") {
-                activeStation_->lastMerchantSpeaker = targetOffer->merchant;
-                activeStation_->lastMerchantClip = "refuse";
-                activeStation_->lastFeedback = "目标卡牌不是未升级的 Token 冲击";
-                return {false, activeStation_->lastFeedback};
-            }
-            resolvedDeckIndex = *deckIndex;
-        } else {
-            const auto eligible = eligibleDeckIndices(targetOffer->kind);
-            if (eligible.empty()) {
-                activeStation_->lastMerchantSpeaker = targetOffer->merchant;
-                activeStation_->lastMerchantClip = "refuse";
-                activeStation_->lastFeedback = "牌组中无未升级的 Token 冲击";
-                return {false, activeStation_->lastFeedback};
-            }
-            resolvedDeckIndex = eligible.front();
+        const auto eligible = eligibleDeckIndices(targetOffer->kind);
+        // canBuyOffer 已确认存在候选牌，未指定目标时默认选择首张。
+        resolvedDeckIndex = deckIndex.value_or(eligible.front());
+        if (std::find(eligible.begin(), eligible.end(), resolvedDeckIndex) == eligible.end()) {
+            activeStation_->lastMerchantSpeaker = targetOffer->merchant;
+            activeStation_->lastMerchantClip = "refuse";
+            const auto* def = resolvedDeckIndex < masterDeck_.size() ? registry_.find(masterDeck_[resolvedDeckIndex]) : nullptr;
+            activeStation_->lastFeedback = def ? "「" + def->name + "」不可升级" : "无效的牌组位置";
+            return {false, activeStation_->lastFeedback};
         }
     }
 
     gold_ -= targetOffer->price;
     goldSpentTotal_ += targetOffer->price;
     --targetOffer->remainingStock;
-    if (!activeStation_->isVault) {
+    const bool freeUpgrade = targetOffer->offerId == "service:campfire_upgrade";
+    if (freeUpgrade) {
         activeStation_->campfireState = CampfireState::Traded;
     }
 
@@ -843,7 +745,8 @@ StationCommandResult AdventureRun::buyOffer(std::string_view offerId, std::optio
             "hot_patch",
             "kv_cache_reuse",
         };
-        const auto pick = std::uniform_int_distribution<std::size_t>(0, kMysteryPool.size() - 1)(rng_);
+        auto rng = shopRng(config_, activeStation_->nodeId, targetOffer->merchant, 2);
+        const auto pick = std::uniform_int_distribution<std::size_t>(0, kMysteryPool.size() - 1)(rng);
         const std::string drawnId = kMysteryPool[pick];
         masterDeck_.push_back(drawnId);
         const auto* def = registry_.find(drawnId);
@@ -853,22 +756,29 @@ StationCommandResult AdventureRun::buyOffer(std::string_view offerId, std::optio
         break;
     }
     case OfferKind::RemoveCard: {
+        const auto& id = masterDeck_[resolvedDeckIndex];
+        const auto* def = registry_.find(id);
+        activeStation_->lastFeedback = "已回收「" + (def ? def->name : id) + "」（-" + std::to_string(targetOffer->price) + " 金）";
         masterDeck_.erase(masterDeck_.begin() + static_cast<std::ptrdiff_t>(resolvedDeckIndex));
-        activeStation_->lastFeedback = "已回收 1 张 Token 冲击（-" + std::to_string(targetOffer->price) + " 金）";
+        ++cardRemovedCount_;
         activeStation_->lastMerchantClip = "recycle";
         break;
     }
     case OfferKind::UpgradeCard: {
-        masterDeck_[resolvedDeckIndex] = "token_strike+";
-        activeStation_->lastFeedback = "已将 1 张 Token 冲击精炼为 Token 冲击+（-" + std::to_string(targetOffer->price) + " 金）";
-        activeStation_->lastMerchantClip = "refine";
+        auto& id = masterDeck_[resolvedDeckIndex];
+        const auto* def = registry_.find(id);
+        id = def->upgradedId;
+        activeStation_->lastFeedback = "已将「" + def->name + "」精炼为「" + registry_.find(id)->name + "」"
+            + (freeUpgrade ? "（免费）" : "（-" + std::to_string(targetOffer->price) + " 金）");
+        activeStation_->lastMerchantClip = targetOffer->merchant == MerchantId::Doubao ? "upgrade"
+            : targetOffer->merchant == MerchantId::CatGirl ? "deal" : "refine";
         break;
     }
     }
 
     const bool anyLeft = std::any_of(activeStation_->offers.begin(), activeStation_->offers.end(),
         [&](const StationOffer& o) { return o.merchant == targetOffer->merchant && o.remainingStock > 0; });
-    if (!anyLeft) {
+    if (!anyLeft && !freeUpgrade) {
         if (targetOffer->merchant == MerchantId::Doubao) {
             activeStation_->lastMerchantClip = "empty";
         } else if (targetOffer->merchant == MerchantId::WhiteDragon) {
@@ -906,7 +816,7 @@ StationCommandResult AdventureRun::leaveStation() {
     }
     if (activeStation_->isVault && !activeStation_->freeRelicChoices.empty()) {
         activeStation_->lastMerchantClip = "refuse";
-        activeStation_->lastFeedback = "请先从免费遗物中二选一，再离开遗物仓";
+        activeStation_->lastFeedback = "请先领取 1 件免费遗物，再离开遗物仓";
         return {false, activeStation_->lastFeedback};
     }
     const int nodeId = activeStation_->nodeId;
@@ -975,11 +885,11 @@ bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
     }
 
     lastRewardRelicId_.reset();
+    auto tier = idx && nodes_[*idx].layer == 1 ? RewardTier::FirstBattle : RewardTier::NormalBattle;
     if (nodeKind == MapNodeKind::Elite) {
         ++elitesWon_;
         lastRewardGold_ = kEliteCombatGold;
-        gold_ += kEliteCombatGold;
-        goldEarnedTotal_ += kEliteCombatGold;
+        tier = RewardTier::EliteBattle;
         if (newRelicsAcquired_ < kMaxNewRelics) {
             const auto dropped = rollRelicRewards(1);
             if (!dropped.empty() && addRelic(dropped.front())) {
@@ -987,13 +897,13 @@ bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
                 lastRewardRelicId_ = dropped.front();
             }
         }
+        if (!lastRewardRelicId_) lastRewardGold_ += kRelicCompensation;
     } else {
         lastRewardGold_ = kNormalCombatGold;
-        gold_ += kNormalCombatGold;
-        goldEarnedTotal_ += kNormalCombatGold;
     }
-
-    rollRewardChoices();
+    gold_ += lastRewardGold_;
+    goldEarnedTotal_ += lastRewardGold_;
+    rewardChoices_ = drawRewards(config_.character, registry_, rng_, tier);
     phase_ = RunPhase::ChoosingReward;
     return true;
 }
@@ -1085,47 +995,47 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
     case EncounterKind::ComplianceSentinelSolo:
         engine.addEnemy(EnemySetup{
             .name = "合规审查哨兵",
-            .maxHp = 28,
-            .ai = std::make_unique<ComplianceSentinelAI>(6),
+            .maxHp = 42,
+            .ai = std::make_unique<ComplianceSentinelAI>(std::array<int, 3>{10, 9, 12}),
             .archetypeId = "compliance_sentinel",
         });
         break;
     case EncounterKind::CacheHermitCrabSolo:
         engine.addEnemy(EnemySetup{
             .name = "缓存寄居蟹",
-            .maxHp = 38,
-            .ai = std::make_unique<CacheHermitCrabAI>(),
+            .maxHp = 44,
+            .ai = std::make_unique<CacheHermitCrabAI>(7, 7, 13),
             .archetypeId = "cache_hermit_crab",
         });
         break;
     case EncounterKind::RetryJellyfishSolo:
         engine.addEnemy(EnemySetup{
             .name = "重试水母",
-            .maxHp = 30,
-            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{3, 6, 9}, 0),
+            .maxHp = 41,
+            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{6, 10, 16}, 0),
             .archetypeId = "retry_jellyfish",
         });
         break;
     case EncounterKind::ConcurrentOperatorSolo:
         engine.addEnemy(EnemySetup{
             .name = "并发接线员",
-            .maxHp = 35,
-            .ai = std::make_unique<ConcurrentOperatorAI>(),
+            .maxHp = 48,
+            .ai = std::make_unique<ConcurrentOperatorAI>(6, 2, 6, 9, 0),
             .archetypeId = "concurrent_operator",
         });
         break;
     case EncounterKind::ArchiveDestroyerSolo:
         engine.addEnemy(EnemySetup{
             .name = "古籍毁灭者",
-            .maxHp = 35,
-            .ai = std::make_unique<ArchiveDestroyerAI>(),
+            .maxHp = 46,
+            .ai = std::make_unique<ArchiveDestroyerAI>(9, 6, 17, 1),
             .archetypeId = "archive_destroyer",
         });
         break;
     case EncounterKind::ComputeMonopolistElite:
         engine.addEnemy(EnemySetup{
             .name = "算力垄断者",
-            .maxHp = 70,
+            .maxHp = 90,
             .ai = std::make_unique<ComputeMonopolistAI>(),
             .archetypeId = "compute_monopolist",
         });
@@ -1133,7 +1043,7 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
     case EncounterKind::SecurityParanoidElite:
         engine.addEnemy(EnemySetup{
             .name = "安全偏执狂",
-            .maxHp = 63,
+            .maxHp = 86,
             .ai = std::make_unique<SecurityParanoidAI>(),
             .archetypeId = "security_paranoid",
         });
@@ -1142,14 +1052,14 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
         // Beneficiary acts before supporter.
         const ActorId jellyId = engine.addEnemy(EnemySetup{
             .name = "重试水母",
-            .maxHp = 30,
-            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{3, 6, 9}, 0),
+            .maxHp = 34,
+            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{6, 9, 13}, 0),
             .archetypeId = "retry_jellyfish",
         });
         engine.addEnemy(EnemySetup{
             .name = "补丁章鱼",
-            .maxHp = 19,
-            .ai = std::make_unique<PatchOctopusAI>(jellyId, 5, 4),
+            .maxHp = 22,
+            .ai = std::make_unique<PatchOctopusAI>(jellyId, 7, 6, 7),
             .archetypeId = "patch_octopus",
         });
         break;
@@ -1171,14 +1081,14 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
     case EncounterKind::PatrolSquadDuo:
         engine.addEnemy(EnemySetup{
             .name = "缓存寄居蟹",
-            .maxHp = 30,
-            .ai = std::make_unique<CacheHermitCrabAI>(),
+            .maxHp = 36,
+            .ai = std::make_unique<CacheHermitCrabAI>(6, 6, 11),
             .archetypeId = "cache_hermit_crab",
         });
         engine.addEnemy(EnemySetup{
             .name = "合规审查哨兵",
-            .maxHp = 15,
-            .ai = std::make_unique<ComplianceSentinelAI>(3),
+            .maxHp = 22,
+            .ai = std::make_unique<ComplianceSentinelAI>(5),
             .archetypeId = "compliance_sentinel",
         });
         break;
@@ -1188,13 +1098,13 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
         auto* discPtr = discAi.get();
         const ActorId discId = engine.addEnemy(EnemySetup{
             .name = "判别器",
-            .maxHp = 35,
+            .maxHp = 50,
             .ai = std::move(discAi),
             .archetypeId = "twins_discriminator",
         });
         const ActorId genId = engine.addEnemy(EnemySetup{
             .name = "生成器",
-            .maxHp = 30,
+            .maxHp = 46,
             .ai = std::make_unique<TwinsGeneratorAI>(discId),
             .archetypeId = "twins_generator",
         });
@@ -1204,23 +1114,52 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
     case EncounterKind::BanEnforcerSolo:
         engine.addEnemy(EnemySetup{
             .name = "封号卫士",
-            .maxHp = 43,
-            .ai = std::make_unique<BanEnforcerAI>(5, 12),
+            .maxHp = 64,
+            .ai = std::make_unique<BanEnforcerAI>(10, 17),
             .archetypeId = "ban_enforcer",
         });
         break;
     case EncounterKind::RetryPoolDuo:
         engine.addEnemy(EnemySetup{
             .name = "重试水母甲",
-            .maxHp = 23,
-            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{2, 4, 6}, 0),
+            .maxHp = 34,
+            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{4, 7, 10}, 0),
             .archetypeId = "retry_jellyfish",
         });
         engine.addEnemy(EnemySetup{
             .name = "重试水母乙",
-            .maxHp = 23,
-            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{4, 6, 2}, 1),
+            .maxHp = 32,
+            .ai = std::make_unique<RetryJellyfishAI>(std::array<int, 3>{8, 10, 5}, 0),
             .archetypeId = "retry_jellyfish",
+        });
+        break;
+    case EncounterKind::BanGuardDuo: {
+        const ActorId enforcerId = engine.addEnemy(EnemySetup{
+            .name = "封号卫士",
+            .maxHp = 44,
+            .ai = std::make_unique<BanEnforcerAI>(9, 15),
+            .archetypeId = "ban_enforcer",
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "补丁章鱼",
+            .maxHp = 26,
+            .ai = std::make_unique<PatchOctopusAI>(enforcerId, 8, 7, 8),
+            .archetypeId = "patch_octopus",
+        });
+        break;
+    }
+    case EncounterKind::DestroyerOperatorDuo:
+        engine.addEnemy(EnemySetup{
+            .name = "古籍毁灭者",
+            .maxHp = 37,
+            .ai = std::make_unique<ArchiveDestroyerAI>(7, 5, 11, 1),
+            .archetypeId = "archive_destroyer",
+        });
+        engine.addEnemy(EnemySetup{
+            .name = "并发接线员",
+            .maxHp = 34,
+            .ai = std::make_unique<ConcurrentOperatorAI>(5, 1, 3, 8, 2),
+            .archetypeId = "concurrent_operator",
         });
         break;
     case EncounterKind::BossDario:
@@ -1232,10 +1171,6 @@ void AdventureRun::populateEncounter(BattleEngine& engine, EncounterKind encount
         });
         break;
     }
-}
-
-void AdventureRun::rollRewardChoices() {
-    rewardChoices_ = drawRewards(config_.character, registry_, rng_);
 }
 
 } // namespace spire::game

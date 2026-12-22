@@ -88,7 +88,7 @@ public:
         if (timing != TriggerTiming::OnBattleEnd || !event.flag || engine.phase() != BattlePhase::Victory) {
             return;
         }
-        const int healed = engine.healActor(ownerId, 6);
+        const int healed = engine.healActor(ownerId, 4);
         const auto* owner = engine.findPlayer(ownerId);
         engine.emitRelicTrigger(ownerId, name_, healed, owner ? owner->hp : 0);
     }
@@ -120,7 +120,7 @@ public:
         if (timing != TriggerTiming::OnBattleStart) {
             return;
         }
-        engine.enqueueBottom(std::make_unique<RelicGrantBlockAction>(ownerId, name_, 7, false));
+        engine.enqueueBottom(std::make_unique<RelicGrantBlockAction>(ownerId, name_, 5, false));
     }
 };
 
@@ -180,7 +180,11 @@ public:
                    const BattleEvent& event,
                    BattleEngine& engine,
                    ActorId ownerId) override {
-        if (timing != TriggerTiming::OnStatusApplied) {
+        if (timing == TriggerTiming::OnBattleStart) {
+            lastTriggeredRound_ = 0;
+            return;
+        }
+        if (timing != TriggerTiming::OnStatusApplied || engine.round() == lastTriggeredRound_) {
             return;
         }
         if (event.status != StatusType::Poison || event.sourceId != ownerId || !event.flag || event.value <= 0) {
@@ -192,7 +196,11 @@ public:
         }
         engine.emitRelicTrigger(ownerId, name_, 1, 0, event.targetId);
         engine.enqueueTop(std::make_unique<ApplyStatusAction>(ownerId, event.targetId, StatusType::Poison, 1, false));
+        lastTriggeredRound_ = engine.round();
     }
+
+private:
+    int lastTriggeredRound_ = 0;
 };
 
 class UpsBackupPowerRelic final : public RelicBase {
@@ -206,7 +214,7 @@ public:
         if (timing != TriggerTiming::OnTurnEnd || event.sourceId != ownerId) {
             return;
         }
-        engine.enqueueBottom(std::make_unique<RelicGrantBlockAction>(ownerId, name_, 6, true));
+        engine.enqueueBottom(std::make_unique<RelicGrantBlockAction>(ownerId, name_, 3, true));
     }
 };
 
@@ -267,7 +275,7 @@ RelicRegistry RelicRegistry::createOfficialRegistry() {
         RelicDef{
             .id = "auto_backup",
             .name = "自动备份",
-            .description = "每场战斗结束时，回复 6 点生命",
+            .description = "战斗胜利后，回复 4 点生命",
             .pool = CardPool::BigFatFish,
             .rarity = RelicRarity::Starter,
             .trigger = TriggerTiming::OnBattleEnd,
@@ -293,7 +301,7 @@ RelicRegistry RelicRegistry::createOfficialRegistry() {
         RelicDef{
             .id = "bastion_host",
             .name = "前置堡垒机",
-            .description = "每场战斗开始时，获得 7 点护盾",
+            .description = "每场战斗开始时，获得 5 点护盾",
             .pool = CardPool::Shared,
             .rarity = RelicRarity::Common,
             .trigger = TriggerTiming::OnBattleStart,
@@ -319,8 +327,8 @@ RelicRegistry RelicRegistry::createOfficialRegistry() {
         RelicDef{
             .id = "malicious_payload_chip",
             .name = "恶意载荷芯片",
-            .description = "每当你通过卡牌或能力施加【幻觉】时，额外多施加 1 层【幻觉】（倍增效果不额外触发）",
-            .pool = CardPool::Shared,
+            .description = "每回合首次通过卡牌施加【幻觉】时，对该目标额外施加 1 层【幻觉】（倍增效果不触发）",
+            .pool = CardPool::SmallFatFish,
             .rarity = RelicRarity::Uncommon,
             .trigger = TriggerTiming::OnStatusApplied,
             .triggerLabel = "施加【幻觉】时",
@@ -332,7 +340,7 @@ RelicRegistry RelicRegistry::createOfficialRegistry() {
         RelicDef{
             .id = "ups_backup_power",
             .name = "UPS备用电源",
-            .description = "回合结束时，如果你没有任何护盾，获得 6 点护盾",
+            .description = "回合结束时，如果你没有任何护盾，获得 3 点护盾",
             .pool = CardPool::Shared,
             .rarity = RelicRarity::Common,
             .trigger = TriggerTiming::OnTurnEnd,
