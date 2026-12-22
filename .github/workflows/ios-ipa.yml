@@ -44,15 +44,17 @@ jobs:
           path: build/ios-deps
           key: ios-cocos2dx-4.0-metal22-v1
 
-      - name: Install Python Pillow
-        run: python3 -m pip install --upgrade pip pillow
+      - name: Set up Python venv with Pillow
+        run: |
+          python3 -m venv build/ios-venv
+          build/ios-venv/bin/pip install --upgrade pip pillow
 
       - name: Build unsigned arm64 IPA
         run: |
           if [ "${{ inputs.keep_mp3 }}" = "true" ]; then
-            python3 ios/build.py --keep-mp3
+            build/ios-venv/bin/python ios/build.py --keep-mp3
           else
-            python3 ios/build.py
+            build/ios-venv/bin/python ios/build.py
           fi
 
       - name: Upload Spire.ipa artifact
