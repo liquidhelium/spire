@@ -43,6 +43,7 @@ jobs:
         with:
           path: build/ios-deps
           key: ios-cocos2dx-4.0-metal22-v1
+          save-always: true
 
       - name: Set up Python venv with Pillow
         run: |

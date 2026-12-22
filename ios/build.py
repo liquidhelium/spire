@@ -124,10 +124,34 @@ def _patch_apple_audio_player(source: str) -> str:
     return _replace_once(source, original, patched, 'AudioPlayer.mm')
 
 
+def _patch_font_atlas(source: str) -> str:
+    # Xcode 26 / iOS 26 SDK defines iconv_t as a typed opaque pointer instead of void*.
+    source = _replace_once(
+        source,
+        '    if (_iconv)\n    {\n        iconv_close(_iconv);\n        _iconv = nullptr;\n    }',
+        '    if (_iconv && static_cast<iconv_t>(_iconv) != (iconv_t)-1)\n    {\n        iconv_close(static_cast<iconv_t>(_iconv));\n        _iconv = nullptr;\n    }',
+        'CCFontAtlas.cpp (iconv_close)',
+    )
+    source = _replace_once(
+        source,
+        '        if (_iconv == (iconv_t)-1)',
+        '        if (static_cast<iconv_t>(_iconv) == (iconv_t)-1)',
+        'CCFontAtlas.cpp (iconv_t compare)',
+    )
+    source = _replace_once(
+        source,
+        '            iconv(_iconv, (char**)&pin, &inLen, &pout, &outLen);',
+        '            iconv(static_cast<iconv_t>(_iconv), (char**)&pin, &inLen, &pout, &outLen);',
+        'CCFontAtlas.cpp (iconv)',
+    )
+    return source
+
+
 def patch_cocos(cocos_dir: Path = COCOS):
     patches = (
         (cocos_dir / 'cmake/Modules/CocosConfigDepend.cmake', _patch_cocos_config_depend),
         (cocos_dir / 'cocos/audio/apple/AudioPlayer.mm', _patch_apple_audio_player),
+        (cocos_dir / 'cocos/2d/CCFontAtlas.cpp', _patch_font_atlas),
     )
     for path, fn in patches:
         source = path.read_text(encoding='utf-8')
@@ -159,6 +183,7 @@ def native() -> Path:
         '-project', xcode_dir / 'SpireIOS.xcodeproj',
         '-scheme', 'Spire',
         '-configuration', 'Release',
+        '-destination', 'generic/platform=iOS',
         '-sdk', 'iphoneos',
         '-arch', 'arm64',
         'CODE_SIGNING_ALLOWED=NO',
@@ -387,7 +412,11 @@ def verify_local(cocos_override: Path | None, quantize_png: bool = True):
     if cocos_src is not None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_cocos = Path(tmp) / 'cocos'
-            for rel in ('cmake/Modules/CocosConfigDepend.cmake', 'cocos/audio/apple/AudioPlayer.mm'):
+            for rel in (
+                'cmake/Modules/CocosConfigDepend.cmake',
+                'cocos/audio/apple/AudioPlayer.mm',
+                'cocos/2d/CCFontAtlas.cpp',
+            ):
                 dst = tmp_cocos / rel
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(cocos_src / rel, dst)
