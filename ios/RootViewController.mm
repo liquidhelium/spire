@@ -55,7 +55,7 @@ void updateMetrics(float width, float height, float left, float bottom, float ri
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    __weak typeof(self) weakSelf = self;
+    __weak RootViewController *weakSelf = self;
     [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
         (void)context;
         [weakSelf syncViewportAndSafeArea];
