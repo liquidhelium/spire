@@ -328,6 +328,16 @@ def stage_assets(app_dir: Path, cocos_dir: Path | None, keep_mp3: bool = False, 
 
     generate_icons(app_dir)
 
+    # Keep Info.plist CFBundleDisplayName ASCII ("Spire") for Apple Developer Portal / SideStore appIdName,
+    # while still displaying the Chinese title on Simplified Chinese iOS home screens.
+    zh_lproj = app_dir / 'zh-Hans.lproj'
+    zh_lproj.mkdir(parents=True, exist_ok=True)
+    (zh_lproj / 'InfoPlist.strings').write_text(
+        '"CFBundleDisplayName" = "深海机房";\n'
+        '"NSLocalNetworkUsageDescription" = "用于在同一局域网或 Tailscale 虚拟局域网内建立双人联机对战房间。";\n',
+        encoding='utf-8',
+    )
+
 
 def package_ipa(app_dir: Path, ipa_path: Path):
     """Create Payload/Spire.app ZIP with explicit POSIX permissions for SideStore/iOS."""
@@ -365,6 +375,10 @@ def verify_ipa(ipa_path: Path):
         exe_name = plist.get('CFBundleExecutable')
         if exe_name != 'Spire':
             raise SystemExit(f'Unexpected CFBundleExecutable: {exe_name!r}')
+        for key in ('CFBundleDisplayName', 'CFBundleName'):
+            val = plist.get(key, '')
+            if not val or not str(val).isascii():
+                raise SystemExit(f'{key} must be non-empty ASCII for SideStore/Apple appIdName: {val!r}')
         exe_entry = ipa.getinfo(prefix + exe_name)
         unix_mode = (exe_entry.external_attr >> 16) & 0o777
         if (unix_mode & 0o111) == 0:
