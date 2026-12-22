@@ -1,0 +1,64 @@
+name: Build iOS IPA (SideStore)
+
+on:
+  workflow_dispatch:
+    inputs:
+      keep_mp3:
+        description: "Keep original MP3 BGM (larger IPA) instead of 128kbps AAC M4A"
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - "feat/ios-*"
+    paths:
+      - "ios/**"
+      - "src/**"
+      - "include/**"
+      - "assets/**"
+      - ".github/workflows/ios-ipa.yml"
+
+concurrency:
+  group: ios-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Inspect Xcode & CMake toolchain
+        run: |
+          xcodebuild -version
+          cmake --version
+          python3 --version
+          which afconvert
+
+      - name: Cache Cocos2d-x 4.0 dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/ios-deps
+          key: ios-cocos2dx-4.0-metal22-v1
+
+      - name: Install Python Pillow
+        run: python3 -m pip install --upgrade pip pillow
+
+      - name: Build unsigned arm64 IPA
+        run: |
+          if [ "${{ inputs.keep_mp3 }}" = "true" ]; then
+            python3 ios/build.py --keep-mp3
+          else
+            python3 ios/build.py
+          fi
+
+      - name: Upload Spire.ipa artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Spire-iOS-SideStore-${{ github.sha }}
+          path: build/ios/Spire.ipa
+          retention-days: 30
+          if-no-files-found: error
