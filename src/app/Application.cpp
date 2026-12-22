@@ -1,8 +1,16 @@
 #include "app/Application.hpp"
 
 #include "scenes/MainMenuScene.hpp"
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 #ifndef SPIRE_ENABLE_LAN
 #define SPIRE_ENABLE_LAN 1
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+#define SPIRE_MOBILE_PLATFORM 1
+#else
+#define SPIRE_MOBILE_PLATFORM 0
 #endif
 #if SPIRE_ENABLE_LAN
 #include "spire/net/LanRoomController.hpp"
@@ -38,7 +46,7 @@ void Application::applicationDidEnterBackground() {
     auto* director = cocos2d::Director::getInstance();
     director->getEventDispatcher()->dispatchCustomEvent(platform::inputCancelled);
     platform::audio::suspend();
-#if SPIRE_ENABLE_LAN && !defined(__ANDROID__)
+#if SPIRE_ENABLE_LAN && !SPIRE_MOBILE_PLATFORM
     if (net::activeLanRoomCount() != 0) {
         platform::backgroundPolling = true;
         return;
@@ -50,7 +58,7 @@ void Application::applicationDidEnterBackground() {
 void Application::applicationWillEnterForeground() {
     auto* director = cocos2d::Director::getInstance();
     director->startAnimation();
-#if SPIRE_ENABLE_LAN && !defined(__ANDROID__)
+#if SPIRE_ENABLE_LAN && !SPIRE_MOBILE_PLATFORM
     platform::backgroundPolling = false;
 #endif
     // A LAN scene can change while minimized. Select its track before resuming audio.

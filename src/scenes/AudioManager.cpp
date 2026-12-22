@@ -106,6 +106,7 @@ void AudioManager::playSceneBgm(BgmScene scene) {
     if (spec.primaryFile && spec.primaryFile[0] != '\0') {
         const std::string candidates[] = {
             std::string(spec.primaryFile),
+            replaceExtension(spec.primaryFile, ".m4a"),
             replaceExtension(spec.primaryFile, ".mp3"),
             replaceExtension(spec.primaryFile, ".wav"),
         };
