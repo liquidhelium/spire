@@ -183,7 +183,6 @@ def native() -> Path:
         '-project', xcode_dir / 'SpireIOS.xcodeproj',
         '-scheme', 'Spire',
         '-configuration', 'Release',
-        '-destination', 'generic/platform=iOS',
         '-sdk', 'iphoneos',
         '-arch', 'arm64',
         'CODE_SIGNING_ALLOWED=NO',
