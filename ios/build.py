@@ -147,9 +147,20 @@ def _patch_font_atlas(source: str) -> str:
     return source
 
 
+def _patch_apple_audio_headers(source: str, label: str) -> str:
+    # Modern libc++ (Xcode 26 / Clang 21) no longer pulls <functional> transitively via <vector>/<mutex>.
+    if '#include <functional>' in source:
+        return source
+    if source.count('#include <mutex>\n') != 1:
+        raise RuntimeError(f'{label}: missing or ambiguous #include <mutex> context in Cocos2d-x 4.0')
+    return source.replace('#include <mutex>\n', '#include <functional>\n#include <mutex>\n', 1)
+
+
 def patch_cocos(cocos_dir: Path = COCOS):
     patches = (
         (cocos_dir / 'cmake/Modules/CocosConfigDepend.cmake', _patch_cocos_config_depend),
+        (cocos_dir / 'cocos/audio/apple/AudioCache.h', lambda s: _patch_apple_audio_headers(s, 'AudioCache.h')),
+        (cocos_dir / 'cocos/audio/apple/AudioPlayer.h', lambda s: _patch_apple_audio_headers(s, 'AudioPlayer.h')),
         (cocos_dir / 'cocos/audio/apple/AudioPlayer.mm', _patch_apple_audio_player),
         (cocos_dir / 'cocos/2d/CCFontAtlas.cpp', _patch_font_atlas),
     )
@@ -413,6 +424,8 @@ def verify_local(cocos_override: Path | None, quantize_png: bool = True):
             tmp_cocos = Path(tmp) / 'cocos'
             for rel in (
                 'cmake/Modules/CocosConfigDepend.cmake',
+                'cocos/audio/apple/AudioCache.h',
+                'cocos/audio/apple/AudioPlayer.h',
                 'cocos/audio/apple/AudioPlayer.mm',
                 'cocos/2d/CCFontAtlas.cpp',
             ):
