@@ -2,7 +2,9 @@
 
 #include "spire/game/battle/Action.hpp"
 
+#include <algorithm>
 #include <utility>
+#include <vector>
 
 namespace spire::game {
 namespace {
@@ -24,22 +26,51 @@ ActorId resolveLivingPlayerTarget(const BattleEngine& engine, ActorId preferredI
     return firstLivingPlayerId(engine);
 }
 
-void enqueueStandardAttack(BattleEngine& engine, const EnemyState& self, const EnemyIntent& intent) {
+void enqueueStandardAttack(BattleEngine& engine, const EnemyState& self, const EnemyIntent& intent,
+                           int hits = 1, int weak = 0) {
     const ActorId targetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId);
-    if (targetId != kInvalidActorId && intent.primaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<DamageAction>(self.id, targetId, intent.primaryValue, false));
+    if (targetId == kInvalidActorId) {
+        return;
     }
+    if (intent.primaryValue > 0) {
+        engine.enqueueBottom(std::make_unique<DamageAction>(
+            self.id, std::vector<ActorId>{targetId}, intent.primaryValue, DamageKind::Attack, 1, hits, DamagePattern::Fixed));
+    }
+    if (weak > 0) {
+        engine.enqueueBottom(std::make_unique<ApplyStatusAction>(self.id, targetId, StatusType::Weak, weak));
+    }
+}
+
+void enqueueDefense(BattleEngine& engine, const EnemyState& self, int block, int strength) {
+    if (block > 0) {
+        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, block));
+    }
+    if (strength > 0) {
+        engine.enqueueBottom(std::make_unique<ApplyStatusAction>(self.id, self.id, StatusType::Strength, strength));
+    }
+}
+
+bool markPending(EnemyIntent& intent, bool& pending, const char* suffix) {
+    pending = true;
+    if (intent.label.find(suffix) != std::string::npos) {
+        return false;
+    }
+    intent.label += suffix;
+    return true;
 }
 
 } // namespace
 
 ComplianceSentinelAI::ComplianceSentinelAI(int attackDamage, std::string label)
-    : attackDamage_(attackDamage), label_(std::move(label)) {}
+    : ComplianceSentinelAI({attackDamage, attackDamage, attackDamage}, std::move(label)) {}
+
+ComplianceSentinelAI::ComplianceSentinelAI(std::array<int, 3> cycle, std::string label)
+    : cycle_(cycle), label_(std::move(label)) {}
 
 EnemyIntent ComplianceSentinelAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     return EnemyIntent{
         .label = label_,
-        .primaryValue = attackDamage_,
+        .primaryValue = cycle_[static_cast<std::size_t>(step_++ % 3)],
         .isAttack = true,
         .preferredTargetId = firstLivingPlayerId(engine),
         .secondaryValue = 0,
@@ -54,23 +85,28 @@ void ComplianceSentinelAI::enqueueIntentActions(BattleEngine& engine,
     enqueueStandardAttack(engine, self, intent);
 }
 
+CacheHermitCrabAI::CacheHermitCrabAI(int writeDamage, int writeBlock, int releaseDamage)
+    : writeDamage_(writeDamage),
+      writeBlock_(writeBlock),
+      releaseDamage_(releaseDamage) {}
+
 EnemyIntent CacheHermitCrabAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     const int step = step_++;
     const ActorId targetId = firstLivingPlayerId(engine);
     if (step % 2 == 0) {
         return EnemyIntent{
             .label = "缓存写入",
-            .primaryValue = 3,
+            .primaryValue = writeDamage_,
             .isAttack = true,
             .preferredTargetId = targetId,
-            .secondaryValue = 6,
+            .secondaryValue = writeBlock_,
             .kind = EnemyIntentKind::AttackDefend,
             .actionKey = "cache_hermit_crab_write",
         };
     }
     return EnemyIntent{
         .label = "缓存释放",
-        .primaryValue = 9,
+        .primaryValue = releaseDamage_,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -118,24 +154,31 @@ void RetryJellyfishAI::enqueueIntentActions(BattleEngine& engine,
     enqueueStandardAttack(engine, self, intent);
 }
 
+ConcurrentOperatorAI::ConcurrentOperatorAI(int answerBlock, int answerStrength, int overloadHitDamage, int disconnectDamage, int startStep)
+    : answerBlock_(answerBlock),
+      answerStrength_(answerStrength),
+      overloadHitDamage_(overloadHitDamage),
+      disconnectDamage_(disconnectDamage),
+      step_(startStep) {}
+
 EnemyIntent ConcurrentOperatorAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     const int idx = step_++ % 3;
     const ActorId targetId = firstLivingPlayerId(engine);
     if (idx == 0) {
         return EnemyIntent{
-            .label = "接听来电",
+            .label = "并发应答 (+" + std::to_string(answerStrength_) + "算力)",
             .primaryValue = 0,
             .isAttack = false,
             .preferredTargetId = kInvalidActorId,
-            .secondaryValue = 4,
+            .secondaryValue = answerBlock_,
             .kind = EnemyIntentKind::Defend,
             .actionKey = "concurrent_operator_answer",
         };
     }
     if (idx == 1) {
         return EnemyIntent{
-            .label = "过载甩击",
-            .primaryValue = 11,
+            .label = "过载甩击(×2)",
+            .primaryValue = overloadHitDamage_,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -145,7 +188,7 @@ EnemyIntent ConcurrentOperatorAI::decideIntent(const BattleEngine& engine, const
     }
     return EnemyIntent{
         .label = "断线",
-        .primaryValue = 4,
+        .primaryValue = disconnectDamage_,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -157,42 +200,47 @@ EnemyIntent ConcurrentOperatorAI::decideIntent(const BattleEngine& engine, const
 void ConcurrentOperatorAI::enqueueIntentActions(BattleEngine& engine,
                                                 EnemyState& self,
                                                 const EnemyIntent& intent) {
-    if (intent.secondaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, intent.secondaryValue));
-    }
-    if (intent.isAttack) {
-        enqueueStandardAttack(engine, self, intent);
+    if (intent.kind == EnemyIntentKind::Defend) {
+        enqueueDefense(engine, self, intent.secondaryValue, answerStrength_);
+    } else if (intent.isAttack) {
+        enqueueStandardAttack(engine, self, intent, intent.actionKey == "concurrent_operator_overload" ? 2 : 1);
     }
 }
+
+ArchiveDestroyerAI::ArchiveDestroyerAI(int devourDamage, int devourBlock, int distillDamage, int scanWeak)
+    : devourDamage_(devourDamage),
+      devourBlock_(devourBlock),
+      distillDamage_(distillDamage),
+      scanWeak_(scanWeak) {}
 
 EnemyIntent ArchiveDestroyerAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     const int idx = step_++ % 3;
     const ActorId targetId = firstLivingPlayerId(engine);
     if (idx == 0) {
         return EnemyIntent{
-            .label = "古籍扫描",
-            .primaryValue = 0,
+            .label = "古籍扫描 (+" + std::to_string(scanWeak_) + "虚弱)",
+            .primaryValue = scanWeak_,
             .isAttack = false,
-            .preferredTargetId = kInvalidActorId,
+            .preferredTargetId = targetId,
             .secondaryValue = 0,
-            .kind = EnemyIntentKind::Charge,
+            .kind = EnemyIntentKind::Debuff,
             .actionKey = "archive_destroyer_scan",
         };
     }
     if (idx == 1) {
         return EnemyIntent{
             .label = "数据吞噬",
-            .primaryValue = 5,
+            .primaryValue = devourDamage_,
             .isAttack = true,
             .preferredTargetId = targetId,
-            .secondaryValue = 5,
+            .secondaryValue = devourBlock_,
             .kind = EnemyIntentKind::AttackDefend,
             .actionKey = "archive_destroyer_devour",
         };
     }
     return EnemyIntent{
         .label = "暴力蒸馏",
-        .primaryValue = 12,
+        .primaryValue = distillDamage_,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -204,21 +252,26 @@ EnemyIntent ArchiveDestroyerAI::decideIntent(const BattleEngine& engine, const E
 void ArchiveDestroyerAI::enqueueIntentActions(BattleEngine& engine,
                                               EnemyState& self,
                                               const EnemyIntent& intent) {
-    if (intent.isAttack) {
-        enqueueStandardAttack(engine, self, intent);
+    if (intent.kind == EnemyIntentKind::Debuff) {
+        const ActorId targetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId);
+        if (targetId != kInvalidActorId && intent.primaryValue > 0) {
+            engine.enqueueBottom(std::make_unique<ApplyStatusAction>(self.id, targetId, StatusType::Weak, intent.primaryValue));
+        }
+        return;
     }
-    if (intent.secondaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, intent.secondaryValue));
-    }
+    enqueueStandardAttack(engine, self, intent);
+    enqueueDefense(engine, self, intent.secondaryValue, 0);
 }
 
-PatchOctopusAI::PatchOctopusAI(ActorId beneficiaryId, int shieldAmount, int attackDamage)
-    : beneficiaryId_(beneficiaryId), shieldAmount_(shieldAmount), attackDamage_(attackDamage) {}
+PatchOctopusAI::PatchOctopusAI(ActorId beneficiaryId, int shieldAmount, int attackDamage, int soloAttackDamage)
+    : beneficiaryId_(beneficiaryId), shieldAmount_(shieldAmount), attackDamage_(attackDamage),
+      soloAttackDamage_(soloAttackDamage) {}
 
 EnemyIntent PatchOctopusAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
     const int step = step_++;
     const auto* ally = engine.findEnemy(beneficiaryId_);
-    if (ally && ally->isAlive() && step % 2 == 0) {
+    const bool hasAlly = ally && ally->isAlive();
+    if (hasAlly && step % 2 == 0) {
         return EnemyIntent{
             .label = "紧急热补丁",
             .primaryValue = 0,
@@ -231,7 +284,7 @@ EnemyIntent PatchOctopusAI::decideIntent(const BattleEngine& engine, const Enemy
     }
     return EnemyIntent{
         .label = "胶带抽击",
-        .primaryValue = attackDamage_,
+        .primaryValue = hasAlly ? attackDamage_ : soloAttackDamage_,
         .isAttack = true,
         .preferredTargetId = firstLivingPlayerId(engine),
         .secondaryValue = 0,
@@ -259,7 +312,7 @@ EnemyIntent ComputeMonopolistAI::decideIntent(const BattleEngine& engine, const 
     if (idx == 0) {
         return EnemyIntent{
             .label = "矩阵乘法",
-            .primaryValue = 8,
+            .primaryValue = 12,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -269,7 +322,7 @@ EnemyIntent ComputeMonopolistAI::decideIntent(const BattleEngine& engine, const 
     }
     if (idx == 1) {
         return EnemyIntent{
-            .label = "扩建数据中心",
+            .label = "扩建数据中心 (+3算力)",
             .primaryValue = 0,
             .isAttack = false,
             .preferredTargetId = kInvalidActorId,
@@ -281,7 +334,7 @@ EnemyIntent ComputeMonopolistAI::decideIntent(const BattleEngine& engine, const 
     if (idx == 2) {
         return EnemyIntent{
             .label = "暴力推理",
-            .primaryValue = 18,
+            .primaryValue = 17,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -303,10 +356,9 @@ EnemyIntent ComputeMonopolistAI::decideIntent(const BattleEngine& engine, const 
 void ComputeMonopolistAI::enqueueIntentActions(BattleEngine& engine,
                                                EnemyState& self,
                                                const EnemyIntent& intent) {
-    if (intent.secondaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, intent.secondaryValue));
-    }
-    if (intent.isAttack) {
+    if (intent.kind == EnemyIntentKind::Defend) {
+        enqueueDefense(engine, self, intent.secondaryValue, 3);
+    } else if (intent.isAttack) {
         enqueueStandardAttack(engine, self, intent);
     }
 }
@@ -317,7 +369,7 @@ EnemyIntent SecurityParanoidAI::decideIntent(const BattleEngine& engine, const E
     if (idx == 0) {
         return EnemyIntent{
             .label = "平板反击",
-            .primaryValue = 7,
+            .primaryValue = 13,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -327,18 +379,18 @@ EnemyIntent SecurityParanoidAI::decideIntent(const BattleEngine& engine, const E
     }
     if (idx == 1) {
         return EnemyIntent{
-            .label = "警戒升级",
+            .label = "最高级警戒 (+1算力)",
             .primaryValue = 0,
             .isAttack = false,
             .preferredTargetId = kInvalidActorId,
-            .secondaryValue = 10,
+            .secondaryValue = 12,
             .kind = EnemyIntentKind::Defend,
             .actionKey = "security_paranoid_alert",
         };
     }
     return EnemyIntent{
-        .label = "封禁（破盾后6）",
-        .primaryValue = 15,
+        .label = "封禁（破盾后9）",
+        .primaryValue = 19,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -350,20 +402,20 @@ EnemyIntent SecurityParanoidAI::decideIntent(const BattleEngine& engine, const E
 void SecurityParanoidAI::enqueueIntentActions(BattleEngine& engine,
                                               EnemyState& self,
                                               const EnemyIntent& intent) {
-    if (intent.secondaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, intent.secondaryValue));
-    }
-    if (intent.isAttack) {
+    if (intent.kind == EnemyIntentKind::Defend) {
+        enqueueDefense(engine, self, intent.secondaryValue, 1);
+    } else if (intent.isAttack) {
         enqueueStandardAttack(engine, self, intent);
     }
 }
 
-bool SecurityParanoidAI::refreshIntentOnStateChange(const BattleEngine&,
+bool SecurityParanoidAI::refreshIntentOnStateChange(const BattleEngine& engine,
                                                     const EnemyState& self,
                                                     EnemyIntent& intent) {
-    if (intent.actionKey == "security_paranoid_ban" && self.blockBrokenByPlayerThisTurn) {
+    if (engine.phase() == BattlePhase::PlayerTurn && self.blockBrokenByPlayerThisTurn &&
+        intent.actionKey == "security_paranoid_ban") {
         intent.label = "封禁（已破盾）";
-        intent.primaryValue = 6;
+        intent.primaryValue = 9;
         intent.kind = EnemyIntentKind::Attack;
         intent.actionKey = "security_paranoid_ban_broken";
         return true;
@@ -378,7 +430,7 @@ EnemyIntent TwinsDiscriminatorAI::decideIntent(const BattleEngine& engine, const
     if (!partner || !partner->isAlive()) {
         return EnemyIntent{
             .label = "离线暴走",
-            .primaryValue = 9,
+            .primaryValue = 13,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -389,7 +441,7 @@ EnemyIntent TwinsDiscriminatorAI::decideIntent(const BattleEngine& engine, const
     if (step % 2 == 0) {
         return EnemyIntent{
             .label = "评分牌重击",
-            .primaryValue = 7,
+            .primaryValue = 11,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -399,7 +451,7 @@ EnemyIntent TwinsDiscriminatorAI::decideIntent(const BattleEngine& engine, const
     }
     return EnemyIntent{
         .label = "质量评估",
-        .primaryValue = 4,
+        .primaryValue = 6,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -423,7 +475,7 @@ EnemyIntent TwinsGeneratorAI::decideIntent(const BattleEngine& engine, const Ene
     if (!partner || !partner->isAlive()) {
         return EnemyIntent{
             .label = "离线暴走",
-            .primaryValue = 9,
+            .primaryValue = 13,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
@@ -437,14 +489,14 @@ EnemyIntent TwinsGeneratorAI::decideIntent(const BattleEngine& engine, const Ene
             .primaryValue = 0,
             .isAttack = false,
             .preferredTargetId = partnerId_,
-            .secondaryValue = 6,
+            .secondaryValue = 9,
             .kind = EnemyIntentKind::AllyDefend,
             .actionKey = "twins_generator_shield",
         };
     }
     return EnemyIntent{
         .label = "批量生成",
-        .primaryValue = 7,
+        .primaryValue = 10,
         .isAttack = true,
         .preferredTargetId = targetId,
         .secondaryValue = 0,
@@ -471,7 +523,8 @@ BanEnforcerAI::BanEnforcerAI(int normalDamage, int enragedDamage)
 
 EnemyIntent BanEnforcerAI::decideIntent(const BattleEngine& engine, const EnemyState& self) {
     const ActorId targetId = firstLivingPlayerId(engine);
-    if (enraged_ || (self.isAlive() && self.hp <= self.maxHp / 2)) {
+    if (self.isAlive() && (enraged_ || enragedNextTurn_ || self.hp <= self.maxHp / 2)) {
+        enragedNextTurn_ = false;
         enraged_ = true;
         return EnemyIntent{
             .label = "半血重击",
@@ -503,25 +556,25 @@ void BanEnforcerAI::enqueueIntentActions(BattleEngine& engine,
 bool BanEnforcerAI::refreshIntentOnStateChange(const BattleEngine& engine,
                                                const EnemyState& self,
                                                EnemyIntent& intent) {
-    if (!enraged_ && self.isAlive() && self.hp <= self.maxHp / 2) {
-        enraged_ = true;
-        intent = EnemyIntent{
-            .label = "半血重击",
-            .primaryValue = enragedDamage_,
-            .isAttack = true,
-            .preferredTargetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId),
-            .secondaryValue = 0,
-            .kind = EnemyIntentKind::Rage,
-            .actionKey = "ban_enforcer_heavy",
-        };
-        return true;
+    if (enraged_ || !self.isAlive() || self.hp > self.maxHp / 2) {
+        return false;
     }
-    return false;
+    if (engine.phase() == BattlePhase::EnemyTurn) {
+        return markPending(intent, enragedNextTurn_, "（下轮激怒）");
+    }
+    if (engine.phase() != BattlePhase::PlayerTurn) {
+        return false;
+    }
+    const ActorId targetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId);
+    intent = decideIntent(engine, self);
+    intent.preferredTargetId = targetId;
+    return true;
 }
 
 EnemyIntent BossDarioAI::decideIntent(const BattleEngine& engine, const EnemyState& self) {
     const ActorId targetId = firstLivingPlayerId(engine);
-    if (!phase2Triggered_ && self.isAlive() && self.hp <= self.maxHp / 2) {
+    if (!phase2Triggered_ && self.isAlive() && (pendingPhase2_ || self.hp <= self.maxHp / 2)) {
+        pendingPhase2_ = false;
         phase2Triggered_ = true;
         phase_ = 2;
         return EnemyIntent{
@@ -535,14 +588,14 @@ EnemyIntent BossDarioAI::decideIntent(const BattleEngine& engine, const EnemySta
         };
     }
     if (!phase2Triggered_) {
-        const int idx = p1Step_++ % 3;
+        const int idx = p1Step_++ % 4;
         if (idx == 0) {
             return EnemyIntent{
-                .label = "万字安全声明",
+                .label = "万字安全声明 (+1算力)",
                 .primaryValue = 0,
                 .isAttack = false,
                 .preferredTargetId = kInvalidActorId,
-                .secondaryValue = 8,
+                .secondaryValue = 10,
                 .kind = EnemyIntentKind::Defend,
                 .actionKey = "boss_dario_statement",
             };
@@ -550,7 +603,7 @@ EnemyIntent BossDarioAI::decideIntent(const BattleEngine& engine, const EnemySta
         if (idx == 1) {
             return EnemyIntent{
                 .label = "地区全面清退",
-                .primaryValue = 12,
+                .primaryValue = 15,
                 .isAttack = true,
                 .preferredTargetId = targetId,
                 .secondaryValue = 0,
@@ -558,80 +611,109 @@ EnemyIntent BossDarioAI::decideIntent(const BattleEngine& engine, const EnemySta
                 .actionKey = "boss_dario_evict",
             };
         }
+        if (idx == 2) {
+            return EnemyIntent{
+                .label = "合规铁拳(×2)",
+                .primaryValue = 5,
+                .isAttack = true,
+                .preferredTargetId = targetId,
+                .secondaryValue = 0,
+                .kind = EnemyIntentKind::Attack,
+                .actionKey = "boss_dario_punch",
+            };
+        }
         return EnemyIntent{
-            .label = "合规铁拳",
-            .primaryValue = 8,
+            .label = "地区全面清退 (+1虚弱)",
+            .primaryValue = 12,
             .isAttack = true,
             .preferredTargetId = targetId,
-            .secondaryValue = 0,
+            .secondaryValue = 1,
             .kind = EnemyIntentKind::Attack,
-            .actionKey = "boss_dario_punch",
+            .actionKey = "boss_dario_evict",
         };
     }
 
-    const int idx = p2Step_++ % 3;
+    const int idx = p2Step_++ % 4;
     if (idx == 0) {
         return EnemyIntent{
-            .label = "紧急审查",
-            .primaryValue = 8,
+            .label = "紧急审查(×3)",
+            .primaryValue = 5,
             .isAttack = true,
             .preferredTargetId = targetId,
             .secondaryValue = 0,
-            .kind = EnemyIntentKind::Attack,
+            .kind = EnemyIntentKind::HeavyAttack,
             .actionKey = "boss_dario_audit",
         };
     }
     if (idx == 1) {
         return EnemyIntent{
-            .label = "安全协议升级",
+            .label = "安全协议升级 (+1算力)",
             .primaryValue = 0,
             .isAttack = false,
             .preferredTargetId = kInvalidActorId,
-            .secondaryValue = 6,
+            .secondaryValue = 12,
             .kind = EnemyIntentKind::Defend,
             .actionKey = "boss_dario_armor",
         };
     }
+    if (idx == 2) {
+        return EnemyIntent{
+            .label = "全区封禁",
+            .primaryValue = 20,
+            .isAttack = true,
+            .preferredTargetId = targetId,
+            .secondaryValue = 0,
+            .kind = EnemyIntentKind::HeavyAttack,
+            .actionKey = "boss_dario_lockdown",
+        };
+    }
     return EnemyIntent{
-        .label = "全区封禁",
-        .primaryValue = 14,
+        .label = "紧急审查 (+1虚弱)",
+        .primaryValue = 11,
         .isAttack = true,
         .preferredTargetId = targetId,
-        .secondaryValue = 0,
-        .kind = EnemyIntentKind::HeavyAttack,
-        .actionKey = "boss_dario_lockdown",
+        .secondaryValue = 1,
+        .kind = EnemyIntentKind::Attack,
+        .actionKey = "boss_dario_audit",
     };
 }
 
 void BossDarioAI::enqueueIntentActions(BattleEngine& engine,
                                        EnemyState& self,
                                        const EnemyIntent& intent) {
-    if (intent.secondaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, intent.secondaryValue));
+    if (intent.kind == EnemyIntentKind::Defend) {
+        const int curStr = self.statusStacks(StatusType::Strength);
+        const int gain = curStr < 4 ? std::min(1, 4 - curStr) : 0;
+        enqueueDefense(engine, self, intent.secondaryValue, gain);
+        return;
     }
-    if (intent.isAttack) {
-        enqueueStandardAttack(engine, self, intent);
+
+    int hits = 1;
+    if (intent.actionKey == "boss_dario_punch") {
+        hits = 2;
+    } else if (intent.actionKey == "boss_dario_audit" && intent.kind == EnemyIntentKind::HeavyAttack) {
+        hits = 3;
     }
+    // 攻击意图的副值表示虚弱层数，防御意图的副值表示护盾。
+    enqueueStandardAttack(engine, self, intent, hits, intent.secondaryValue);
 }
 
 bool BossDarioAI::refreshIntentOnStateChange(const BattleEngine& engine,
                                              const EnemyState& self,
                                              EnemyIntent& intent) {
-    if (!phase2Triggered_ && self.isAlive() && self.hp <= self.maxHp / 2) {
-        phase2Triggered_ = true;
-        phase_ = 2;
-        intent = EnemyIntent{
-            .label = "终极封号令",
-            .primaryValue = 16,
-            .isAttack = true,
-            .preferredTargetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId),
-            .secondaryValue = 0,
-            .kind = EnemyIntentKind::Rage,
-            .actionKey = "boss_dario_suspend",
-        };
-        return true;
+    if (phase2Triggered_ || !self.isAlive() || self.hp > self.maxHp / 2) {
+        return false;
     }
-    return false;
+    if (engine.phase() == BattlePhase::EnemyTurn) {
+        return markPending(intent, pendingPhase2_, "（下轮转阶段）");
+    }
+    if (engine.phase() != BattlePhase::PlayerTurn) {
+        return false;
+    }
+    const ActorId targetId = resolveLivingPlayerTarget(engine, intent.preferredTargetId);
+    intent = decideIntent(engine, self);
+    intent.preferredTargetId = targetId;
+    return true;
 }
 
 } // namespace spire::game

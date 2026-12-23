@@ -20,7 +20,7 @@ namespace {
 using namespace cocos2d;
 
 // The network scrolls independently of the status line, navigation and inspector.
-constexpr float kCanvasH = 2314.0f * 1152.0f / 1440.0f;
+constexpr float kCanvasH = 2219.2f;
 constexpr float kViewportW = 786.0f;
 constexpr float kViewportH = 744.0f;
 constexpr float kCenter = 396.0f;
@@ -59,8 +59,8 @@ void text(Node& parent, const std::string& value, float size, Vec2 pos,
 
 Vec2 nodeCanvasPos(const session::MapNodeView& node) {
     // Alternate the spread to keep single routes and forks visually distinct.
-    static constexpr float spread[]{0, 0, 170, 216, 135, 117, 135, 188, 0, 0};
-    const int layer = std::clamp(node.layer, 1, 9);
+    static constexpr float spread[]{0, 0, 170, 216, 135, 0, 135, 0, 188, 135, 170, 0};
+    const int layer = std::clamp(node.layer, 1, 11);
     return {kCenter + node.col * spread[layer], 274.f + (layer - 1) * 184.f};
 }
 
@@ -268,7 +268,7 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
 
     text(*this, "// ACT 01", 18, {kInspectorX,705}, kCyan);
     text(*this, "深海机房", 17, {918,705});
-    text(*this, std::to_string(snapshot.completedNodes) + " / 9", 18, {1066,705}, kMuted);
+    text(*this, std::to_string(snapshot.completedNodes) + " / 11", 18, {1040,705}, kMuted);
     guides->drawSegment({kInspectorX,681}, {kInspectorX + kInspectorW,681}, .7f, {.69f,.77f,1,.4f});
     inspectorRoot_ = Node::create();
     inspectorRoot_->setPosition({kInspectorX,0});

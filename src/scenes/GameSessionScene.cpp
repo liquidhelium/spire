@@ -1026,6 +1026,8 @@ void GameSessionScene::renderReward() {
         }
         skin::body(*content_, "获得遗物  /  " + relic.name + "    " + relic.description,
                    {128,633}, 18, {962,62}, skin::cyan);
+    } else if (snapshot_.lastRewardGold == game::AdventureRun::kEliteCombatGold + game::AdventureRun::kRelicCompensation) {
+        skin::caption(*content_, "本次金币含遗物补偿 +40 金", {576,633}, 20, 720, skin::cyan);
     }
     auto* menu = static_cast<Menu*>(content_->getChildByTag(kControls));
     for (std::size_t i = 0; i < snapshot_.rewards.size(); ++i) {
@@ -1057,7 +1059,7 @@ void GameSessionScene::renderResult() {
     skin::code(*content_, "SEED  /  " + std::to_string(snapshot_.seed), {1100,727}, 18)->setAnchorPoint({1,.5f});
     auto* grid = skin::layer(*content_);
     skin::code(*content_, "ROUTE  //", {52,630}, 18);
-    skin::caption(*content_, std::to_string(snapshot_.completedNodes) + " / 9", {52,541}, 95, 340, accent)
+    skin::caption(*content_, std::to_string(snapshot_.completedNodes) + " / 11", {52,541}, 95, 340, accent)
         ->setAnchorPoint({0,.5f});
     skin::caption(*content_, snapshot_.heroName, {52,443}, 30, 241)->setAnchorPoint({0,.5f});
     skin::code(*content_, "HP   " + std::to_string(snapshot_.heroHp) + " / " + std::to_string(snapshot_.heroMaxHp),

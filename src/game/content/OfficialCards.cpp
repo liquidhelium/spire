@@ -103,56 +103,56 @@ CardRegistry CardRegistry::createOfficialRegistry() {
             2, up ? "造成 10 点伤害，施加 3 层易伤。" : "造成 8 点伤害，施加 2 层易伤。",
             {hit(up ? 10 : 8), status(Vulnerable, up ? 3 : 2)});
         add("moe_sparse_activation", "MoE 稀疏激活", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
-            1, up ? "连续攻击 3 次，每次造成 4 点伤害。" : "连续攻击 2 次，每次造成 4 点伤害。",
-            {hit(4, 1, up ? 3 : 2)});
+            1, up ? "连续攻击 3 次，每次造成 4 点伤害。" : "连续攻击 2 次，每次造成 5 点伤害。",
+            {hit(up ? 4 : 5, 1, up ? 3 : 2)});
         add("zero_cost_distillation", "零元蒸馏", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
-            0, up ? "造成 7 点伤害，将本牌的复制加入弃牌堆。" : "造成 5 点伤害，将本牌的复制加入弃牌堆。",
-            {hit(up ? 7 : 5), operation(Copy)});
+            0, up ? "造成 6 点伤害，将本牌的复制加入弃牌堆。" : "造成 4 点伤害，将本牌的复制加入弃牌堆。",
+            {hit(up ? 6 : 4), operation(Copy)});
         add("compute_recoil", "算力反冲", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
             up ? 0 : 1, "造成等同于当前护盾值的伤害。",
             {hit(0, 1, 1, DamagePattern::CurrentBlock)});
-        add("deep_thinking", "深度思考", CardType::Power, TargetType::Self, CardPool::BigFatFish, CardRarity::Uncommon,
-            1, up ? "立即获得 1 点【算力】；每回合开始时，获得 1 点【算力】。" : "每回合开始时，获得 1 点【算力】。",
+        add("deep_thinking", "深度思考", CardType::Power, TargetType::Self, CardPool::BigFatFish, CardRarity::Rare,
+            2, up ? "立即获得 1 点【算力】；每回合开始时，获得 1 点【算力】。" : "每回合开始时，获得 1 点【算力】。",
             up ? Effects{status(Strength, 1, Self), status(StrengthPerTurn, 1, Self)} : Effects{status(StrengthPerTurn, 1, Self)});
         add("reasoning_burst", "思维链爆发", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Uncommon,
-            2, up ? "造成 12 点伤害，本牌受 5 倍【算力】加成。" : "造成 10 点伤害，本牌受 3 倍【算力】加成。",
-            {hit(up ? 12 : 10, up ? 5 : 3)});
+            2, up ? "造成 14 点伤害，本牌受 4 倍【算力】加成。" : "造成 12 点伤害，本牌受 3 倍【算力】加成。",
+            {hit(up ? 14 : 12, up ? 4 : 3)});
         add("reverse_proxy", "反向代理", CardType::Skill, TargetType::Self, CardPool::BigFatFish, CardRarity::Uncommon,
-            2, up ? "获得 16 点护盾，本回合每次受到攻击反弹 6 点伤害。" : "获得 12 点护盾，本回合每次受到攻击反弹 4 点伤害。",
-            {block(up ? 16 : 12), status(ThornsThisTurn, up ? 6 : 4, Self)});
+            2, up ? "获得 15 点护盾，本回合每次受到攻击反弹 5 点伤害。" : "获得 12 点护盾，本回合每次受到攻击反弹 3 点伤害。",
+            {block(up ? 15 : 12), status(ThornsThisTurn, up ? 5 : 3, Self)});
         add("machine_redundancy", "多机冗余", CardType::Skill, TargetType::Self, CardPool::BigFatFish, CardRarity::Uncommon,
             up ? 1 : 2, "使你当前的护盾值翻倍。",
             {operation(DoubleBlock)});
         add("physical_disconnect", "物理拔线", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Rare,
-            3, up ? "造成 45 点伤害，施加 3 层虚弱，量化（消耗）。" : "造成 36 点伤害，施加 2 层虚弱，量化（消耗）。",
-            {hit(up ? 45 : 36), status(Weak, up ? 3 : 2)}, true);
+            3, up ? "造成 39 点伤害，施加 2 层虚弱，量化（消耗）。" : "造成 30 点伤害，施加 1 层虚弱，量化（消耗）。",
+            {hit(up ? 39 : 30), status(Weak, up ? 2 : 1)}, true);
         add("on_premise", "本地私有化", CardType::Power, TargetType::Self, CardPool::BigFatFish, CardRarity::Rare,
             up ? 2 : 3, "回合开始时，你的护盾不再清零。",
             {status(RetainBlock, 1, Self)});
         add("attention_retrieval", "注意力检索", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "造成 10 点伤害，抽 1 张牌。" : "造成 8 点伤害，抽 1 张牌。",
-            {hit(up ? 10 : 8), draw(1)});
+            1, up ? "造成 9 点伤害，抽 1 张牌。" : "造成 7 点伤害，抽 1 张牌。",
+            {hit(up ? 9 : 7), draw(1)});
         add("context_rollback", "上下文回溯", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "造成 12 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。" : "造成 9 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。",
-            {hit(up ? 12 : 9), operation(RecoverDiscard)});
+            1, up ? "造成 10 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。" : "造成 7 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。",
+            {hit(up ? 10 : 7), operation(RecoverDiscard)});
         add("data_poisoning", "数据投毒", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "造成 7 点伤害，施加 4 层【幻觉】。" : "造成 5 点伤害，施加 3 层【幻觉】。",
-            {hit(up ? 7 : 5), status(Poison, up ? 4 : 3)});
-        add("closed_source_collapse", "闭源崩塌", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "造成 10 点伤害；若目标带有【幻觉】，再造成 10 点伤害。" : "造成 7 点伤害；若目标带有【幻觉】，再造成 7 点伤害。",
-            {hit(up ? 10 : 7, 1, 2, DamagePattern::RepeatIfPoisoned)});
+            1, up ? "造成 6 点伤害，施加 4 层【幻觉】。" : "造成 5 点伤害，施加 3 层【幻觉】。",
+            {hit(up ? 6 : 5), status(Poison, up ? 4 : 3)});
+        add("closed_source_collapse", "闭源崩塌", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Uncommon,
+            1, up ? "造成 8 点伤害；若目标带有【幻觉】，再造成 8 点伤害。" : "造成 6 点伤害；若目标带有【幻觉】，再造成 6 点伤害。",
+            {hit(up ? 8 : 6, 1, 2, DamagePattern::RepeatIfPoisoned)});
         add("open_source_prosperity", "开源盛世", CardType::Skill, TargetType::AllEnemies, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "对所有敌人施加 6 层【幻觉】。" : "对所有敌人施加 4 层【幻觉】。",
-            {status(Poison, up ? 6 : 4, AllEnemies)});
-        add("open_source_fission", "开源裂变", CardType::Skill, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Uncommon,
+            1, up ? "对所有敌人施加 5 层【幻觉】。" : "对所有敌人施加 3 层【幻觉】。",
+            {status(Poison, up ? 5 : 3, AllEnemies)});
+        add("open_source_fission", "开源裂变", CardType::Skill, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Rare,
             1, up ? "使目标【幻觉】层数变为 3 倍，量化（消耗）。" : "使目标【幻觉】层数翻倍，量化（消耗）。",
             {operation(MultiplyPoison, up ? 3 : 2)}, true);
         add("continuous_finetuning", "持续微调", CardType::Power, TargetType::Self, CardPool::SmallFatFish, CardRarity::Uncommon,
-            1, up ? "每回合开始时，对所有敌人施加 3 层【幻觉】。" : "每回合开始时，对所有敌人施加 2 层【幻觉】。",
-            {status(PoisonAllEnemiesPerTurn, up ? 3 : 2, Self)});
+            up ? 1 : 2, "每回合开始时，对所有敌人施加 2 层【幻觉】。",
+            {status(PoisonAllEnemiesPerTurn, 2, Self)});
         add("weight_leak", "权重泄露", CardType::Skill, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Rare,
-            2, up ? "施加 9 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害。" : "施加 6 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害。",
-            {status(Poison, up ? 9 : 6), status(WeightLeak, 1)});
+            2, up ? "施加 8 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害。" : "施加 5 层【幻觉】；目标阵亡时对所有敌人造成其最大生命值伤害。",
+            {status(Poison, up ? 8 : 5), status(WeightLeak, 1)});
         add("token_strike", "Token 冲击", CardType::Attack, TargetType::SingleEnemy, CardPool::Shared, CardRarity::Starter,
             1, up ? "造成 9 点伤害。" : "造成 6 点伤害。",
             {hit(up ? 9 : 6)});
@@ -160,29 +160,29 @@ CardRegistry CardRegistry::createOfficialRegistry() {
             1, up ? "获得 8 点护盾。" : "获得 5 点护盾。",
             {block(up ? 8 : 5)});
         add("shallow_thinking", "浅层思考", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Starter,
-            0, up ? "获得 5 点护盾，抽 1 张牌。" : "获得 3 点护盾，抽 1 张牌。",
-            {block(up ? 5 : 3), draw(1)});
-        add("hallucination_induction", "幻觉诱导", CardType::Attack, TargetType::SingleEnemy, CardPool::Shared, CardRarity::Common,
-            0, up ? "造成 5 点伤害，施加 2 层虚弱。" : "造成 4 点伤害，施加 1 层虚弱。",
-            {hit(up ? 5 : 4), status(Weak, up ? 2 : 1)});
+            0, up ? "获得 4 点护盾，抽 1 张牌。" : "获得 2 点护盾，抽 1 张牌。",
+            {block(up ? 4 : 2), draw(1)});
+        add("hallucination_induction", "幻觉诱导", CardType::Attack, TargetType::SingleEnemy, CardPool::Shared, CardRarity::Uncommon,
+            0, up ? "造成 4 点伤害，施加 2 层虚弱。" : "造成 3 点伤害，施加 1 层虚弱。",
+            {hit(up ? 4 : 3), status(Weak, up ? 2 : 1)});
         add("elastic_scaling", "弹性扩容", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
-            1, up ? "获得 9 点护盾，抽 1 张牌。" : "获得 6 点护盾，抽 1 张牌。",
-            {block(up ? 9 : 6), draw(1)});
+            1, up ? "获得 8 点护盾，抽 1 张牌。" : "获得 5 点护盾，抽 1 张牌。",
+            {block(up ? 8 : 5), draw(1)});
         add("quantized_compression", "量化压缩", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
-            1, up ? "获得 10 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。" : "获得 7 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。",
-            {block(up ? 10 : 7), operation(ExhaustHand)});
+            1, up ? "获得 7 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。" : "获得 5 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。",
+            {block(up ? 7 : 5), operation(ExhaustHand)});
         add("hot_patch", "热补丁", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
-            1, up ? "获得 5 点护盾，使全部手牌升级（持续至本场战斗结束）。" : "获得 5 点护盾，选 1 张手牌升级（持续至本场战斗结束）。",
-            {block(5), operation(UpgradeHand, up)});
+            1, up ? "获得 4 点护盾，使全部手牌升级（持续至本场战斗结束）。" : "获得 4 点护盾，选 1 张手牌升级（持续至本场战斗结束）。",
+            {block(4), operation(UpgradeHand, up)});
         add("concurrency_flood", "并发洪流", CardType::Attack, TargetType::AllEnemies, CardPool::Shared, CardRarity::Uncommon,
-            0, up ? "消耗全部能量，对所有敌人造成 8×X 点伤害。" : "消耗全部能量，对所有敌人造成 5×X 点伤害。",
-            {hit(up ? 8 : 5, 1, 1, DamagePattern::EnergyRounds, AllEnemies)}, false, true);
+            0, up ? "消耗全部能量，对所有敌人造成 7×X 点伤害。" : "消耗全部能量，对所有敌人造成 5×X 点伤害。",
+            {hit(up ? 7 : 5, 1, 1, DamagePattern::EnergyRounds, AllEnemies)}, false, true);
         add("kv_cache_reuse", "KV 缓存复用", CardType::Power, TargetType::Self, CardPool::Shared, CardRarity::Uncommon,
-            1, up ? "每当你量化 1 张牌时，获得 6 点护盾。" : "每当你量化 1 张牌时，获得 4 点护盾。",
-            {status(BlockOnExhaust, up ? 6 : 4, Self)});
+            0, up ? "每当你量化 1 张牌时，获得 5 点护盾。" : "每当你量化 1 张牌时，获得 3 点护盾。",
+            {status(BlockOnExhaust, up ? 5 : 3, Self)});
         add("api_limit_break", "API 破限", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Rare,
-            0, up ? "获得 2 点能量，抽 2 张牌，量化（消耗）。" : "获得 1 点能量，抽 2 张牌，量化（消耗）。",
-            {energy(up ? 2 : 1), draw(2)}, true);
+            0, up ? "获得 1 点能量，抽 2 张牌，量化（消耗）。" : "获得 1 点能量，抽 1 张牌，量化（消耗）。",
+            {energy(1), draw(up ? 2 : 1)}, true);
     }
     return registry;
 }

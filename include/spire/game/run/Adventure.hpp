@@ -62,6 +62,8 @@ enum class EncounterKind {
     BanEnforcerSolo,
     RetryPoolDuo,
     BossDario,
+    BanGuardDuo,
+    DestroyerOperatorDuo,
 };
 
 enum class MerchantPreset {
@@ -90,6 +92,8 @@ enum class OfferKind {
     RemoveCard,
     UpgradeCard,
 };
+
+enum class RewardTier { FirstBattle, NormalBattle, EliteBattle };
 
 enum class RunPhase {
     ChoosingNode,
@@ -150,8 +154,8 @@ enum class RunPhase {
 struct MapNode {
     int id = 0;
     int row = 0;   // 0-based layer (layer - 1)
-    int layer = 1; // 1..9
-    int col = 0;   // -2..+2 matching V7 S array
+    int layer = 1; // 1..11
+    int col = 0;   // -2..+2
     std::string title;
     std::string subtitle;
     std::string enemiesSummary;
@@ -204,7 +208,8 @@ struct AdventureConfig {
 [[nodiscard]] constexpr int characterCampfireHeal(CharacterId id) { return id == CharacterId::BigFatFish ? 24 : 21; }
 [[nodiscard]] std::vector<std::string> starterDeck(CharacterId id);
 [[nodiscard]] const std::vector<std::string>& rewardPool(CharacterId id);
-[[nodiscard]] std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry, std::mt19937_64& rng);
+[[nodiscard]] std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry,
+                                                   std::mt19937_64& rng, RewardTier tier = RewardTier::NormalBattle);
 [[nodiscard]] std::string formatDeckSummary(const CardRegistry& registry,
                                             const std::vector<std::string>& deckIds,
                                             std::size_t entriesPerLine = 0);
@@ -218,6 +223,7 @@ public:
     static constexpr int kMaxNewRelics = 3;
     static constexpr int kNormalCombatGold = 20;
     static constexpr int kEliteCombatGold = 35;
+    static constexpr int kRelicCompensation = 40;
 
     explicit AdventureRun(AdventureConfig config);
     AdventureRun(const AdventureRun&) = delete;
@@ -252,6 +258,7 @@ public:
     [[nodiscard]] int gold() const { return gold_; }
     [[nodiscard]] int paidRelicsPurchased() const { return paidRelicsPurchased_; }
     [[nodiscard]] int newRelicsAcquired() const { return newRelicsAcquired_; }
+    [[nodiscard]] int cardRemovedCount() const { return cardRemovedCount_; }
     [[nodiscard]] int lastRewardGold() const { return lastRewardGold_; }
     [[nodiscard]] const std::optional<std::string>& lastRewardRelicId() const { return lastRewardRelicId_; }
     [[nodiscard]] const std::optional<StationState>& activeStation() const { return activeStation_; }
@@ -289,7 +296,6 @@ private:
     void assignMerchants();
     void openStation(const MapNode& node);
     void populateStationOffers(StationState& station, const MapNode& node);
-    void rollRewardChoices();
 
     AdventureConfig config_;
     CardRegistry registry_;
@@ -306,6 +312,7 @@ private:
     int gold_ = 0;
     int paidRelicsPurchased_ = 0;
     int newRelicsAcquired_ = 0;
+    int cardRemovedCount_ = 0;
     int lastRewardGold_ = 0;
     std::optional<std::string> lastRewardRelicId_;
     int battleIndex_ = 0;

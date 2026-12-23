@@ -1436,7 +1436,9 @@ void testAdventureRunBranchingRewardAndVictory() {
 
     AdventureConfig cfg;
     cfg.seed = 2026ULL;
+    cfg.customStarterDeckIds = std::vector<std::string>(10, "moe_sparse_activation+");
     AdventureRun run(cfg);
+    TEST_CHECK(run.nodes().size() == 21);
 
     TEST_CHECK(run.phase() == RunPhase::ChoosingNode);
     TEST_CHECK(run.hp() == 80 && run.masterDeck().size() == 10);
@@ -1445,7 +1447,7 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(!run.canEnterNode(1) && !run.canEnterNode(2) && !run.canEnterNode(3));
     TEST_CHECK(run.enterNode(1) == nullptr);
 
-    // Node 0: Outskirts Patrol
+    // 首层合规审查哨兵
     BattleEngine* b0 = run.enterNode(0);
     TEST_CHECK(b0 != nullptr && run.activeBattle() == b0);
     TEST_CHECK(run.phase() == RunPhase::InBattle);
@@ -1475,9 +1477,12 @@ void testAdventureRunBranchingRewardAndVictory() {
     }
 
     // Two unblocked hits leave room for the full heal even if the rest is flawless.
+    TEST_CHECK(b0->enemies().front().intent.primaryValue == 10);
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
+    TEST_CHECK(b0->enemies().front().intent.primaryValue == 9);
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
-    TEST_CHECK(b0->players().front().hp == 68);
+    TEST_CHECK(b0->players().front().hp == 61);
+    TEST_CHECK(b0->enemies().front().maxHp == 42 && b0->enemies().front().intent.primaryValue == 12);
     autoWinBattle(*b0);
     const int hpAfterNode0 = b0->players().front().hp;
     int damageTaken = 0;
@@ -1485,10 +1490,10 @@ void testAdventureRunBranchingRewardAndVictory() {
         if (e.type == BattleEventType::DamageDealt && e.targetId == b0->players().front().id)
             damageTaken += e.tertiaryValue;
     }
-    TEST_CHECK(hpAfterNode0 == 80 - damageTaken + 6);
+    TEST_CHECK(hpAfterNode0 == 80 - damageTaken + 4);
     TEST_CHECK(countEventType(b0->eventLog(), BattleEventType::RelicTriggered) == 1);
     const auto& heal = b0->eventLog()[eventIndex(b0->eventLog(), BattleEventType::RelicTriggered)];
-    TEST_CHECK(heal.detail == "自动备份" && heal.value == 6 && heal.secondaryValue == hpAfterNode0);
+    TEST_CHECK(heal.detail == "自动备份" && heal.value == 4 && heal.secondaryValue == hpAfterNode0);
     TEST_CHECK(hpAfterNode0 < 80 && hpAfterNode0 > 0);
 
     TEST_CHECK(run.finishActiveBattle());
@@ -1514,10 +1519,10 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(branchNodes.size() == 2 && branchNodes[0] == 1 && branchNodes[1] == 2);
     TEST_CHECK(!run.canEnterNode(0) && !run.canEnterNode(3));
 
-    // Choose left branch Node 1 (Cache Hermit Crab: 38 HP, 1 enemy)
+    // Choose left branch Node 1 (Cache Hermit Crab: 44 HP, 1 enemy)
     BattleEngine* b1 = run.enterNode(1);
     TEST_CHECK(b1 != nullptr);
-    TEST_CHECK(b1->enemies().size() == 1 && b1->enemies()[0].maxHp == 38);
+    TEST_CHECK(b1->enemies().size() == 1 && b1->enemies()[0].maxHp == 44);
     TEST_CHECK(b1->players().front().hp == hpAfterNode0);
     // Verify the 11-card deck (including pickedCard) was loaded into Battle 2!
     const auto& d1 = b1->players().front().deck;
@@ -1544,16 +1549,36 @@ void testAdventureRunBranchingRewardAndVictory() {
     const auto layer3Nodes = run.availableNextNodes();
     TEST_CHECK(layer3Nodes.size() == 1 && layer3Nodes[0] == 3);
 
+    for (int node : {3, 6, 8, 10, 12, 13, 15, 18, 20}) {
+        TEST_CHECK(run.enterNodeStationOrBattle(node));
+        if (run.activeStation()) {
+            if (node == 12) {
+                const auto gifts = run.activeStation()->freeRelicChoices;
+                TEST_CHECK(gifts.size() == 2 && run.claimFreeRelic(gifts.front()).ok);
+            } else if (run.canRestAtCampfire()) {
+                TEST_CHECK(run.restAtCampfire().ok);
+            }
+            TEST_CHECK(run.leaveStation().ok);
+        } else {
+            TEST_CHECK(run.activeBattle() && run.isActiveNodeBoss() == (node == 20));
+            autoWinBattle(*run.activeBattle());
+            TEST_CHECK(run.finishActiveBattle());
+            if (node != 20) TEST_CHECK(run.skipReward());
+        }
+    }
+    TEST_CHECK(run.phase() == RunPhase::Victory && run.completedNodeCount() == 11);
+    TEST_CHECK(run.battlesWon() == 8 && run.visitedPath().back() == 20 && run.availableNextNodes().empty());
+
     // Also verify the right branch path 0 -> 2 -> 4 advances cleanly on the official Act 1 map.
     AdventureConfig lowerCfg = cfg;
     lowerCfg.seed = 2027ULL;
     AdventureRun lowerRun(lowerCfg);
     BattleEngine* lb0 = lowerRun.enterNode(0);
-    TEST_CHECK(lb0 != nullptr && lb0->enemies()[0].maxHp == 28);
+    TEST_CHECK(lb0 != nullptr && lb0->enemies()[0].maxHp == 42);
     autoWinBattle(*lb0);
     TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
     BattleEngine* lb2 = lowerRun.enterNode(2);
-    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1 && lb2->enemies()[0].maxHp == 30);
+    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1 && lb2->enemies()[0].maxHp == 41);
     autoWinBattle(*lb2);
     TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
     const auto rightLayer3 = lowerRun.availableNextNodes();
@@ -1575,7 +1600,7 @@ void testAdventureRunDefeatAndInvalidTransitions() {
     TEST_CHECK(b0->players().front().hp == 5);
     // Cannot finish battle while still in progress
     TEST_CHECK(!run.finishActiveBattle());
-    // End turn without blocking -> Cultist deals 6 dmg -> Defeat!
+    // End turn without blocking -> sentinel deals 10 dmg -> Defeat!
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
     TEST_CHECK(b0->phase() == BattlePhase::Defeat);
 
@@ -1840,7 +1865,7 @@ void testOfficialCatalogAndCharacters() {
         {"moe_sparse_activation", "MoE 稀疏激活", Common, BigFatFish, Attack, 1, 1},
         {"zero_cost_distillation", "零元蒸馏", Common, BigFatFish, Attack, 0, 0},
         {"compute_recoil", "算力反冲", Common, BigFatFish, Attack, 1, 0},
-        {"deep_thinking", "深度思考", Uncommon, BigFatFish, Power, 1, 1},
+        {"deep_thinking", "深度思考", Rare, BigFatFish, Power, 2, 2},
         {"reasoning_burst", "思维链爆发", Uncommon, BigFatFish, Attack, 2, 2},
         {"reverse_proxy", "反向代理", Uncommon, BigFatFish, Skill, 2, 2},
         {"machine_redundancy", "多机冗余", Uncommon, BigFatFish, Skill, 2, 1},
@@ -1849,20 +1874,20 @@ void testOfficialCatalogAndCharacters() {
         {"attention_retrieval", "注意力检索", Common, SmallFatFish, Attack, 1, 1},
         {"context_rollback", "上下文回溯", Common, SmallFatFish, Attack, 1, 1},
         {"data_poisoning", "数据投毒", Common, SmallFatFish, Attack, 1, 1},
-        {"closed_source_collapse", "闭源崩塌", Common, SmallFatFish, Attack, 1, 1},
+        {"closed_source_collapse", "闭源崩塌", Uncommon, SmallFatFish, Attack, 1, 1},
         {"open_source_prosperity", "开源盛世", Common, SmallFatFish, Skill, 1, 1},
-        {"open_source_fission", "开源裂变", Uncommon, SmallFatFish, Skill, 1, 1},
-        {"continuous_finetuning", "持续微调", Uncommon, SmallFatFish, Power, 1, 1},
+        {"open_source_fission", "开源裂变", Rare, SmallFatFish, Skill, 1, 1},
+        {"continuous_finetuning", "持续微调", Uncommon, SmallFatFish, Power, 2, 1},
         {"weight_leak", "权重泄露", Rare, SmallFatFish, Skill, 2, 2},
         {"token_strike", "Token 冲击", Starter, Shared, Attack, 1, 1},
         {"firewall", "防火墙", Starter, Shared, Skill, 1, 1},
         {"shallow_thinking", "浅层思考", Starter, Shared, Skill, 0, 0},
-        {"hallucination_induction", "幻觉诱导", Common, Shared, Attack, 0, 0},
+        {"hallucination_induction", "幻觉诱导", Uncommon, Shared, Attack, 0, 0},
         {"elastic_scaling", "弹性扩容", Common, Shared, Skill, 1, 1},
         {"quantized_compression", "量化压缩", Common, Shared, Skill, 1, 1},
         {"hot_patch", "热补丁", Common, Shared, Skill, 1, 1},
         {"concurrency_flood", "并发洪流", Uncommon, Shared, Attack, -1, -1},
-        {"kv_cache_reuse", "KV 缓存复用", Uncommon, Shared, Power, 1, 1},
+        {"kv_cache_reuse", "KV 缓存复用", Uncommon, Shared, Power, 0, 0},
         {"api_limit_break", "API 破限", Rare, Shared, Skill, 0, 0},
     };
     Fight sample({"firewall"});
@@ -1903,18 +1928,21 @@ void testOfficialCatalogAndCharacters() {
             TEST_CHECK(unique.contains(e.id) == eligible);
         }
         TEST_CHECK(unique.contains("data_poisoning") == !big);
+        std::array<int, 3> counts{};
+        for (const auto& key : pool) ++counts[static_cast<std::size_t>(registry.find(key)->rarity) - 1];
+        TEST_CHECK(counts == (big ? std::array{6, 6, 4} : std::array{7, 5, 3}));
         std::mt19937_64 rng(2718);
         std::array<int, 3> first{};
         std::set<std::string> seen;
         for (int i = 0; i < 3000; ++i) {
-            auto reward = drawRewards(id, registry, rng);
+            auto reward = drawRewards(id, registry, rng, RewardTier::EliteBattle);
             std::set<std::string> choices(reward.begin(), reward.end());
             TEST_CHECK(choices.size() == 3 && reward.size() == 3);
             for (const auto& key : choices) { TEST_CHECK(unique.contains(key)); seen.insert(key); }
             ++first[static_cast<std::size_t>(registry.find(reward.front())->rarity) - 1];
         }
         TEST_CHECK(seen == unique);
-        TEST_CHECK(first[0] > 1650 && first[0] < 1950 && first[1] > 750 && first[1] < 1050 && first[2] > 220 && first[2] < 380);
+        TEST_CHECK(first[0] > 1500 && first[0] < 1800 && first[1] > 900 && first[1] < 1200 && first[2] > 220 && first[2] < 380);
     }
 }
 
@@ -1930,17 +1958,17 @@ void testDirectOfficialEffects() {
         };
         attack.foe().hp = attack.foe().maxHp = 300;
         checkHit("token_strike", up ? 9 : 6);
-        checkHit("data_poisoning", up ? 7 : 5);
+        checkHit("data_poisoning", up ? 6 : 5);
         TEST_CHECK(attack.foe().statusStacks(StatusType::Poison) == (up ? 4 : 3));
-        checkHit("hallucination_induction", up ? 5 : 4);
+        checkHit("hallucination_induction", up ? 4 : 3);
         TEST_CHECK(attack.foe().statusStacks(StatusType::Weak) == (up ? 2 : 1));
-        checkHit("physical_disconnect", up ? 45 : 36);
-        TEST_CHECK(attack.foe().statusStacks(StatusType::Weak) == (up ? 5 : 3));
+        checkHit("physical_disconnect", up ? 39 : 30);
+        TEST_CHECK(attack.foe().statusStacks(StatusType::Weak) == (up ? 4 : 2));
         TEST_CHECK(attack.hero().deck.exhaustPile().size() == 1);
         checkHit("prompt_jailbreak", up ? 10 : 8);
         TEST_CHECK(attack.foe().statusStacks(StatusType::Vulnerable) == (up ? 3 : 2));
-        TEST_CHECK(attack.preview(id("moe_sparse_activation")).find("每次造成 6(基础4)") != std::string::npos);
-        checkHit("moe_sparse_activation", (up ? 3 : 2) * 6);
+        TEST_CHECK(attack.preview(id("moe_sparse_activation")).find(up ? "每次造成 6(基础4)" : "每次造成 7(基础5)") != std::string::npos);
+        checkHit("moe_sparse_activation", up ? 18 : 14);
 
         Fight skills({id("firewall"), id("on_premise"), id("shallow_thinking"), id("elastic_scaling"),
                       id("api_limit_break"), id("open_source_prosperity"), id("attention_retrieval")}, {100, 100});
@@ -1953,19 +1981,21 @@ void testDirectOfficialEffects() {
             TEST_CHECK(countEventType(result.events, BattleEventType::CardDrawn) == n);
         };
         testDraw("attention_retrieval", 1);
-        TEST_CHECK(skills.foe().hp == (up ? 90 : 92));
+        TEST_CHECK(skills.foe().hp == (up ? 91 : 93));
         testDraw("shallow_thinking", 1);
+        TEST_CHECK(skills.hero().block == (up ? 12 : 7));
         testDraw("elastic_scaling", 1);
+        TEST_CHECK(skills.hero().block == (up ? 20 : 12));
         const int before = skills.hero().energy;
-        testDraw("api_limit_break", 2);
-        TEST_CHECK(skills.hero().energy == before + (up ? 2 : 1));
+        testDraw("api_limit_break", up ? 2 : 1);
+        TEST_CHECK(skills.hero().energy == before + 1);
         TEST_CHECK(skills.hero().deck.exhaustPile().size() == 1);
         skills.play(id("open_source_prosperity"));
-        for (const auto& foe : skills.engine.enemies()) TEST_CHECK(foe.statusStacks(StatusType::Poison) == (up ? 6 : 4));
+        for (const auto& foe : skills.engine.enemies()) TEST_CHECK(foe.statusStacks(StatusType::Poison) == (up ? 5 : 3));
         skills.play(id("on_premise"));
         TEST_CHECK(skills.hero().deck.exhaustPile().size() == 1);
         skills.end();
-        TEST_CHECK(skills.hero().block == (up ? 22 : 14));
+        TEST_CHECK(skills.hero().block == (up ? 20 : 12));
     }
 }
 
@@ -1987,7 +2017,8 @@ void testShieldDamageAndStrengthMultipliers() {
         f.play(recoil);
         TEST_CHECK(f.foe().hp == 182 && f.hero().energy == (up ? 2 : 0));
         f.hero().energy = 2;
-        const int dmg = up ? 30 : 21; // floor((base + 3 * multiplier) * .75) then Vulnerable
+        const int weakened = ((up ? 14 : 12) + 3 * (up ? 4 : 3)) * 3 / 4;
+        const int dmg = weakened * 3 / 2;
         TEST_CHECK(f.preview(burst).find(std::to_string(dmg) + "(基础") != std::string::npos);
         f.play(burst);
         TEST_CHECK(f.foe().hp == 182 - dmg);
@@ -2004,7 +2035,7 @@ void testPoisonConditionAndMultiplication() {
     for (bool up : {false, true}) {
         const std::string collapse = up ? "closed_source_collapse+" : "closed_source_collapse";
         const std::string fission = up ? "open_source_fission+" : "open_source_fission";
-        const int base = up ? 10 : 7;
+        const int base = up ? 8 : 6;
         Fight f({collapse, collapse, fission});
         TEST_CHECK(f.preview(collapse).find("当前 1 段") != std::string::npos);
         f.play(collapse);
@@ -2034,7 +2065,7 @@ void testEnergyRoundsAndCopies() {
             f.hero().addStatus(StatusType::Strength, 2);
             f.hero().addStatus(StatusType::Weak, 1);
             f.foe(1).addStatus(StatusType::Vulnerable, 1);
-            int hit = up ? 7 : 5;
+            const int hit = ((up ? 7 : 5) + 2) * 3 / 4;
             const int vuln = hit * 3 / 2;
             const auto preview = f.preview(flood);
             TEST_CHECK(preview.find(std::to_string(hit) + "~" + std::to_string(vuln)) != std::string::npos);
@@ -2050,7 +2081,7 @@ void testEnergyRoundsAndCopies() {
             TEST_CHECK(discard.size() == 3 && discard.back().uid == original);
             TEST_CHECK(discard[1].uid != original && discard[1].ownerId == f.owner && discard[1].def == discard.back().def);
             TEST_CHECK(discard[1].def->upgraded == up && discard[1].def->id == copy);
-            TEST_CHECK(f.foe().hp == 100 - x * hit - ((up ? 7 : 5) + 2) * 3 / 4);
+            TEST_CHECK(f.foe().hp == 100 - x * hit - ((up ? 6 : 4) + 2) * 3 / 4);
         }
     }
     Fight lethalCopy({"zero_cost_distillation+"}, {1});
@@ -2067,12 +2098,14 @@ void testTurnPowersAndProxy() {
     for (bool up : {false, true}) {
         const std::string suffix = up ? "+" : "";
         Fight f({"deep_thinking" + suffix, "continuous_finetuning" + suffix}, {50, 50});
+        f.hero().energy = 4;
         const auto deep = f.play("deep_thinking" + suffix);
         TEST_CHECK(countEventType(deep.events, BattleEventType::PowerRemoved) == 1);
         TEST_CHECK(f.hero().statusStacks(StatusType::Strength) == (up ? 1 : 0));
         TEST_CHECK(f.hero().statusStacks(StatusType::StrengthPerTurn) == 1);
         f.play("continuous_finetuning" + suffix);
-        const int poison = up ? 3 : 2;
+        TEST_CHECK(f.hero().energy == (up ? 1 : 0));
+        const int poison = 2;
         TEST_CHECK(f.hero().statusStacks(StatusType::PoisonAllEnemiesPerTurn) == poison);
         TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 0);
         TEST_CHECK(f.hero().deck.discardPile().empty() && f.hero().deck.exhaustPile().empty());
@@ -2089,10 +2122,10 @@ void testTurnPowersAndProxy() {
         proxy.foe().addStatus(StatusType::RetainBlock, 1);
         proxy.foe().block = 2;
         proxy.play("reverse_proxy" + suffix);
-        TEST_CHECK(proxy.hero().block == (up ? 16 : 12));
+        TEST_CHECK(proxy.hero().block == (up ? 15 : 12));
         const auto ended = proxy.end();
         TEST_CHECK(countEventType(ended.events, BattleEventType::DamageDealt) == 2);
-        TEST_CHECK(proxy.hero().hp == 80 && proxy.foe().block == 0 && proxy.foe().hp == 52 - (up ? 6 : 4));
+        TEST_CHECK(proxy.hero().hp == 80 && proxy.foe().block == 0 && proxy.foe().hp == 52 - (up ? 5 : 3));
         TEST_CHECK(proxy.hero().statusStacks(StatusType::ThornsThisTurn) == 0);
         TEST_CHECK(countEventType(proxy.end().events, BattleEventType::DamageDealt) == 1);
         TEST_CHECK(proxy.hero().hp == 77);
@@ -2108,7 +2141,7 @@ void testWeightLeakDeathChains() {
         f.foe().addStatus(StatusType::Strength, 100);
         f.foe(2).block = 1;
         f.play(poisonKill ? "weight_leak+" : "weight_leak");
-        TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == (poisonKill ? 9 : 6));
+        TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == (poisonKill ? 8 : 5));
         TEST_CHECK(f.foe().statusStacks(StatusType::WeightLeak) == 1);
         const auto result = poisonKill ? f.end() : f.play("token_strike");
         TEST_CHECK(result.events.back().type == BattleEventType::BattleEnded && f.engine.phase() == BattlePhase::Victory);
@@ -2139,7 +2172,7 @@ void testExhaustVersusPowerRemoval() {
         Fight f({up ? "kv_cache_reuse+" : "kv_cache_reuse", "on_premise+", "api_limit_break", "physical_disconnect"}, {1});
         f.hero().energy = 10;
         f.play(up ? "kv_cache_reuse+" : "kv_cache_reuse");
-        const int shield = up ? 6 : 4;
+        const int shield = up ? 5 : 3;
         TEST_CHECK(f.hero().statusStacks(StatusType::BlockOnExhaust) == shield);
         auto power = f.play("on_premise+");
         TEST_CHECK(f.hero().block == 0 && f.hero().deck.exhaustPile().empty() && f.hero().deck.discardPile().empty());
@@ -2173,7 +2206,7 @@ void testCompressionAndPendingValidation() {
         const auto& pending = f.engine.pendingSelection();
         TEST_CHECK(pending && pending->kind == SelectionKind::ExhaustHand && pending->sourcePile == PileType::Hand);
         TEST_CHECK(pending->candidates == std::vector<CardInstanceId>{81});
-        TEST_CHECK(f.hero().block == 10 && deck.discardPile().empty() && countEventType(before.events, BattleEventType::CardMoved) == 0);
+        TEST_CHECK(f.hero().block == 7 && deck.discardPile().empty() && countEventType(before.events, BattleEventType::CardMoved) == 0);
         const auto logSize = f.engine.eventLog().size();
         const auto energy = f.hero().energy;
         TEST_CHECK(f.engine.submitPlayCard({f.owner, 81, {}}).error == CommandError::PendingSelectionRequired);
@@ -2187,13 +2220,13 @@ void testCompressionAndPendingValidation() {
         TEST_CHECK(deck.hand().size() == (draws ? 1u : 0u));
         if (draws) TEST_CHECK(deck.hand().front().uid == 82);
         TEST_CHECK(countEventType(selected.events, BattleEventType::CardMoved) == 2);
-        TEST_CHECK(deck.exhaustPile().size() == 1 && deck.exhaustPile().front().uid == 81 && f.hero().block == 14);
+        TEST_CHECK(deck.exhaustPile().size() == 1 && deck.exhaustPile().front().uid == 81 && f.hero().block == 10);
         TEST_CHECK(deck.discardPile().size() == 1 && deck.discardPile().front().uid == played);
         TEST_CHECK(f.engine.submitCardSelection({f.owner, 81}).error == CommandError::NoPendingSelection);
     }
     Fight empty({"quantized_compression"});
     empty.play("quantized_compression");
-    TEST_CHECK(!empty.engine.pendingSelection() && empty.hero().block == 7 && empty.hero().deck.discardPile().size() == 1);
+    TEST_CHECK(!empty.engine.pendingSelection() && empty.hero().block == 5 && empty.hero().deck.discardPile().size() == 1);
 }
 
 void testHotPatchTemporaryUpgrades() {
@@ -2201,7 +2234,7 @@ void testHotPatchTemporaryUpgrades() {
         Fight f({all ? "hot_patch+" : "hot_patch", "firewall", "compute_recoil", "firewall+"});
         const auto recoil = f.uid("compute_recoil"), wall = f.uid("firewall");
         f.play(all ? "hot_patch+" : "hot_patch");
-        TEST_CHECK(f.hero().block == 5);
+        TEST_CHECK(f.hero().block == 4);
         if (all) TEST_CHECK(!f.engine.pendingSelection());
         else {
             const auto& pending = f.engine.pendingSelection();
@@ -2212,7 +2245,7 @@ void testHotPatchTemporaryUpgrades() {
         TEST_CHECK(f.hero().deck.findInHand(wall)->def->upgraded == all);
         TEST_CHECK(f.hero().deck.findInHand(recoil)->def->upgraded && f.hero().deck.findInHand(recoil)->effectiveCost() == 0);
         f.play("compute_recoil+");
-        TEST_CHECK(f.hero().energy == 2 && f.foe().hp == 95);
+        TEST_CHECK(f.hero().energy == 2 && f.foe().hp == 96);
         f.end();
         TEST_CHECK(f.hero().deck.findInHand(recoil)->def == f.registry.find("compute_recoil+"));
         TEST_CHECK(f.registry.find("compute_recoil")->cost == 1 && !f.registry.find("compute_recoil")->upgraded);
@@ -2232,7 +2265,7 @@ void testRollbackDrawTopAndLethal() {
         f.play(rollback);
         const auto& selection = f.engine.pendingSelection();
         TEST_CHECK(selection && selection->sourcePile == PileType::Discard && selection->candidates == std::vector<CardInstanceId>{wall});
-        TEST_CHECK(f.foe().hp == 100 - (up ? 12 : 9));
+        TEST_CHECK(f.foe().hp == 100 - (up ? 10 : 7));
         const auto result = f.select(wall);
         TEST_CHECK(result.events.front().type == BattleEventType::CardMoved && result.events.front().fromPile == PileType::Discard && result.events.front().toPile == PileType::Draw);
         TEST_CHECK(f.hero().deck.drawPile().back().uid == wall && f.hero().deck.discardPile().back().uid == played);
@@ -2242,7 +2275,7 @@ void testRollbackDrawTopAndLethal() {
     Fight empty({"context_rollback"});
     empty.play("context_rollback");
     TEST_CHECK(!empty.engine.pendingSelection() && empty.hero().deck.discardPile().size() == 1);
-    Fight lethal({"context_rollback", "firewall"}, {9});
+    Fight lethal({"context_rollback", "firewall"}, {7});
     lethal.play("firewall");
     const auto result = lethal.play("context_rollback");
     TEST_CHECK(!lethal.engine.pendingSelection() && lethal.hero().deck.discardPile().size() == 2);
@@ -2290,13 +2323,13 @@ void testCoopSelectionResumesQueueAndTurn() {
         const auto otherCard = engine.findPlayer(other)->deck.hand().front().uid;
         if (killsOwner) TEST_CHECK(engine.submitEndTurn({other}).ok);
         TEST_CHECK(engine.submitPlayCard({owner, played, {}}).ok && engine.pendingSelection());
-        TEST_CHECK(hero.hp == 1 && hero.block == 7 && engine.enemies()[0].hp == 1 && trace->exhausts == 0);
+        TEST_CHECK(hero.hp == 1 && hero.block == 5 && engine.enemies()[0].hp == 1 && trace->exhausts == 0);
         TEST_CHECK(engine.submitPlayCard({other, otherCard, {}}).error == CommandError::PendingSelectionRequired);
         TEST_CHECK(engine.submitEndTurn({other}).error == CommandError::PendingSelectionRequired);
         TEST_CHECK(engine.submitCardSelection({other, choice}).error == CommandError::InvalidSelection);
         const auto result = engine.submitCardSelection({owner, choice});
         TEST_CHECK(result.ok && !engine.pendingSelection() && trace->exhausts == 1);
-        TEST_CHECK(hero.block == 11 && engine.findPlayer(other)->block == 0);
+        TEST_CHECK(hero.block == 9 && engine.findPlayer(other)->block == 0);
         TEST_CHECK(hero.deck.discardPile().back().uid == played);
         if (killsOwner) {
             TEST_CHECK(!hero.isAlive() && engine.phase() == BattlePhase::PlayerTurn && engine.round() == 2);
@@ -2366,7 +2399,7 @@ void testOfficialRelicCatalog() {
     const Expected expected[] = {
         {"auto_backup", "自动备份", CardPool::BigFatFish, RelicRarity::Starter, TriggerTiming::OnBattleEnd, "战斗结束", false},
         {"bastion_host", "前置堡垒机", CardPool::Shared, RelicRarity::Common, TriggerTiming::OnBattleStart, "战斗开始", false},
-        {"malicious_payload_chip", "恶意载荷芯片", CardPool::Shared, RelicRarity::Uncommon, TriggerTiming::OnStatusApplied, "施加【幻觉】时", false},
+        {"malicious_payload_chip", "恶意载荷芯片", CardPool::SmallFatFish, RelicRarity::Uncommon, TriggerTiming::OnStatusApplied, "施加【幻觉】时", false},
         {"preload_cache", "预加载缓存", CardPool::SmallFatFish, RelicRarity::Starter, TriggerTiming::OnBattleStart, "战斗开始", false},
         {"turbo_fan", "涡轮散热扇", CardPool::Shared, RelicRarity::Uncommon, TriggerTiming::OnCardPlayed, "出牌时", true},
         {"ups_backup_power", "UPS备用电源", CardPool::Shared, RelicRarity::Common, TriggerTiming::OnTurnEnd, "回合结束", false},
@@ -2411,8 +2444,8 @@ void testOpeningRelicOrderAndDrawLimit() {
         const auto& cache = events[cacheFirst ? first : second];
         const auto& host = events[cacheFirst ? second : first];
         TEST_CHECK(cache.detail == "预加载缓存" && cache.value == 2 && cache.sourceId == f.owner);
-        TEST_CHECK(host.detail == "前置堡垒机" && host.value == 7 && host.targetId == f.owner);
-        TEST_CHECK(f.hero().block == 7 && f.hero().deck.hand().size() == 7 && f.hero().bonusDrawNextTurn == 0);
+        TEST_CHECK(host.detail == "前置堡垒机" && host.value == 5 && host.targetId == f.owner);
+        TEST_CHECK(f.hero().block == 5 && f.hero().deck.hand().size() == 7 && f.hero().bonusDrawNextTurn == 0);
         const auto next = f.end();
         TEST_CHECK(f.hero().block == 0 && f.hero().deck.hand().size() == 5);
         TEST_CHECK(countEventType(next.events, BattleEventType::CardDrawn) == 5);
@@ -2429,13 +2462,13 @@ void testOpeningRelicOrderAndDrawLimit() {
 void testBastionHostSynergies() {
     Fight f({"compute_recoil", "machine_redundancy"}, {100}, 0, {"bastion_host"});
     f.play("compute_recoil");
-    TEST_CHECK(f.foe().hp == 93 && f.hero().block == 7);
+    TEST_CHECK(f.foe().hp == 95 && f.hero().block == 5);
     f.play("machine_redundancy");
-    TEST_CHECK(f.hero().block == 14);
+    TEST_CHECK(f.hero().block == 10);
     Fight retained({"on_premise"}, {100}, 0, {"bastion_host"});
     retained.play("on_premise");
     retained.end();
-    TEST_CHECK(retained.hero().block == 7 && retained.engine.round() == 2);
+    TEST_CHECK(retained.hero().block == 5 && retained.engine.round() == 2);
 }
 
 void testTurboFanAttackCounting() {
@@ -2443,6 +2476,7 @@ void testTurboFanAttackCounting() {
              "zero_cost_distillation", "zero_cost_distillation", "zero_cost_distillation",
              "zero_cost_distillation", "zero_cost_distillation"}, {100}, 0, {"turbo_fan"});
     const auto& fan = *f.hero().relics.front();
+    f.hero().energy = 4;
     TEST_CHECK(fan.counter() == 0);
     f.play("moe_sparse_activation+"); // Three hits, one card.
     TEST_CHECK(fan.counter() == 1);
@@ -2480,37 +2514,39 @@ void testTurboFanDeferredAndLethalAttacks() {
         TEST_CHECK(fan.counter() == 2);
         const auto result = f.play(third);
         if (lethal) {
-            TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().block == 7);
+            TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().block == 5);
             TEST_CHECK(countEventType(result.events, BattleEventType::RelicTriggered) == 0);
             TEST_CHECK(countEventType(result.events, BattleEventType::BlockGained) == 0);
             continue;
         }
         if (third == "compute_recoil") {
-            TEST_CHECK(f.foe().hp == 100 - 12 - 7);
+            TEST_CHECK(f.foe().hp == 100 - 12 - 5);
             TEST_CHECK(eventIndex(result.events, BattleEventType::DamageDealt) < eventIndex(result.events, BattleEventType::RelicTriggered));
         } else {
-            TEST_CHECK(f.engine.pendingSelection() && fan.counter() == 2 && f.hero().block == 7);
+            TEST_CHECK(f.engine.pendingSelection() && fan.counter() == 2 && f.hero().block == 5);
             TEST_CHECK(countEventType(result.events, BattleEventType::RelicTriggered) == 0);
+            TEST_CHECK(f.foe().hp == 100 - 12 - 7);
             const auto chosen = f.select(first);
             TEST_CHECK(chosen.events.front().toPile == PileType::Draw);
             TEST_CHECK(eventIndex(chosen.events, BattleEventType::CardMoved) < eventIndex(chosen.events, BattleEventType::RelicTriggered));
         }
-        TEST_CHECK(fan.counter() == 0 && f.hero().block == 11);
+        TEST_CHECK(fan.counter() == 0 && f.hero().block == 9);
     }
 }
 
-// Every eligible application must be followed immediately by exactly one +1,
-// before any other target or the next effect on the same card.
+// 只有第一个目标在基础施毒后立即获得芯片加成。
 void checkChipApplications(const std::vector<BattleEvent>& events, ActorId owner,
                            const std::vector<ActorId>& targets, int base) {
-    TEST_CHECK(countEventType(events, BattleEventType::RelicTriggered) == static_cast<int>(targets.size()));
+    TEST_CHECK(countEventType(events, BattleEventType::RelicTriggered) == 1);
     std::size_t applied = 0;
     for (std::size_t i = 0; i < events.size(); ++i) {
         const auto& original = events[i];
         if (original.type != BattleEventType::StatusApplied || original.status != StatusType::Poison) continue;
-        TEST_CHECK(applied < targets.size() && i + 2 < events.size());
+        TEST_CHECK(applied < targets.size());
         const auto target = targets[applied++];
         TEST_CHECK(original.sourceId == owner && original.targetId == target && original.value == base && original.flag);
+        if (applied > 1) continue;
+        TEST_CHECK(i + 2 < events.size());
         const auto& chip = events[++i];
         TEST_CHECK(chip.type == BattleEventType::RelicTriggered && chip.detail == "恶意载荷芯片");
         TEST_CHECK(chip.sourceId == owner && chip.targetId == target && chip.value == 1);
@@ -2549,40 +2585,36 @@ void testPayloadChipDirectAndMultiply() {
 }
 
 void testPayloadChipGroupAndTurnPowers() {
-    Fight group({"open_source_prosperity"}, {100, 100}, 0, {"malicious_payload_chip"});
-    const auto cast = group.play("open_source_prosperity");
-    checkChipApplications(cast.events, group.owner, {group.foe().id, group.foe(1).id}, 4);
-    for (const auto& enemy : group.engine.enemies()) TEST_CHECK(enemy.statusStacks(StatusType::Poison) == 5);
+    Fight f({"continuous_finetuning+", "open_source_prosperity", "data_poisoning"},
+            {100, 100}, 0, {"malicious_payload_chip"});
+    f.play("continuous_finetuning+");
+    const auto group = f.play("open_source_prosperity");
+    checkChipApplications(group.events, f.owner, {f.foe().id, f.foe(1).id}, 3);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 4 && f.foe(1).statusStacks(StatusType::Poison) == 3);
+    const auto second = f.play("data_poisoning", 1);
+    TEST_CHECK(countEventType(second.events, BattleEventType::RelicTriggered) == 0);
+    TEST_CHECK(f.foe(1).statusStacks(StatusType::Poison) == 6);
 
-    Fight f({"continuous_finetuning", "deep_thinking", "firewall"}, {100, 100}, 0, {"malicious_payload_chip"});
-    f.play("continuous_finetuning");
-    f.play("deep_thinking");
-    f.play("firewall");
-    TEST_CHECK(countEventType(f.engine.eventLog(), BattleEventType::RelicTriggered) == 0);
     const auto turn = f.end();
-    checkChipApplications(turn.events, f.owner, {f.foe().id, f.foe(1).id}, 2);
-    TEST_CHECK(f.hero().block == 0 && f.hero().statusStacks(StatusType::Strength) == 1);
-    const auto clear = eventIndex(turn.events, BattleEventType::BlockCleared);
-    const auto first = eventIndex(turn.events, BattleEventType::RelicTriggered);
-    const auto second = eventIndex(turn.events, BattleEventType::RelicTriggered, first + 1);
-    const auto energy = eventIndex(turn.events, BattleEventType::EnergyChanged);
-    TEST_CHECK(clear < first && second < energy && energy < eventIndex(turn.events, BattleEventType::CardDrawn));
-    for (const auto& enemy : f.engine.enemies()) TEST_CHECK(enemy.statusStacks(StatusType::Poison) == 3);
-    const auto next = f.end();
-    checkChipApplications(next.events, f.owner, {f.foe().id, f.foe(1).id}, 2);
-    for (const auto& enemy : f.engine.enemies()) {
-        TEST_CHECK(enemy.hp == 97 && enemy.statusStacks(StatusType::Poison) == 5); // 3 - 1 + 3
-    }
+    TEST_CHECK(countEventType(turn.events, BattleEventType::RelicTriggered) == 0);
+    TEST_CHECK(std::count_if(turn.events.begin(), turn.events.end(), [](const auto& e) {
+        return e.type == BattleEventType::StatusApplied && e.status == StatusType::Poison && !e.flag && e.value == 2;
+    }) == 2);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 5 && f.foe(1).statusStacks(StatusType::Poison) == 7);
+    checkChipApplications(f.play("data_poisoning", 1).events, f.owner, {f.foe(1).id}, 3);
+    TEST_CHECK(f.foe(1).statusStacks(StatusType::Poison) == 11);
+    TEST_CHECK(countEventType(f.play("open_source_prosperity").events, BattleEventType::RelicTriggered) == 0);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 8 && f.foe(1).statusStacks(StatusType::Poison) == 14);
 }
 
 void testPayloadChipWeightLeakVictory() {
-    Fight f({"weight_leak"}, {7, 7}, 20, {"malicious_payload_chip", "auto_backup"});
+    Fight f({"weight_leak"}, {6, 6}, 20, {"malicious_payload_chip", "auto_backup"});
     f.hero().hp = 50;
     const auto cast = f.play("weight_leak");
-    checkChipApplications(cast.events, f.owner, {f.foe().id}, 6);
-    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 7 && f.foe().statusStacks(StatusType::WeightLeak) == 1);
+    checkChipApplications(cast.events, f.owner, {f.foe().id}, 5);
+    TEST_CHECK(f.foe().statusStacks(StatusType::Poison) == 6 && f.foe().statusStacks(StatusType::WeightLeak) == 1);
     const auto turn = f.end();
-    TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().hp == 56);
+    TEST_CHECK(f.engine.phase() == BattlePhase::Victory && f.hero().hp == 54);
     TEST_CHECK(countEventType(turn.events, BattleEventType::EnemyActed) == 0);
     TEST_CHECK(countEventType(turn.events, BattleEventType::ActorDied) == 2);
     const auto death = eventIndex(turn.events, BattleEventType::ActorDied);
@@ -2630,7 +2662,7 @@ void testUpsBackupPowerZeroBlockAndEquipOrder() {
         int amount_;
     };
 
-    // 1) Zero block at OnTurnEnd -> gains 6 block strictly before discarding hand, blocking enemy's 6 damage.
+    // 1) Zero block at OnTurnEnd -> gains 3 block before discarding hand.
     {
         Fight f({"token_strike", "firewall"}, {100}, 6, {"ups_backup_power"});
         const int hpBefore = f.hero().hp;
@@ -2638,9 +2670,9 @@ void testUpsBackupPowerZeroBlockAndEquipOrder() {
         const auto relicIdx = eventIndex(end.events, BattleEventType::RelicTriggered);
         const auto gainIdx = eventIndex(end.events, BattleEventType::BlockGained);
         const auto discardIdx = eventIndex(end.events, BattleEventType::CardMoved);
-        TEST_CHECK(end.events[relicIdx].detail == "UPS备用电源" && end.events[relicIdx].value == 6);
+        TEST_CHECK(end.events[relicIdx].detail == "UPS备用电源" && end.events[relicIdx].value == 3);
         TEST_CHECK(relicIdx < gainIdx && gainIdx < discardIdx);
-        TEST_CHECK(f.hero().hp == hpBefore);
+        TEST_CHECK(f.hero().hp == hpBefore - 3);
     }
 
     // 2) Existing block from Firewall or TurboFan -> UPS must NOT trigger.
@@ -2682,9 +2714,9 @@ void testUpsBackupPowerZeroBlockAndEquipOrder() {
         const auto end = engine.submitEndTurn({p1});
         TEST_CHECK(end.ok);
         if (upsFirst) {
-            // UPS sees 0 -> +6, then TurnEndBlockRelic adds +3 -> total 9 blocks all 9 damage.
+            // UPS sees 0 -> +3, then TurnEndBlockRelic adds +3, leaving 3 damage.
             TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 1);
-            TEST_CHECK(engine.findPlayer(p1)->hp == 80);
+            TEST_CHECK(engine.findPlayer(p1)->hp == 77);
         } else {
             // TurnEndBlockRelic runs first (+3) -> UPS sees block=3 != 0 -> skips -> 9 dmg takes 6 HP.
             TEST_CHECK(countEventType(end.events, BattleEventType::RelicTriggered) == 0);
@@ -2695,8 +2727,8 @@ void testUpsBackupPowerZeroBlockAndEquipOrder() {
 
 void testAutoBackupAndAdventureRelicPersistence() {
     // 1) Victory heal capped at maxHp, and full-HP victory does not exceed maxHp.
-    for (const auto [startHp, expectedHp, expectedHeal] : std::array<std::tuple<int, int, int>, 3>{{
-             {70, 76, 6}, {77, 80, 3}, {80, 80, 0}}}) {
+    for (const auto& [startHp, expectedHp, expectedHeal] : std::array<std::tuple<int, int, int>, 3>{{
+             {70, 74, 4}, {77, 80, 3}, {80, 80, 0}}}) {
         Fight f({"token_strike"}, {6}, 0, {"auto_backup"});
         f.hero().hp = startHp;
         const auto win = f.play("token_strike");
@@ -2738,7 +2770,7 @@ void testAutoBackupAndAdventureRelicPersistence() {
         TEST_CHECK(!engine.findPlayer(p1)->isAlive() && engine.findPlayer(p2)->isAlive());
         const auto win = engine.submitPlayCard({p2, engine.findPlayer(p2)->deck.hand().front().uid, foe});
         TEST_CHECK(win.ok && engine.phase() == BattlePhase::Victory);
-        TEST_CHECK(engine.findPlayer(p1)->hp == 0 && engine.findPlayer(p2)->hp == 56);
+        TEST_CHECK(engine.findPlayer(p1)->hp == 0 && engine.findPlayer(p2)->hp == 54);
         TEST_CHECK(countEventType(win.events, BattleEventType::RelicTriggered) == 1);
     }
 
@@ -2752,7 +2784,7 @@ void testAutoBackupAndAdventureRelicPersistence() {
         TEST_CHECK(run.relicIds() == std::vector<std::string>{"auto_backup"});
         TEST_CHECK(run.hasRelic("auto_backup") && !run.hasRelic("bastion_host"));
         TEST_CHECK(!run.addRelic("auto_backup") && !run.addRelic("nonexistent"));
-        TEST_CHECK(run.availableRewardRelics() == relicRewardPool());
+        TEST_CHECK(run.availableRewardRelics() == (std::vector<std::string>{"bastion_host", "turbo_fan", "ups_backup_power"}));
 
         AdventureRun mirror(cfg);
         const auto rolled = run.rollRelicRewards(2);
@@ -2760,21 +2792,21 @@ void testAutoBackupAndAdventureRelicPersistence() {
         TEST_CHECK(rolled.size() == 2 && rolled[0] != rolled[1] && rolled == rolledMirror);
         TEST_CHECK(run.addRelic("bastion_host") && run.addRelic("preload_cache"));
         TEST_CHECK(run.relicIds() == (std::vector<std::string>{"auto_backup", "bastion_host", "preload_cache"}));
-        TEST_CHECK(run.availableRewardRelics().size() == 3);
+        TEST_CHECK(run.availableRewardRelics().size() == 2);
 
         BattleEngine* b0 = run.enterNode(0);
         TEST_CHECK(b0 != nullptr);
         const auto& hero0 = b0->players().front();
         TEST_CHECK(hero0.relics.size() == 3 && hero0.relics[0]->id() == "auto_backup"
                    && hero0.relics[1]->id() == "bastion_host" && hero0.relics[2]->id() == "preload_cache");
-        TEST_CHECK(hero0.block == 7 && hero0.deck.hand().size() == 7);
+        TEST_CHECK(hero0.block == 5 && hero0.deck.hand().size() == 7);
         b0->enqueueBottom(std::make_unique<DamageAction>(hero0.id, b0->enemies().front().id, 100));
         TEST_CHECK(b0->submitEndTurn({hero0.id}).ok && b0->phase() == BattlePhase::Victory);
-        TEST_CHECK(b0->players().front().hp == 66);
-        TEST_CHECK(run.finishActiveBattle() && run.hp() == 66 && run.skipReward());
+        TEST_CHECK(b0->players().front().hp == 64);
+        TEST_CHECK(run.finishActiveBattle() && run.hp() == 64 && run.skipReward());
 
         BattleEngine* b1 = run.enterNode(1);
-        TEST_CHECK(b1 && b1->players().front().hp == 66 && b1->players().front().block == 7
+        TEST_CHECK(b1 && b1->players().front().hp == 64 && b1->players().front().block == 5
                    && b1->players().front().deck.hand().size() == 7);
     }
 

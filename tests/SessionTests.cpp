@@ -12,6 +12,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -195,7 +196,7 @@ session::GameSnapshot command(session::LocalGameSession& local, session::Request
     return delta;
 }
 
-const session::CardView& handCard(const session::GameSnapshot& state, const std::string& id) {
+const session::CardView& handCard(const session::GameSnapshot& state, std::string_view id) {
     const auto it = std::ranges::find(state.hand, id, &session::CardView::definitionId);
     requireSession(it != state.hand.end(), "expected card missing");
     return *it;
@@ -243,7 +244,7 @@ void dynamicBattleViews() {
     play("firewall");
     requireSession(state.playerBlocks == std::vector<int>{5, 12} && state.playerStatuses.at(0).empty()
         && state.playerStatuses.at(1).at(0).type == game::StatusType::ThornsThisTurn
-        && state.playerStatuses[1][0].stacks == 4, "block or player status out of order");
+        && state.playerStatuses[1][0].stacks == 3, "block or player status out of order");
     requireSession(handCard(state, "compute_recoil").targetPreviews.at(0).description.find("造成 5 ") != std::string::npos,
                    "current block missing from preview");
     play("deep_thinking+");
@@ -257,7 +258,7 @@ void dynamicBattleViews() {
         && targets[0].description.find("造成 10(") != std::string::npos && targets[1].description == strike.description
         && strike.description.find("造成 7(") != std::string::npos, "strength or vulnerable preview incorrect");
     const auto& flood = handCard(state, "concurrency_flood");
-    requireSession(flood.isXCost && flood.targetPreviews.empty() && flood.description.find("×3") != std::string::npos,
+    requireSession(flood.isXCost && flood.targetPreviews.empty() && flood.description.find("×2") != std::string::npos,
                    "X cost energy stale");
     checkCodec(state);
 }
