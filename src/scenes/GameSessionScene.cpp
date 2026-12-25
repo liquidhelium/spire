@@ -1,4 +1,5 @@
 #include "scenes/GameSessionScene.hpp"
+#include "spire/game/run/Adventure.hpp"
 
 #include "platform/Viewport.hpp"
 #include "scenes/Act1AssetCatalog.hpp"

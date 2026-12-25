@@ -41,8 +41,6 @@ struct PlayCardCommand {
     std::optional<ActorId> targetId;
 };
 
-enum class SelectionKind { ExhaustHand, UpgradeHand, RecoverDiscard };
-
 struct PendingCardSelection {
     ActorId playerId;
     SelectionKind kind;

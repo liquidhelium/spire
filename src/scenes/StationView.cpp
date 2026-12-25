@@ -1,4 +1,5 @@
 #include "scenes/StationView.hpp"
+#include "spire/game/battle/Card.hpp"
 
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/AudioManager.hpp"

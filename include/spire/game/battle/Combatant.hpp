@@ -14,11 +14,6 @@ namespace spire::game {
 class BattleEngine;
 struct EnemyState;
 
-struct StatusEntry {
-    StatusType type = StatusType::Poison;
-    int stacks = 0;
-};
-
 struct Actor {
     ActorId id = kInvalidActorId;
     std::string name;
@@ -90,19 +85,6 @@ public:
                            const BattleEvent& event,
                            BattleEngine& engine,
                            ActorId ownerId) = 0;
-};
-
-enum class EnemyIntentKind {
-    Attack,
-    HeavyAttack,
-    Defend,
-    AttackDefend,
-    AllyDefend,
-    Charge,
-    Stun,
-    Buff,
-    Debuff,
-    Rage,
 };
 
 struct EnemyIntent {

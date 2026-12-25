@@ -203,14 +203,11 @@ const session::CardView& handCard(const session::GameSnapshot& state, std::strin
 }
 
 void checkCodec(const session::GameSnapshot& state) {
-    net::WireMessage message;
-    message.kind = net::MessageKind::Update;
-    message.update.emplace();
-    message.update->snapshot = state;
-    const auto bytes = net::MessageCodec::encode(message);
+    const auto bytes = net::MessageCodec::encode(net::UpdateMessage{1, {.accepted = true, .snapshot = state}});
     const auto decoded = net::MessageCodec::decode(bytes);
-    requireSession(decoded && decoded->update && net::MessageCodec::encode(*decoded) == bytes, "update round trip failed");
-    const auto& copy = decoded->update->snapshot;
+    requireSession(decoded && std::holds_alternative<net::UpdateMessage>(*decoded)
+        && net::MessageCodec::encode(*decoded) == bytes, "update round trip failed");
+    const auto& copy = std::get<net::UpdateMessage>(*decoded).update.snapshot;
     requireSession(copy.battleId == state.battleId && copy.eventBegin == state.eventBegin && copy.eventEnd == state.eventEnd
         && copy.playerBlocks == state.playerBlocks && copy.playerStatuses.size() == state.playerStatuses.size()
         && copy.hand.size() == state.hand.size(), "snapshot fields lost");
@@ -314,6 +311,38 @@ void eventSlicesAndRestart() {
     requireSession(command(local, session::EnterNode{node->id}).battleId != battle.battleId, "battle ID reused");
 }
 
+void localModeChangesAndStaleCommands() {
+    session::LocalGameSession local;
+    const session::PlayerSetupView hero{1, "甲", game::CharacterId::BigFatFish, 80, 3, 2, {"token_strike", "firewall"}};
+    const auto coop = command(local, session::StartCoopBattle{{hero, hero}, 42});
+    const auto stale = local.nextContext(1);
+    const auto restart = command(local, session::StartCoopBattle{{hero, hero}, 42});
+    requireSession(restart.scopeId == coop.scopeId && restart.battleId != coop.battleId, "restart did not isolate battle");
+
+    local.submit(stale, session::EndTurn{});
+    local.submit(local.nextContext(2), session::EndTurn{});
+    const auto updates = local.drainUpdates();
+    requireSession(updates.size() == 2 && !updates[0].accepted && updates[0].error == session::SessionError::InvalidRequest
+        && updates[0].context == stale && updates[0].snapshot.revision == restart.revision
+        && updates[0].snapshot.events.empty() && !updates[0].snapshot.endedTurn.at(1), "stale operation changed new battle");
+    requireSession(updates[1].accepted && updates[1].snapshot.revision == restart.revision + 1
+        && updates[1].snapshot.round == 1 && !updates[1].snapshot.endedTurn.at(0)
+        && updates[1].snapshot.endedTurn.at(1), "queued response did not reflect its own command");
+
+    const auto adventure = command(local, session::StartAdventure{hero.character, 42});
+    requireSession(adventure.controlledPlayers == std::vector<game::ActorId>{1} && adventure.battlePlayers.empty()
+        && adventure.hand.empty() && !adventure.mapNodes.empty(), "coop state leaked into adventure");
+    local.submit(local.nextContext(1), session::EnterNode{0});
+    local.disconnect();
+    const auto idle = local.snapshot();
+    requireSession(idle.connection == session::ConnectionState::Disconnected && idle.battleId.empty()
+        && idle.scopeId.empty() && idle.controlledPlayers.empty() && idle.players.empty() && idle.mapNodes.empty()
+        && idle.events.empty() && local.drainUpdates().empty(), "disconnect retained a previous game");
+    const auto solo = command(local, session::StartBattle{hero, 42});
+    requireSession(solo.connection == session::ConnectionState::Connected && solo.battleId != coop.battleId
+        && solo.battlePlayers.size() == 1 && solo.hand.size() == 2 && solo.mapNodes.empty(), "reopened into wrong mode");
+}
+
 void coopSetupsAndRestart() {
     constexpr std::array characters{game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish};
     for (const auto a : characters) for (const auto b : characters) {
@@ -404,16 +433,64 @@ void chineseSessionText() {
 
 using Bytes = std::vector<std::uint8_t>;
 
-net::WireMessage latest(const CaptureConnection& connection) {
+template<typename T>
+T decodeMessage(const Bytes& bytes) {
+    auto message = net::MessageCodec::decode(bytes);
+    requireSession(message && std::holds_alternative<T>(*message), "unexpected wire message");
+    return std::get<T>(std::move(*message));
+}
+
+net::UpdateMessage latest(const CaptureConnection& connection) {
     requireSession(!connection.frames.empty(), "missing frame");
-    auto decoded = net::MessageCodec::decode(payload(connection.frames.back()));
-    requireSession(decoded && decoded->update, "invalid reply");
-    return std::move(*decoded);
+    return decodeMessage<net::UpdateMessage>(payload(connection.frames.back()));
 }
 
 Bytes requestBytes(session::RequestContext context, session::Request request) {
-    return net::MessageCodec::encode({.kind=net::MessageKind::Request, .requestId=context.id,
-        .sequence=context.sequence, .context=context, .request=std::move(request)});
+    return net::MessageCodec::encode(net::RequestMessage{std::move(context), std::move(request)});
+}
+
+net::RequestMessage roundTripRequest(session::RequestContext context, session::Request request) {
+    return decodeMessage<net::RequestMessage>(requestBytes(std::move(context), std::move(request)));
+}
+
+void attackOrderAcrossSessionModes() {
+    for (bool vulnerableFirst : {false, true}) {
+        session::LocalGameSession solo;
+        command(solo, session::StartAdventure{game::CharacterId::BigFatFish, 42,
+            std::vector<std::string>{"prompt_jailbreak", "token_strike"}});
+        auto single = command(solo, session::EnterNode{0});
+
+        net::HostGameSession host;
+        host.setBattleOnlyPolicy(true);
+        auto guest = std::make_shared<CaptureConnection>();
+        host.attach(2, guest);
+        session::PlayerSetupView first, second;
+        first.deckIds = {"prompt_jailbreak"};
+        second.deckIds = {"token_strike"};
+        auto shared = host.startAuthoritativeBattle({{first, second}, 42});
+
+        for (bool opening : {true, false}) {
+            const bool applyVulnerable = opening == vulnerableFirst;
+            const auto card = applyVulnerable ? "prompt_jailbreak" : "token_strike";
+            const int expected = applyVulnerable ? 8 : (vulnerableFirst ? 9 : 6);
+            const auto soloHp = single.enemies.front().hp;
+            single = command(solo, session::PlayCard{handCard(single, card).uid, single.enemies.front().id});
+            requireSession(soloHp - single.enemies.front().hp == expected, "adventure ignored attack order");
+
+            const auto coopHp = shared.enemies.front().hp;
+            const auto& instance = handCard(shared, card);
+            const session::RequestContext ctx{1, 1, shared.scopeId, instance.ownerId, shared.battleId};
+            const session::PlayCard play{instance.uid, shared.enemies.front().id};
+            if (applyVulnerable) host.submitLocal(1, ctx, play);
+            else host.receive(2, roundTripRequest(ctx, play));
+            const auto reply = latest(*guest);
+            shared = host.snapshot();
+            requireSession(reply.update.accepted && reply.update.context == ctx
+                && coopHp - shared.enemies.front().hp == expected
+                && reply.update.snapshot.enemies.front().hp == shared.enemies.front().hp,
+                "host and guest disagree on attack order or damage");
+        }
+    }
 }
 
 void sessionContexts() {
@@ -437,50 +514,50 @@ void clientIdentityAndReceipts() {
     requireSession(latest(*a).sequence == 1 && latest(*b).sequence > 1, "attach sequence");
     session::PlayerSetupView player;
     player.deckIds = {"firewall", "token_strike"};
-    const auto opening = requestBytes({1, 0, "setup", 1}, session::StartCoopBattle{{player, player}, 33});
+    const auto opening = roundTripRequest({1, 0, "setup", 1}, session::StartCoopBattle{{player, player}, 33});
     host.receive(1, opening);
     const auto one = latest(*a), two = latest(*b);
-    const auto& p1 = one.update->snapshot;
-    const auto& p2 = two.update->snapshot;
+    const auto& p1 = one.update.snapshot;
+    const auto& p2 = two.update.snapshot;
     requireSession(one.sequence > 2 && two.sequence > 2 && p1.revision == 1 && p2.revision == 1, "sequence zero opening");
     requireSession(p1.controlledPlayers == std::vector<game::ActorId>{1} && p2.controlledPlayers == std::vector<game::ActorId>{2}
         && p1.hand.size() == 2 && p2.hand.size() == 2 && std::ranges::all_of(p1.hand, [](const auto& c){ return c.ownerId == 1; })
         && std::ranges::all_of(p2.hand, [](const auto& c){ return c.ownerId == 2; }), "private hands shared");
     host.receive(1, opening);
-    requireSession(b->frames.size() == 2 && latest(*a).update->snapshot.revision == 1, "opening replayed");
-    const auto first = requestBytes({2, 1, p1.scopeId, 1}, session::PlayCard{handCard(p1, "firewall").uid, {}});
-    const auto second = requestBytes({2, 1, p2.scopeId, 2}, session::PlayCard{handCard(p2, "firewall").uid, {}});
+    requireSession(b->frames.size() == 2 && latest(*a).update.snapshot.revision == 1, "opening replayed");
+    const auto first = roundTripRequest({2, 1, p1.scopeId, 1}, session::PlayCard{handCard(p1, "firewall").uid, {}});
+    const auto second = roundTripRequest({2, 1, p2.scopeId, 2}, session::PlayCard{handCard(p2, "firewall").uid, {}});
     host.receive(1, first);
     const auto intermediate = latest(*b);
-    requireSession(intermediate.update->snapshot.discard.empty(), "private discard shared");
+    requireSession(intermediate.update.snapshot.discard.empty(), "private discard shared");
     host.receive(2, second);
     const auto after = latest(*b);
-    requireSession(after.sequence > intermediate.sequence && after.update->snapshot.revision == 3
-        && after.update->snapshot.playerBlocks == std::vector<int>{5, 5} && after.update->snapshot.discard.size() == 1
-        && after.update->snapshot.discard.front().ownerId == 2, "same client IDs collided");
+    requireSession(after.sequence > intermediate.sequence && after.update.snapshot.revision == 3
+        && after.update.snapshot.playerBlocks == std::vector<int>{5, 5} && after.update.snapshot.discard.size() == 1
+        && after.update.snapshot.discard.front().ownerId == 2, "same client IDs collided");
     const auto beforeReplay = b->frames.size();
     host.receive(1, first);
     const auto replay = latest(*a);
-    requireSession(b->frames.size() == beforeReplay && replay.update->accepted && replay.update->context.id == 2
-        && replay.update->snapshot.revision == 3 && replay.update->snapshot.hand.size() == 1
-        && replay.update->snapshot.hand.front().ownerId == 1, "duplicate broadcast or stale state");
+    requireSession(b->frames.size() == beforeReplay && replay.update.accepted && replay.update.context.id == 2
+        && replay.update.snapshot.revision == 3 && replay.update.snapshot.hand.size() == 1
+        && replay.update.snapshot.hand.front().ownerId == 1, "duplicate broadcast or stale state");
     auto observer = std::make_shared<CaptureConnection>();
     host.attach(3, observer);
-    const auto view = latest(*observer).update->snapshot;
+    const auto view = latest(*observer).update.snapshot;
     requireSession(std::ranges::none_of(view.events, [](const auto& event) {
         return event.type == game::BattleEventType::CardDrawn && event.cardUid != game::kInvalidCardInstanceId;
     }), "draw log exposed private cards");
     requireSession(view.controlledPlayers.empty() && view.hand.empty() && view.discard.empty() && view.eventBegin == 0
         && view.eventEnd > 0 && view.events.size() == view.eventEnd, "late observer snapshot");
-    const auto bad = requestBytes({3, 2, p1.scopeId, 1}, session::PlayCard{});
+    const auto bad = roundTripRequest({3, 2, p1.scopeId, 1}, session::PlayCard{});
     host.receive(1, bad);
     const auto rejection = latest(*a);
-    host.receive(2, requestBytes({3, 2, p2.scopeId, 2}, session::EndTurn{}));
+    host.receive(2, roundTripRequest({3, 2, p2.scopeId, 2}, session::EndTurn{}));
     const auto count = b->frames.size();
     host.receive(1, bad);
     const auto receipt = latest(*a);
-    requireSession(!receipt.update->accepted && receipt.update->error == rejection.update->error
-        && receipt.update->message == rejection.update->message && receipt.update->snapshot.revision == 4
+    requireSession(!receipt.update.accepted && receipt.update.error == rejection.update.error
+        && receipt.update.message == rejection.update.message && receipt.update.snapshot.revision == 4
         && b->frames.size() == count, "rejection receipt changed");
 }
 
@@ -490,7 +567,7 @@ void remoteOrderingAndRestarts() {
     net::HostGameSession host;
     net::RemoteGameSession remote(uplink);
     host.attach(1, downlink);
-    remote.receive(payload(downlink->frames.back()));
+    remote.receive(latest(*downlink));
     requireSession(remote.drainUpdates().size() == 1, "attach dropped");
     const auto send = [&](session::Request request, std::uint64_t id) {
         auto context = remote.nextContext(1);
@@ -499,8 +576,8 @@ void remoteOrderingAndRestarts() {
         context.scopeId = "setup";
         remote.submit(context, std::move(request));
         requireSession(uplink->frames.size() == id, "opening scope rejected");
-        host.receive(1, payload(uplink->frames.back()));
-        remote.receive(payload(downlink->frames.back()));
+        host.receive(1, decodeMessage<net::RequestMessage>(payload(uplink->frames.back())));
+        remote.receive(latest(*downlink));
         const auto updates = remote.drainUpdates();
         requireSession(updates.size() == 1 && updates.front().accepted && remote.snapshot().revision == id, "restart dropped");
     };
@@ -509,12 +586,12 @@ void remoteOrderingAndRestarts() {
     requireSession(remote.snapshot().scopeId == "adventure:88", "new seed not synchronized");
     send(session::RestartAdventure{88}, 3);
     auto old = latest(*downlink);
-    remote.receive(payload(downlink->frames.back()));
-    remote.receive(payload(downlink->frames.at(1)));
+    remote.receive(latest(*downlink));
+    remote.receive(decodeMessage<net::UpdateMessage>(payload(downlink->frames.at(1))));
     requireSession(remote.drainUpdates().empty() && remote.snapshot().revision == 3, "old sequence accepted");
     ++old.sequence;
-    old.update->snapshot.revision = 1;
-    remote.receive(net::MessageCodec::encode(old));
+    old.update.snapshot.revision = 1;
+    remote.receive(decodeMessage<net::UpdateMessage>(net::MessageCodec::encode(old)));
     requireSession(remote.snapshot().revision == 3 && remote.drainUpdates().empty(), "snapshot regression");
     auto stale = remote.nextContext(1);
     stale.scopeId = "adventure:2026";
@@ -526,21 +603,22 @@ void boundedReceipts() {
     net::HostGameSession host;
     auto peer = std::make_shared<CaptureConnection>();
     host.attach(1, peer);
-    const auto opening = requestBytes({1, 1, "", 1}, session::StartAdventure{});
+    const auto opening = roundTripRequest({1, 1, "", 1}, session::StartAdventure{});
     host.receive(1, opening);
-    const auto scope = latest(*peer).update->snapshot.scopeId;
+    const auto scope = latest(*peer).update.snapshot.scopeId;
     for (std::uint64_t id = 2; id <= 257; ++id)
-        host.receive(1, requestBytes({id, id, scope, 1}, session::EndTurn{}));
+        host.receive(1, roundTripRequest({id, id, scope, 1}, session::EndTurn{}));
     host.receive(1, opening);
-    requireSession(latest(*peer).update->snapshot.revision == 2, "FIFO eviction missing");
-    host.receive(1, requestBytes({2, 2, scope, 1}, session::EnterNode{0}));
-    requireSession(latest(*peer).update->accepted, "old generation receipt reused");
+    requireSession(latest(*peer).update.snapshot.revision == 2, "FIFO eviction missing");
+    host.receive(1, roundTripRequest({2, 2, scope, 1}, session::EnterNode{0}));
+    requireSession(latest(*peer).update.accepted, "old generation receipt reused");
 }
 
 void protocolEnvelope() {
-    net::WireMessage hello{.kind=net::MessageKind::Hello, .hello="你好"};
+    const net::Hello hello{"你好"};
     auto bytes = net::MessageCodec::encode(hello);
-    requireSession(bytes.at(0) == net::protocolVersion && net::MessageCodec::decode(bytes).has_value(), "valid v3 hello rejected");
+    requireSession(bytes.at(0) == net::protocolVersion && decodeMessage<net::Hello>(bytes).playerName == "你好",
+                   "valid v4 hello rejected");
     bytes[0] = 2;
     requireSession(!net::MessageCodec::decode(bytes), "old version accepted");
     bytes[0] = static_cast<std::uint8_t>(net::protocolVersion); bytes[4] = 255;
@@ -548,18 +626,41 @@ void protocolEnvelope() {
     bytes = net::MessageCodec::encode(hello);
     bytes.back() = 2;
     requireSession(!net::MessageCodec::decode(bytes), "invalid boolean");
-    hello.request = session::EndTurn{};
-    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(hello)), "hello with request");
-    hello.kind = net::MessageKind::Request;
-    hello.update.emplace();
-    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(hello)), "two payloads");
-    hello.update.reset(); hello.kind = net::MessageKind::Update;
-    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(hello)), "wrong payload");
-    hello.request.reset();
-    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(hello)), "missing update");
-    hello.kind = net::MessageKind::Hello;
-    hello.hello.assign(65537, 'a');
-    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(hello)), "oversized text");
+
+    // Independent v4 fixture: version, kind, id, sequence, name, context, flags and EndTurn tag.
+    const Bytes endTurn{
+        4,0,0,0, 1, 7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0,
+        7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0,
+        1,4,0
+    };
+    requireSession(requestBytes({7,9,"",1}, session::EndTurn{}) == endTurn
+        && std::holds_alternative<session::EndTurn>(decodeMessage<net::RequestMessage>(endTurn).request),
+        "v4 EndTurn layout changed");
+    auto bad = endTurn;
+    bad[4] = 3;
+    requireSession(!net::MessageCodec::decode(bad), "hello with request");
+    bad[4] = 2;
+    requireSession(!net::MessageCodec::decode(bad), "wrong payload");
+    bad = endTurn;
+    bad.back() = 1;
+    requireSession(!net::MessageCodec::decode(bad), "two payload flags");
+    bad = endTurn;
+    bad[5] = 8;
+    requireSession(!net::MessageCodec::decode(bad), "mismatched request id accepted");
+    bad = endTurn;
+    bad[13] = 8;
+    requireSession(!net::MessageCodec::decode(bad), "mismatched sequence accepted");
+    bad = endTurn;
+    bad[bad.size() - 2] = 255;
+    requireSession(!net::MessageCodec::decode(bad), "unknown request tag accepted");
+    bad = net::MessageCodec::encode(net::Hello{});
+    bad[4] = 2;
+    requireSession(!net::MessageCodec::decode(bad), "missing update");
+    bad = net::MessageCodec::encode(net::UpdateMessage{9, {.context = {7, 1, "", 1}}});
+    bad[25] = 8;
+    requireSession(!net::MessageCodec::decode(bad), "mismatched update context accepted");
+    requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(net::Hello{std::string(65537, 'a')})),
+                   "oversized text");
     auto reward = requestBytes({}, session::SelectReward{9});
     requireSession(net::MessageCodec::decode(reward).has_value(), "reward rejected");
     if constexpr (sizeof(std::size_t) < sizeof(std::uint64_t)) {
@@ -578,8 +679,8 @@ void protocolListBounds() {
     requireSession(!net::MessageCodec::decode(truncated), "truncated count accepted");
     for (std::size_t i = 0; i < 4; ++i) bytes.at(count + i) = 0xff;
     requireSession(!net::MessageCodec::decode(bytes), "huge list accepted");
-    net::WireMessage message{.kind=net::MessageKind::Update};
-    auto& state = message.update.emplace().snapshot;
+    net::WireMessage message{net::UpdateMessage{}};
+    auto& state = std::get<net::UpdateMessage>(message).update.snapshot;
     state.players.resize(4);
     for (auto& player : state.players) player.deckIds.resize(4095);
     requireSession(net::MessageCodec::decode(net::MessageCodec::encode(message)).has_value(), "budget boundary rejected");
@@ -590,11 +691,11 @@ void protocolListBounds() {
 }
 
 void protocolSnapshotChecks() {
-    net::WireMessage message{.kind=net::MessageKind::Update};
-    auto& state = message.update.emplace().snapshot;
+    net::WireMessage message{net::UpdateMessage{}};
+    auto& state = std::get<net::UpdateMessage>(message).update.snapshot;
     const auto invalid = [&](const auto& mutate) {
-        auto copy = message;
-        mutate(copy.update->snapshot);
+        auto copy = std::get<net::UpdateMessage>(message);
+        mutate(copy.update.snapshot);
         requireSession(!net::MessageCodec::decode(net::MessageCodec::encode(copy)), "invalid snapshot accepted");
     };
     invalid([](auto& s) { s.hp.push_back(1); });
@@ -645,20 +746,21 @@ void hostRemoteRoundTripAndBroadcast(){
     remote.submit(opening,session::StartBattle{player,9});
     requireSession(clientConnection->frames.size()==1,"client request not sent");
     const auto openingBytes=payload(clientConnection->frames[0]);
-    const auto decoded=net::MessageCodec::decode(openingBytes);
-    requireSession(decoded&&decoded->request&&decoded->context.playerId==1,"request codec rejected StartBattle");
-    host.receive(1,openingBytes);
+    const auto decoded = decodeMessage<net::RequestMessage>(openingBytes);
+    requireSession(std::holds_alternative<session::StartBattle>(decoded.request) && decoded.context.playerId == 1,
+                   "request codec rejected StartBattle");
+    host.receive(1, decoded);
     requireSession(hostConnection->frames.size()==2,"host response not sent");
     requireSession(observerConnection->frames.size()==2,"host did not broadcast snapshot");
-    remote.receive(payload(hostConnection->frames.back()));
+    remote.receive(latest(*hostConnection));
     const auto updates=remote.drainUpdates();
     requireSession(updates.size()==1&&updates[0].accepted,"remote update rejected");
     requireSession(remote.snapshot().hand.size()==5&&remote.snapshot().scopeId=="battle:9","remote snapshot not synchronized");
     const auto action = remote.nextContext(1);
     requireSession(action.id == 2 && action.sequence == 2 && action.scopeId == "battle:9", "battle context reset");
     remote.submit(action, session::EndTurn{});
-    host.receive(1, payload(clientConnection->frames.back()));
-    remote.receive(payload(hostConnection->frames.back()));
+    host.receive(1, decodeMessage<net::RequestMessage>(payload(clientConnection->frames.back())));
+    remote.receive(latest(*hostConnection));
     requireSession(remote.snapshot().revision == 2 && remote.snapshot().round == 2, "first battle command lost");
 }
 }
@@ -675,10 +777,12 @@ int runSessionTests(int& registered) {
         {"dynamicBattleViews", dynamicBattleViews},
         {"weakAndLivingTargets", weakAndLivingTargets},
         {"eventSlicesAndRestart", eventSlicesAndRestart},
+        {"localModeChangesAndStaleCommands", localModeChangesAndStaleCommands},
         {"coopSetupsAndRestart", coopSetupsAndRestart},
         {"selectionOwnerAndVictory", selectionOwnerAndVictory},
         {"modalPageRanges", modalPageRanges},
         {"chineseSessionText", chineseSessionText},
+        {"attackOrderAcrossSessionModes", attackOrderAcrossSessionModes},
         {"sessionContexts", sessionContexts},
         {"clientIdentityAndReceipts", clientIdentityAndReceipts},
         {"remoteOrderingAndRestarts", remoteOrderingAndRestarts},

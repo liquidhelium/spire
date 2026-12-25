@@ -198,11 +198,7 @@ void setupLobbyAndReady(LanRoomController& host,
 void lanProtocolV4RoomMessagesAndOldVersionRejection() {
     // Round-trip RoomCommand
     {
-        WireMessage msg;
-        msg.kind = MessageKind::RoomCommand;
-        msg.requestId = 11;
-        msg.sequence = 22;
-        msg.roomCommand = LanRoomCommand{
+        const LanRoomCommand msg{
             .kind = LanRoomCommandKind::SelectCharacter,
             .character = CharacterId::SmallFatFish,
             .ready = true,
@@ -211,20 +207,15 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
         checkStage(MessageCodec::peekVersion(encoded) == std::optional<std::uint32_t>{4},
                    "v4 peekVersion RoomCommand");
         const auto decoded = MessageCodec::decode(encoded);
-        checkStage(decoded.has_value(), "decode RoomCommand");
-        checkStage(decoded->kind == MessageKind::RoomCommand && decoded->roomCommand.has_value(),
-                   "RoomCommand payload");
-        checkStage(decoded->roomCommand->kind == LanRoomCommandKind::SelectCharacter
-                       && decoded->roomCommand->character == CharacterId::SmallFatFish
-                       && decoded->roomCommand->ready == true,
+        checkStage(decoded && std::holds_alternative<LanRoomCommand>(*decoded), "decode RoomCommand");
+        const auto& cmd = std::get<LanRoomCommand>(*decoded);
+        checkStage(cmd.kind == LanRoomCommandKind::SelectCharacter
+                       && cmd.character == CharacterId::SmallFatFish && cmd.ready,
                    "RoomCommand fields");
     }
 
     // Round-trip RoomState
     {
-        WireMessage msg;
-        msg.kind = MessageKind::RoomState;
-        msg.sequence = 3;
         LanRoomState state;
         state.roomRevision = 5;
         state.matchNumber = 2;
@@ -235,14 +226,13 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
         state.seats[0] = LanSeatState{1, true, true, "房主", CharacterId::BigFatFish, true, false};
         state.seats[1] = LanSeatState{2, true, true, "访客", CharacterId::SmallFatFish, false, true};
         state.statusNotice = "准备中";
-        msg.roomState = state;
 
-        const auto encoded = MessageCodec::encode(msg);
+        const auto encoded = MessageCodec::encode(state);
         checkStage(MessageCodec::peekVersion(encoded) == std::optional<std::uint32_t>{4},
                    "v4 peekVersion RoomState");
         const auto decoded = MessageCodec::decode(encoded);
-        checkStage(decoded.has_value() && decoded->roomState.has_value(), "decode RoomState");
-        const auto& rs = *decoded->roomState;
+        checkStage(decoded && std::holds_alternative<LanRoomState>(*decoded), "decode RoomState");
+        const auto& rs = std::get<LanRoomState>(*decoded);
         checkStage(rs.roomRevision == 5 && rs.matchNumber == 2 && rs.phase == LanRoomPhase::Lobby
                        && rs.assignedSeatId == 2 && rs.activeBattleId == "battle-42"
                        && rs.activeSeed == 987654ULL && rs.statusNotice == "准备中",
@@ -255,35 +245,29 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
 
     // Round-trip RoomError
     {
-        WireMessage msg;
-        msg.kind = MessageKind::RoomError;
-        msg.roomError = LanRoomError{
+        const LanRoomError msg{
             .code = LanRoomErrorCode::RoomFull,
             .expectedVersion = protocolVersion,
             .message = "房间已满",
         };
         const auto encoded = MessageCodec::encode(msg);
         const auto decoded = MessageCodec::decode(encoded);
-        checkStage(decoded.has_value() && decoded->roomError.has_value(), "decode RoomError");
-        checkStage(decoded->roomError->code == LanRoomErrorCode::RoomFull
-                       && decoded->roomError->expectedVersion == protocolVersion
-                       && decoded->roomError->message == "房间已满",
+        checkStage(decoded && std::holds_alternative<LanRoomError>(*decoded), "decode RoomError");
+        const auto& error = std::get<LanRoomError>(*decoded);
+        checkStage(error.code == LanRoomErrorCode::RoomFull
+                       && error.expectedVersion == protocolVersion && error.message == "房间已满",
                    "RoomError fields");
     }
 
     // Round-trip Ping & Pong
     {
-        for (const auto kind : {MessageKind::Ping, MessageKind::Pong}) {
-            WireMessage msg;
-            msg.kind = kind;
-            msg.requestId = 77;
-            msg.sequence = 88;
-            const auto encoded = MessageCodec::encode(msg);
-            const auto decoded = MessageCodec::decode(encoded);
-            checkStage(decoded.has_value() && decoded->kind == kind
-                           && decoded->requestId == 77 && decoded->sequence == 88,
-                       "decode Ping/Pong");
-        }
+        const auto checkHeartbeat = []<typename T>(T heartbeat) {
+            const auto decoded = MessageCodec::decode(MessageCodec::encode(heartbeat));
+            const auto* result = decoded ? std::get_if<T>(&*decoded) : nullptr;
+            checkStage(result && result->requestId == 77 && result->sequence == 88, "decode Ping/Pong");
+        };
+        checkHeartbeat(Ping{77, 88});
+        checkHeartbeat(Pong{77, 88});
     }
 
     // Round-trip GameSnapshot::drawPile inside Update
@@ -310,19 +294,14 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
         c2.cost = 1;
         c2.affordable = true;
 
-        WireMessage msg;
-        msg.kind = MessageKind::Update;
-        msg.sequence = 9;
         Update upd;
         upd.accepted = true;
         upd.snapshot.battleId = "b-draw";
         upd.snapshot.drawPile = {c1, c2};
-        msg.update = upd;
-
-        const auto encoded = MessageCodec::encode(msg);
+        const auto encoded = MessageCodec::encode(UpdateMessage{9, std::move(upd)});
         const auto decoded = MessageCodec::decode(encoded);
-        checkStage(decoded.has_value() && decoded->update.has_value(), "decode Update with drawPile");
-        const auto& pile = decoded->update->snapshot.drawPile;
+        checkStage(decoded && std::holds_alternative<UpdateMessage>(*decoded), "decode Update with drawPile");
+        const auto& pile = std::get<UpdateMessage>(*decoded).update.snapshot.drawPile;
         checkStage(pile.size() == 2 && pile[0].uid == 101 && pile[0].definitionId == "defend"
                        && pile[1].uid == 102 && pile[1].definitionId == "strike",
                    "drawPile round-trip");
@@ -330,10 +309,7 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
 
     // Reject v2 and v3 packets while peekVersion extracts 2 and 3
     {
-        WireMessage msg;
-        msg.kind = MessageKind::Hello;
-        msg.hello = "tester";
-        auto bytesV4 = MessageCodec::encode(msg);
+        auto bytesV4 = MessageCodec::encode(Hello{"tester"});
         checkStage(MessageCodec::peekVersion(bytesV4) == std::optional<std::uint32_t>{4}, "peek v4");
 
         auto bytesV2 = bytesV4;
@@ -349,11 +325,9 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
 
     // Reject missing payloads and invalid enums for RoomCommand / RoomState / RoomError
     {
-        WireMessage base;
-        base.kind = MessageKind::Ping;
-        const auto pingBytes = MessageCodec::encode(base);
-
-        for (const auto targetKind : {MessageKind::RoomCommand, MessageKind::RoomState, MessageKind::RoomError}) {
+        const auto pingBytes = MessageCodec::encode(Ping{});
+        // v4 wire tags: RoomCommand, RoomState, RoomError.
+        for (const auto targetKind : {4, 5, 6}) {
             // Missing has_value / payload
             auto missing = pingBytes;
             missing[4] = static_cast<std::uint8_t>(targetKind);
@@ -371,28 +345,19 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
         checkStage(!MessageCodec::decode(badKind).has_value(), "reject invalid MessageKind");
 
         // Invalid LanRoomCommandKind enum
-        WireMessage cmdMsg;
-        cmdMsg.kind = MessageKind::RoomCommand;
-        cmdMsg.roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = true};
-        auto badCmd = MessageCodec::encode(cmdMsg);
+        auto badCmd = MessageCodec::encode(LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = true});
         // Last 3 bytes of RoomCommand: kind(1), has_char(1), ready(1)
         badCmd[badCmd.size() - 3] = 99;
         checkStage(!MessageCodec::decode(badCmd).has_value(), "reject invalid LanRoomCommandKind");
 
         // Invalid LanRoomErrorCode enum
-        WireMessage errMsg;
-        errMsg.kind = MessageKind::RoomError;
-        errMsg.roomError = LanRoomError{.code = LanRoomErrorCode::NotAllowed, .expectedVersion = 4, .message = ""};
-        auto badErr = MessageCodec::encode(errMsg);
+        auto badErr = MessageCodec::encode(LanRoomError{.code = LanRoomErrorCode::NotAllowed});
         // Layout: ... has_err(1), code(1), expectedVersion(4), msgLen(4)
         badErr[badErr.size() - 9] = 99;
         checkStage(!MessageCodec::decode(badErr).has_value(), "reject invalid LanRoomErrorCode");
 
         // Invalid LanRoomPhase enum inside RoomState
-        WireMessage stateMsg;
-        stateMsg.kind = MessageKind::RoomState;
-        stateMsg.roomState = LanRoomState{.phase = LanRoomPhase::Lobby};
-        auto badState = MessageCodec::encode(stateMsg);
+        auto badState = MessageCodec::encode(LanRoomState{.phase = LanRoomPhase::Lobby});
         // Find phase byte right after revision(8) + matchNumber(8) following has_state(1).
         // Encode a Ping to know exact header size before payload.
         const std::size_t headerLen = pingBytes.size();
@@ -533,10 +498,7 @@ void lanVersionMismatchVisibleWithoutHang() {
         badClient->onConnectionChanged = [&](bool up) {
             if (up) {
                 badConnected = true;
-                auto frame = MessageCodec::encodeFrame(WireMessage{
-                    .kind = MessageKind::Hello,
-                    .hello = "旧版访客",
-                });
+                auto frame = MessageCodec::encodeFrame(Hello{"旧版访客"});
                 // Frame has 4-byte length prefix, then 4-byte protocolVersion.
                 overwriteVersionU32(frame, 4, 3);
                 badClient->connection()->send(frame);
@@ -546,8 +508,8 @@ void lanVersionMismatchVisibleWithoutHang() {
         };
         badClient->onMessage = [&](std::span<const std::uint8_t> bytes) {
             const auto msg = MessageCodec::decode(bytes);
-            if (msg && msg->kind == MessageKind::RoomError && msg->roomError) {
-                receivedErrCode = msg->roomError->code;
+            if (msg && std::holds_alternative<LanRoomError>(*msg)) {
+                receivedErrCode = std::get<LanRoomError>(*msg).code;
             }
         };
         badClient->connect("127.0.0.1", port);
@@ -581,10 +543,7 @@ void lanVersionMismatchVisibleWithoutHang() {
         badServer->onConnectionChanged = [&](bool up) {
             if (up && !sentV3 && badServer->connection()) {
                 sentV3 = true;
-                auto frame = MessageCodec::encodeFrame(WireMessage{
-                    .kind = MessageKind::Hello,
-                    .hello = "v3-server",
-                });
+                auto frame = MessageCodec::encodeFrame(Hello{"v3-server"});
                 overwriteVersionU32(frame, 4, 3);
                 badServer->connection()->send(frame);
             }
@@ -687,13 +646,7 @@ void lanFullBattlePrivacySimultaneousPlayAndSelection() {
         const std::optional<ActorId> dupTarget = requiresExplicitTarget(p2DupCard->target)
             ? std::optional<ActorId>{targetEnemy->id}
             : std::nullopt;
-        const auto frame = MessageCodec::encodeFrame(WireMessage{
-            .kind = MessageKind::Request,
-            .requestId = dupCtx.id,
-            .sequence = dupCtx.sequence,
-            .context = dupCtx,
-            .request = PlayCard{p2DupCard->uid, dupTarget},
-        });
+        const auto frame = MessageCodec::encodeFrame(RequestMessage{dupCtx, PlayCard{p2DupCard->uid, dupTarget}});
         checkStage(guest.sendRawFrameForTest(frame), "sendRawFrameForTest #1");
         checkStage(guest.sendRawFrameForTest(frame), "sendRawFrameForTest #2");
 
@@ -711,13 +664,7 @@ void lanFullBattlePrivacySimultaneousPlayAndSelection() {
         (void)guestSess->drainUpdates();
 
         const auto sendUnauth = [&](RequestContext ctx, Request req) {
-            const auto frame = MessageCodec::encodeFrame(WireMessage{
-                .kind = MessageKind::Request,
-                .requestId = ctx.id,
-                .sequence = ctx.sequence,
-                .context = ctx,
-                .request = std::move(req),
-            });
+            const auto frame = MessageCodec::encodeFrame(RequestMessage{std::move(ctx), std::move(req)});
             checkStage(guest.sendRawFrameForTest(frame), "sendRawFrameForTest unauthorized");
         };
 
@@ -957,13 +904,7 @@ void lanBattleVictoryReturnToLobbyAndRematch() {
     {
         (void)guestSess2->drainUpdates();
         const RequestContext staleCtx{9001, 9001, scopeId1, 2, battleId1};
-        const auto staleFrame = MessageCodec::encodeFrame(WireMessage{
-            .kind = MessageKind::Request,
-            .requestId = staleCtx.id,
-            .sequence = staleCtx.sequence,
-            .context = staleCtx,
-            .request = EndTurn{},
-        });
+        const auto staleFrame = MessageCodec::encodeFrame(RequestMessage{staleCtx, EndTurn{}});
         checkStage(guest.sendRawFrameForTest(staleFrame), "send stale battle #1 frame");
         bool staleRejected = false;
         pollUntil(5000ms, "stale battle #1 request rejected", [&] {
@@ -1189,13 +1130,7 @@ void lanSameSeedRematchRejectsStaleBattleRequest() {
 
     // Send stale battle #1 request with same scopeId but old battleId1
     (void)guestSess2->drainUpdates();
-    const auto staleFrame = MessageCodec::encodeFrame(WireMessage{
-        .kind = MessageKind::Request,
-        .requestId = staleCtx.id,
-        .sequence = staleCtx.sequence,
-        .context = staleCtx,
-        .request = EndTurn{},
-    });
+    const auto staleFrame = MessageCodec::encodeFrame(RequestMessage{staleCtx, EndTurn{}});
     checkStage(guest.sendRawFrameForTest(staleFrame), "send stale same-seed frame");
 
     bool staleRejected = false;
@@ -1214,13 +1149,7 @@ void lanSameSeedRematchRejectsStaleBattleRequest() {
 
     // Send request with empty battleId
     const RequestContext emptyBattleCtx{1000, 1000, "battle:2026", 2, ""};
-    const auto emptyBattleFrame = MessageCodec::encodeFrame(WireMessage{
-        .kind = MessageKind::Request,
-        .requestId = emptyBattleCtx.id,
-        .sequence = emptyBattleCtx.sequence,
-        .context = emptyBattleCtx,
-        .request = EndTurn{},
-    });
+    const auto emptyBattleFrame = MessageCodec::encodeFrame(RequestMessage{emptyBattleCtx, EndTurn{}});
     checkStage(guest.sendRawFrameForTest(emptyBattleFrame), "send empty-battleId frame");
 
     bool emptyRejected = false;
@@ -1470,7 +1399,7 @@ void lanRefreshHostInterfacesFallsBackWhenIpDisappears() {
     checkStage(host.hostRoom(32123), "host listens before VPN disconnects");
     script.nextPoll = [](ITransport& transport) {
         transport.onConnectionChanged(true);
-        transport.onMessage(MessageCodec::encode({.kind = MessageKind::Hello, .hello = "P2"}));
+        transport.onMessage(MessageCodec::encode(Hello{"P2"}));
     };
     host.poll();
     checkStage(host.phase() == LanRoomPhase::Lobby, "guest joined before refresh");
@@ -1496,12 +1425,10 @@ void lanReturnConfirmationAndDisconnectSamePoll() {
     checkStage(host.hostRoom(), "scripted host listens");
     script.nextPoll = [](ITransport& transport) {
         transport.onConnectionChanged(true);
-        transport.onMessage(MessageCodec::encode({.kind = MessageKind::Hello, .hello = "P2"}));
-        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::SelectCharacter,
-                                           .character = CharacterId::SmallFatFish}}));
-        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = true}}));
+        transport.onMessage(MessageCodec::encode(Hello{"P2"}));
+        transport.onMessage(MessageCodec::encode(LanRoomCommand{.kind = LanRoomCommandKind::SelectCharacter,
+                                                               .character = CharacterId::SmallFatFish}));
+        transport.onMessage(MessageCodec::encode(LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = true}));
     };
     host.poll();
     host.selectCharacter(CharacterId::SmallFatFish);
@@ -1515,8 +1442,7 @@ void lanReturnConfirmationAndDisconnectSamePoll() {
         if (snap.hp.at(1) > 0) {
             const RequestContext ctx{id, id, snap.scopeId, kGuestSeatId, snap.battleId};
             script.nextPoll = [ctx](ITransport& transport) {
-                transport.onMessage(MessageCodec::encode({.kind = MessageKind::Request, .requestId = ctx.id,
-                    .sequence = ctx.sequence, .context = ctx, .request = EndTurn{}}));
+                transport.onMessage(MessageCodec::encode(RequestMessage{ctx, EndTurn{}}));
             };
         }
         host.poll();
@@ -1525,8 +1451,7 @@ void lanReturnConfirmationAndDisconnectSamePoll() {
     host.confirmReturnToLobby();
     checkStage(host.view().seats[0].returnConfirmed && !host.view().shouldReturnToLobby(), "await P2 confirmation");
     script.nextPoll = [&host](ITransport& transport) {
-        transport.onMessage(MessageCodec::encode({.kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby}}));
+        transport.onMessage(MessageCodec::encode(LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby}));
         checkStage(host.phase() == LanRoomPhase::Lobby, "both confirmed before disconnect");
         transport.onConnectionChanged(false);
     };

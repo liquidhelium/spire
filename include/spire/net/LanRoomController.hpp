@@ -1,7 +1,6 @@
 #pragma once
 
 #include "spire/net/Protocol.hpp"
-#include "spire/net/RemoteGameSession.hpp"
 #include "spire/net/Transport.hpp"
 
 #include <array>
@@ -15,6 +14,9 @@
 #include <vector>
 
 namespace spire::net {
+
+class HostGameSession;
+class RemoteGameSession;
 
 inline constexpr std::uint16_t kDefaultLanPort = 24680;
 inline constexpr session::ActorId kHostSeatId = 1;
@@ -121,8 +123,8 @@ private:
     void onTransportConnectionChanged(bool connected);
     void onTransportMessage(std::span<const std::uint8_t> bytes);
 
-    void handleHostMessage(std::span<const std::uint8_t> bytes);
-    void handleGuestMessage(std::span<const std::uint8_t> bytes);
+    void handleHostMessage(const WireMessage& message);
+    void handleGuestMessage(WireMessage&& message);
     void handleHostRoomCommand(session::ActorId senderSeat, const LanRoomCommand& cmd);
     void handleHostStartBattle(session::ActorId senderSeat, std::optional<std::uint64_t> seedOverride);
 

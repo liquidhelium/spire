@@ -113,15 +113,13 @@ void RemoteGameSession::submit(RequestContext context, Request request) {
         pending_.push_back({context, false, SessionError::InvalidRequest, "请求不属于当前战斗", snapshot_});
         return;
     }
-    sendFrame(*connection_, WireMessage{.kind = MessageKind::Request, .requestId = context.id,
-        .sequence = context.sequence, .context = context, .request = std::move(request)});
+    sendFrame(*connection_, RequestMessage{std::move(context), std::move(request)});
 }
 
-void RemoteGameSession::receive(std::span<const std::uint8_t> bytes) {
-    auto message = MessageCodec::decode(bytes);
-    if (!message || message->kind != MessageKind::Update || message->sequence <= lastSequence_) return;
-    lastSequence_ = message->sequence;
-    auto& update = *message->update;
+void RemoteGameSession::receive(UpdateMessage&& message) {
+    if (message.sequence <= lastSequence_) return;
+    lastSequence_ = message.sequence;
+    auto& update = message.update;
     if (update.snapshot.scopeId == scopeId_ && update.snapshot.battleId == snapshot_.battleId
         && update.snapshot.revision < snapshot_.revision) return;
     scopeId_ = update.snapshot.scopeId;
@@ -174,6 +172,8 @@ std::shared_ptr<IGameSession> HostGameSession::createLocalSession(
 }
 
 GameSnapshot HostGameSession::tailorFor(ActorId recipient, GameSnapshot snapshot) {
+    // Room peers are connected even when no battle has been created yet.
+    snapshot.connection = ConnectionState::Connected;
     std::erase_if(snapshot.controlledPlayers, [recipient](ActorId id) { return id != recipient; });
     const auto other = [recipient](const CardView& card) { return card.ownerId != recipient; };
     std::erase_if(snapshot.hand, other);
@@ -224,21 +224,19 @@ void HostGameSession::reply(ActorId recipient, const Update& update) {
         sink(tailored);
     }
     if (!connection || !connection->connected()) return;
-    sendFrame(*connection, WireMessage{.kind = MessageKind::Update, .requestId = update.context.id,
-        .sequence = ++nextBroadcastSequence_, .context = update.context, .update = std::move(tailored)});
+    sendFrame(*connection, UpdateMessage{++nextBroadcastSequence_, std::move(tailored)});
 }
 
-void HostGameSession::receive(ActorId playerId, std::span<const std::uint8_t> bytes) {
-    const auto message = MessageCodec::decode(bytes);
-    if (!message || message->kind != MessageKind::Request || !playerId) return;
-    if (message->context.playerId != playerId) {
+void HostGameSession::receive(ActorId playerId, const RequestMessage& message) {
+    if (!playerId) return;
+    if (message.context.playerId != playerId) {
         if (battleOnlyPolicy_) {
-            reply(playerId, Update{message->context, false, SessionError::InvalidPlayer,
+            reply(playerId, Update{message.context, false, SessionError::InvalidPlayer,
                 "越权操作：不能代替其他席位提交指令", local_.snapshot()});
         }
         return;
     }
-    processAuthoritative(playerId, message->context, *message->request);
+    processAuthoritative(playerId, message.context, message.request);
 }
 
 void HostGameSession::submitLocal(ActorId playerId, RequestContext context, Request request) {

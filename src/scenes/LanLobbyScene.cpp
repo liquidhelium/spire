@@ -6,6 +6,7 @@
 #include "scenes/PointerInput.hpp"
 #include "scenes/ScreenSkin.hpp"
 #include "spire/net/Transport.hpp"
+#include "spire/game/run/Adventure.hpp"
 
 #include "2d/CCDrawNode.h"
 #include "2d/CCLabel.h"

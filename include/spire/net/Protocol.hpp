@@ -8,23 +8,13 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace spire::net {
 
 inline constexpr std::uint32_t protocolVersion = 4;
 inline constexpr std::uint32_t maxMessageBytes = 1u << 20;
-
-enum class MessageKind : std::uint8_t {
-    Request = 1,
-    Update = 2,
-    Hello = 3,
-    RoomCommand = 4,
-    RoomState = 5,
-    RoomError = 6,
-    Ping = 7,
-    Pong = 8,
-};
 
 enum class LanRoomPhase : std::uint8_t {
     Idle = 0,
@@ -86,18 +76,27 @@ struct LanRoomError {
     std::string message;
 };
 
-struct WireMessage {
-    MessageKind kind = MessageKind::Request;
-    std::uint64_t requestId = 0;
-    std::uint64_t sequence = 0;
-    session::RequestContext context;
-    std::optional<session::Request> request;
-    std::optional<session::Update> update;
-    std::string hello;
-    std::optional<LanRoomCommand> roomCommand;
-    std::optional<LanRoomState> roomState;
-    std::optional<LanRoomError> roomError;
+struct Hello {
+    std::string playerName;
 };
+
+struct RequestMessage {
+    session::RequestContext context;
+    session::Request request;
+};
+
+struct UpdateMessage {
+    std::uint64_t sequence;
+    session::Update update;
+};
+
+struct Ping { std::uint64_t requestId, sequence; };
+struct Pong { std::uint64_t requestId, sequence; };
+
+using WireMessage = std::variant<
+    Hello, RequestMessage, UpdateMessage,
+    LanRoomCommand, LanRoomState, LanRoomError,
+    Ping, Pong>;
 
 class MessageCodec {
 public:

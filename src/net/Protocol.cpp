@@ -8,6 +8,17 @@
 namespace spire::net {
 namespace {
 
+// Protocol v4 tags are independent of the order of the C++ variant alternatives.
+enum class MessageKind : std::uint8_t {
+    Request = 1, Update = 2, Hello = 3, RoomCommand = 4, RoomState = 5, RoomError = 6, Ping = 7, Pong = 8,
+};
+
+enum class RequestTag : std::uint8_t {
+    StartAdventure = 0, StartBattle = 1, StartCoopBattle = 2, PlayCard = 3, EndTurn = 4,
+    SelectCard = 5, EnterNode = 6, ContinueAfterBattle = 7, SelectReward = 8, SkipReward = 9,
+    RestartAdventure = 10, ClaimFreeRelic = 11, BuyOffer = 12, RestAtCampfire = 13, LeaveStation = 14,
+};
+
 struct Writer {
     std::vector<std::uint8_t> data;
     void bytes(const void* p, std::size_t n) {
@@ -29,10 +40,6 @@ struct Writer {
         // libc++ can return a proxy even for const vector<bool>. Encode the element type.
         for (const auto& x : v) write<T>(x);
     }
-    template<typename... T> void variant(const std::variant<T...>& v) {
-        integer<std::uint8_t>(static_cast<std::uint8_t>(v.index()));
-        std::visit([this](const auto& x) { write(x); }, v);
-    }
     void counts(const std::vector<std::size_t>& values) {
         integer(static_cast<std::uint32_t>(values.size()));
         for (const auto value : values) integer<std::uint64_t>(value);
@@ -40,7 +47,7 @@ struct Writer {
     template<typename T> void write(const T& v);
 };
 
-// All wire enums in v3 are contiguous. Require explicit endpoints at every call site.
+// All wire enums in v4 are contiguous. Require explicit endpoints at every call site.
 struct Reader {
     std::span<const std::uint8_t> data;
     std::size_t pos = 0;
@@ -121,11 +128,6 @@ template<> void Writer::write(const unsigned int& v) { integer(v); }
 template<> void Writer::write(const std::uint64_t& v) { integer(v); }
 template<> void Writer::write(const bool& v) { boolean(v); }
 template<> void Writer::write(const std::vector<std::string>& v) { list(v); }
-template<> void Writer::write(const session::EndTurn&) {}
-template<> void Writer::write(const session::ContinueAfterBattle&) {}
-template<> void Writer::write(const session::SkipReward&) {}
-template<> void Writer::write(const session::RestAtCampfire&) {}
-template<> void Writer::write(const session::LeaveStation&) {}
 
 template<> void Writer::write(const RequestContext& v) {
     integer(v.id);
@@ -315,25 +317,54 @@ template<> void Writer::write(const Update& v) {
     text(v.message);
     write(v.snapshot);
 }
-template<> void Writer::write(const session::StartAdventure& v) {
-    enumeration(v.character);
-    integer(v.seed);
-    optional(v.customDeck);
-    enumeration(v.merchantPreset);
-}
-template<> void Writer::write(const session::StartBattle& v) { write(v.player); integer(v.seed); }
-template<> void Writer::write(const session::StartCoopBattle& v) { write(v.players[0]); write(v.players[1]); integer(v.seed); }
-template<> void Writer::write(const session::PlayCard& v) { integer(v.cardUid); optional(v.targetId); }
-template<> void Writer::write(const session::SelectCard& v) { integer(v.cardUid); }
-template<> void Writer::write(const session::EnterNode& v) { integer(v.nodeId); }
-template<> void Writer::write(const session::SelectReward& v) { integer<std::uint64_t>(v.choice); }
-template<> void Writer::write(const session::RestartAdventure& v) { integer(v.seed); }
-template<> void Writer::write(const session::ClaimFreeRelic& v) { text(v.relicId); }
-template<> void Writer::write(const session::BuyOffer& v) {
-    text(v.offerId);
-    boolean(v.deckIndex.has_value());
-    if (v.deckIndex) integer<std::uint64_t>(*v.deckIndex);
-}
+
+struct RequestWriter {
+    Writer& w;
+
+    void operator()(const session::StartAdventure& v) const {
+        w.enumeration(RequestTag::StartAdventure);
+        w.enumeration(v.character);
+        w.integer(v.seed);
+        w.optional(v.customDeck);
+        w.enumeration(v.merchantPreset);
+    }
+    void operator()(const session::StartBattle& v) const {
+        w.enumeration(RequestTag::StartBattle);
+        w.write(v.player);
+        w.integer(v.seed);
+    }
+    void operator()(const session::StartCoopBattle& v) const {
+        w.enumeration(RequestTag::StartCoopBattle);
+        w.write(v.players[0]);
+        w.write(v.players[1]);
+        w.integer(v.seed);
+    }
+    void operator()(session::PlayCard v) const {
+        w.enumeration(RequestTag::PlayCard);
+        w.integer(v.cardUid);
+        w.optional(v.targetId);
+    }
+    void operator()(session::EndTurn) const { w.enumeration(RequestTag::EndTurn); }
+    void operator()(session::SelectCard v) const { w.enumeration(RequestTag::SelectCard); w.integer(v.cardUid); }
+    void operator()(session::EnterNode v) const { w.enumeration(RequestTag::EnterNode); w.integer(v.nodeId); }
+    void operator()(session::ContinueAfterBattle) const { w.enumeration(RequestTag::ContinueAfterBattle); }
+    void operator()(session::SelectReward v) const {
+        w.enumeration(RequestTag::SelectReward);
+        w.integer<std::uint64_t>(v.choice);
+    }
+    void operator()(session::SkipReward) const { w.enumeration(RequestTag::SkipReward); }
+    void operator()(session::RestartAdventure v) const { w.enumeration(RequestTag::RestartAdventure); w.integer(v.seed); }
+    void operator()(const session::ClaimFreeRelic& v) const { w.enumeration(RequestTag::ClaimFreeRelic); w.text(v.relicId); }
+    void operator()(const session::BuyOffer& v) const {
+        w.enumeration(RequestTag::BuyOffer);
+        w.text(v.offerId);
+        w.boolean(v.deckIndex.has_value());
+        if (v.deckIndex) w.integer<std::uint64_t>(*v.deckIndex);
+    }
+    void operator()(session::RestAtCampfire) const { w.enumeration(RequestTag::RestAtCampfire); }
+    void operator()(session::LeaveStation) const { w.enumeration(RequestTag::LeaveStation); }
+};
+
 template<> void Writer::write(const LanSeatState& v) {
     integer(v.seatId);
     boolean(v.occupied);
@@ -639,80 +670,144 @@ template<> LanRoomError Reader::read<LanRoomError>() {
 }
 
 Request readRequest(Reader& r) {
-    const auto index = r.integer<std::uint8_t>();
-    Request result;
-    bool matched = true;
-    switch (index) {
-    case 0: {
+    switch (r.enumeration(RequestTag::StartAdventure, RequestTag::LeaveStation)) {
+    case RequestTag::StartAdventure: {
         session::StartAdventure v;
         v.character = r.enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);
         v.seed = r.integer<std::uint64_t>();
         v.customDeck = r.optional<std::vector<std::string>>();
         v.merchantPreset = r.enumeration(game::MerchantPreset::DefaultDoubaoCenter, game::MerchantPreset::LegacyV7RandomCenter);
-        result = v;
-        break;
+        return v;
     }
-    case 1: { session::StartBattle v; v.player = r.read<PlayerSetupView>(); v.seed = r.integer<std::uint64_t>(); result = v; break; }
-    case 2: { session::StartCoopBattle v; v.players[0] = r.read<PlayerSetupView>(); v.players[1] = r.read<PlayerSetupView>(); v.seed = r.integer<std::uint64_t>(); result = v; break; }
-    case 3: { session::PlayCard v; v.cardUid = r.integer<CardInstanceId>(); v.targetId = r.optional<ActorId>(); result = v; break; }
-    case 4: result = session::EndTurn{}; break;
-    case 5: { session::SelectCard v; v.cardUid = r.integer<CardInstanceId>(); result = v; break; }
-    case 6: { session::EnterNode v; v.nodeId = r.integer<int>(); result = v; break; }
-    case 7: result = session::ContinueAfterBattle{}; break;
-    case 8: { session::SelectReward v; v.choice = r.sizeValue(); result = v; break; }
-    case 9: result = session::SkipReward{}; break;
-    case 10: { session::RestartAdventure v; v.seed = r.integer<std::uint64_t>(); result = v; break; }
-    case 11: { session::ClaimFreeRelic v; v.relicId = r.text(); result = v; break; }
-    case 12: {
+    case RequestTag::StartBattle: return session::StartBattle{r.read<PlayerSetupView>(), r.integer<std::uint64_t>()};
+    case RequestTag::StartCoopBattle:
+        return session::StartCoopBattle{{r.read<PlayerSetupView>(), r.read<PlayerSetupView>()}, r.integer<std::uint64_t>()};
+    case RequestTag::PlayCard: return session::PlayCard{r.integer<CardInstanceId>(), r.optional<ActorId>()};
+    case RequestTag::EndTurn: return session::EndTurn{};
+    case RequestTag::SelectCard: return session::SelectCard{r.integer<CardInstanceId>()};
+    case RequestTag::EnterNode: return session::EnterNode{r.integer<int>()};
+    case RequestTag::ContinueAfterBattle: return session::ContinueAfterBattle{};
+    case RequestTag::SelectReward: return session::SelectReward{r.sizeValue()};
+    case RequestTag::SkipReward: return session::SkipReward{};
+    case RequestTag::RestartAdventure: return session::RestartAdventure{r.integer<std::uint64_t>()};
+    case RequestTag::ClaimFreeRelic: return session::ClaimFreeRelic{r.text()};
+    case RequestTag::BuyOffer: {
         session::BuyOffer v;
         v.offerId = r.text();
         if (r.boolean()) v.deckIndex = r.sizeValue();
-        result = v;
-        break;
+        return v;
     }
-    case 13: result = session::RestAtCampfire{}; break;
-    case 14: result = session::LeaveStation{}; break;
-    default: matched = false;
+    case RequestTag::RestAtCampfire: return session::RestAtCampfire{};
+    case RequestTag::LeaveStation: return session::LeaveStation{};
     }
-    if (!matched) r.ok = false;
-    return result;
+    r.ok = false;
+    return {};
+}
+
+// The redundant context and presence flags exist only in the v4 byte layout.
+struct MessageWriter {
+    Writer& w;
+
+    void header(MessageKind kind, std::uint64_t id = 0, std::uint64_t sequence = 0,
+                const RequestContext& context = {}, std::string_view name = {}) const {
+        w.integer(protocolVersion);
+        w.enumeration(kind);
+        w.integer(id);
+        w.integer(sequence);
+        w.text(name);
+        w.write(context);
+    }
+
+    void operator()(const Hello& hello) const {
+        header(MessageKind::Hello, 0, 0, {}, hello.playerName);
+        w.boolean(false);
+        w.boolean(false);
+    }
+    void operator()(const RequestMessage& m) const {
+        header(MessageKind::Request, m.context.id, m.context.sequence, m.context);
+        w.boolean(true);
+        std::visit(RequestWriter{w}, m.request);
+        w.boolean(false);
+    }
+    void operator()(const UpdateMessage& m) const {
+        header(MessageKind::Update, m.update.context.id, m.sequence, m.update.context);
+        w.boolean(false);
+        w.boolean(true);
+        w.write(m.update);
+    }
+    void operator()(const LanRoomCommand& cmd) const {
+        header(MessageKind::RoomCommand);
+        w.boolean(true);
+        w.write(cmd);
+    }
+    void operator()(const LanRoomState& room) const {
+        header(MessageKind::RoomState, 0, room.roomRevision);
+        w.boolean(true);
+        w.write(room);
+    }
+    void operator()(const LanRoomError& error) const {
+        header(MessageKind::RoomError);
+        w.boolean(true);
+        w.write(error);
+    }
+    void operator()(Ping ping) const { header(MessageKind::Ping, ping.requestId, ping.sequence); }
+    void operator()(Pong pong) const { header(MessageKind::Pong, pong.requestId, pong.sequence); }
+};
+
+std::optional<WireMessage> readMessage(Reader& r) {
+    const auto kind = r.enumeration(MessageKind::Request, MessageKind::Pong);
+    const auto id = r.integer<std::uint64_t>();
+    const auto sequence = r.integer<std::uint64_t>();
+    auto name = r.text();
+    auto context = r.read<RequestContext>();
+    if (!r.ok || (kind != MessageKind::Hello && !name.empty())) return std::nullopt;
+
+    switch (kind) {
+    case MessageKind::Hello:
+        if (r.boolean() || r.boolean()) return std::nullopt;
+        return Hello{std::move(name)};
+    case MessageKind::Request: {
+        if (id != context.id || sequence != context.sequence || !r.boolean()) return std::nullopt;
+        auto request = readRequest(r);
+        if (r.boolean()) return std::nullopt;
+        return RequestMessage{std::move(context), std::move(request)};
+    }
+    case MessageKind::Update: {
+        if (r.boolean() || !r.boolean()) return std::nullopt;
+        auto update = r.read<Update>();
+        if (id != update.context.id || context != update.context) return std::nullopt;
+        return UpdateMessage{sequence, std::move(update)};
+    }
+    case MessageKind::RoomCommand:
+        if (!r.boolean()) return std::nullopt;
+        return r.read<LanRoomCommand>();
+    case MessageKind::RoomState:
+        if (!r.boolean()) return std::nullopt;
+        return r.read<LanRoomState>();
+    case MessageKind::RoomError:
+        if (!r.boolean()) return std::nullopt;
+        return r.read<LanRoomError>();
+    case MessageKind::Ping: return Ping{id, sequence};
+    case MessageKind::Pong: return Pong{id, sequence};
+    }
+    return std::nullopt;
 }
 
 } // namespace
 
 std::vector<std::uint8_t> MessageCodec::encode(const WireMessage& message) {
     Writer w;
-    w.integer(protocolVersion);
-    w.enumeration(message.kind);
-    w.integer(message.requestId);
-    w.integer(message.sequence);
-    w.text(message.hello);
-    w.write(message.context);
-    if (message.kind == MessageKind::Request || message.kind == MessageKind::Update || message.kind == MessageKind::Hello) {
-        w.boolean(message.request.has_value());
-        if (message.request) w.variant(*message.request);
-        w.boolean(message.update.has_value());
-        if (message.update) w.write(*message.update);
-    } else if (message.kind == MessageKind::RoomCommand) {
-        w.boolean(message.roomCommand.has_value());
-        if (message.roomCommand) w.write(*message.roomCommand);
-    } else if (message.kind == MessageKind::RoomState) {
-        w.boolean(message.roomState.has_value());
-        if (message.roomState) w.write(*message.roomState);
-    } else if (message.kind == MessageKind::RoomError) {
-        w.boolean(message.roomError.has_value());
-        if (message.roomError) w.write(*message.roomError);
-    }
-    return w.data;
+    std::visit(MessageWriter{w}, message);
+    return std::move(w.data);
 }
 
 std::vector<std::uint8_t> MessageCodec::encodeFrame(const WireMessage& message) {
-    const auto bytes = encode(message);
-    std::vector<std::uint8_t> frame(4);
-    const auto length = static_cast<std::uint32_t>(bytes.size());
-    for (unsigned i = 0; i < 4; ++i) frame[i] = static_cast<std::uint8_t>(length >> (i * 8));
-    frame.insert(frame.end(), bytes.begin(), bytes.end());
-    return frame;
+    Writer w;
+    w.data.resize(4);
+    std::visit(MessageWriter{w}, message);
+    const auto length = static_cast<std::uint32_t>(w.data.size() - 4);
+    for (unsigned i = 0; i < 4; ++i) w.data[i] = static_cast<std::uint8_t>(length >> (i * 8));
+    return std::move(w.data);
 }
 
 std::optional<std::uint32_t> MessageCodec::peekVersion(std::span<const std::uint8_t> bytes) {
@@ -725,30 +820,9 @@ std::optional<WireMessage> MessageCodec::decode(std::span<const std::uint8_t> by
     if (bytes.size() > maxMessageBytes) return std::nullopt;
     Reader r{bytes};
     if (r.integer<std::uint32_t>() != protocolVersion) return std::nullopt;
-    WireMessage m;
-    m.kind = r.enumeration(MessageKind::Request, MessageKind::Pong);
-    m.requestId = r.integer<std::uint64_t>();
-    m.sequence = r.integer<std::uint64_t>();
-    m.hello = r.text();
-    m.context = r.read<RequestContext>();
-    if (!r.ok) return std::nullopt;
-    if (m.kind == MessageKind::Request || m.kind == MessageKind::Update || m.kind == MessageKind::Hello) {
-        if (r.boolean() != (m.kind == MessageKind::Request)) return std::nullopt;
-        if (m.kind == MessageKind::Request) m.request = readRequest(r);
-        if (!r.ok || r.boolean() != (m.kind == MessageKind::Update)) return std::nullopt;
-        if (m.kind == MessageKind::Update) m.update = r.read<Update>();
-    } else if (m.kind == MessageKind::RoomCommand) {
-        if (!r.boolean()) return std::nullopt;
-        m.roomCommand = r.read<LanRoomCommand>();
-    } else if (m.kind == MessageKind::RoomState) {
-        if (!r.boolean()) return std::nullopt;
-        m.roomState = r.read<LanRoomState>();
-    } else if (m.kind == MessageKind::RoomError) {
-        if (!r.boolean()) return std::nullopt;
-        m.roomError = r.read<LanRoomError>();
-    }
+    auto message = readMessage(r);
     if (!r.ok || r.pos != bytes.size()) return std::nullopt;
-    return m;
+    return message;
 }
 
 void FrameBuffer::append(std::span<const std::uint8_t> bytes) {

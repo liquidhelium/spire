@@ -24,7 +24,7 @@ public:
     void submit(session::RequestContext, session::Request) override;
     [[nodiscard]] std::vector<session::Update> drainUpdates() override;
     void disconnect() override;
-    void receive(std::span<const std::uint8_t> bytes);
+    void receive(UpdateMessage&& message);
     void markDisconnected(std::string reason);
 
 private:
@@ -46,7 +46,7 @@ public:
     void detach(session::ActorId playerId);
     void attachLocalSink(session::ActorId playerId, std::function<void(session::Update)> sink);
     void detachLocalSink(session::ActorId playerId);
-    void receive(session::ActorId playerId, std::span<const std::uint8_t> bytes);
+    void receive(session::ActorId playerId, const RequestMessage& message);
     void submitLocal(session::ActorId playerId, session::RequestContext context, session::Request request);
     void publish(session::RequestContext context, session::Update update);
 

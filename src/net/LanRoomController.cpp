@@ -1,4 +1,5 @@
 #include "spire/net/LanRoomController.hpp"
+#include "spire/net/RemoteGameSession.hpp"
 
 #include "spire/game/run/Adventure.hpp"
 
@@ -203,13 +204,9 @@ void LanRoomController::bindTransportCallbacks() {
     transport_->onMessage = [this](std::span<const std::uint8_t> bytes) { onTransportMessage(bytes); };
     if (role_ == LanRole::Host) {
         transport_->onRejectExtraConnection = [] {
-            return MessageCodec::encodeFrame(WireMessage{
-                .kind = MessageKind::RoomError,
-                .roomError = LanRoomError{
-                    .code = LanRoomErrorCode::RoomFull,
-                    .expectedVersion = protocolVersion,
-                    .message = "房间已满（最多 2 名玩家）",
-                },
+            return MessageCodec::encodeFrame(LanRoomError{
+                .code = LanRoomErrorCode::RoomFull,
+                .message = "房间已满（最多 2 名玩家）",
             });
         };
     }
@@ -370,14 +367,7 @@ void LanRoomController::selectCharacter(game::CharacterId character) {
             lastError_ = "当前阶段不能更换角色";
             return;
         }
-        sendWire(WireMessage{
-            .kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{
-                .kind = LanRoomCommandKind::SelectCharacter,
-                .character = character,
-                .ready = false,
-            },
-        });
+        sendWire(LanRoomCommand{.kind = LanRoomCommandKind::SelectCharacter, .character = character});
     }
 }
 
@@ -398,14 +388,7 @@ void LanRoomController::setReady(bool ready) {
             lastError_ = "请先选择角色后再准备";
             return;
         }
-        sendWire(WireMessage{
-            .kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{
-                .kind = LanRoomCommandKind::SetReady,
-                .character = std::nullopt,
-                .ready = ready,
-            },
-        });
+        sendWire(LanRoomCommand{.kind = LanRoomCommandKind::SetReady, .ready = ready});
     }
 }
 
@@ -417,10 +400,7 @@ void LanRoomController::startBattle(std::optional<std::uint64_t> seedOverride) {
         // Guests cannot start the battle; even if requested, send command so host rejects explicitly.
         lastError_ = "仅房主可以开始战斗";
         if (roomState_.phase == LanRoomPhase::Lobby) {
-            sendWire(WireMessage{
-                .kind = MessageKind::RoomCommand,
-                .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::StartBattle},
-            });
+            sendWire(LanRoomCommand{.kind = LanRoomCommandKind::StartBattle});
         }
     }
 }
@@ -431,20 +411,14 @@ void LanRoomController::confirmReturnToLobby() {
     if (role_ == LanRole::Host) {
         handleHostRoomCommand(kHostSeatId, LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby});
     } else if (role_ == LanRole::Guest) {
-        sendWire(WireMessage{
-            .kind = MessageKind::RoomCommand,
-            .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby},
-        });
+        sendWire(LanRoomCommand{.kind = LanRoomCommandKind::ConfirmReturnLobby});
     }
 }
 
 void LanRoomController::leaveRoom() {
     if (transport_ && transport_->connection() && transport_->connection()->connected()) {
         if (role_ == LanRole::Guest) {
-            sendWire(WireMessage{
-                .kind = MessageKind::RoomCommand,
-                .roomCommand = LanRoomCommand{.kind = LanRoomCommandKind::LeaveRoom},
-            });
+            sendWire(LanRoomCommand{.kind = LanRoomCommandKind::LeaveRoom});
             transport_->poll();
         } else if (role_ == LanRole::Host) {
             sendRoomErrorToGuest(LanRoomErrorCode::PeerLeft, "房主已关闭房间");
@@ -519,11 +493,8 @@ void LanRoomController::poll(float) {
         && transport_->connection()->connected()) {
         if (now - lastPingSentAt_ >= heartbeatInterval_) {
             lastPingSentAt_ = now;
-            sendWire(WireMessage{
-                .kind = MessageKind::Ping,
-                .requestId = ++pingSequence_,
-                .sequence = pingSequence_,
-            });
+            ++pingSequence_;
+            sendWire(Ping{pingSequence_, pingSequence_});
         }
         if (now - lastTrafficAt_ >= heartbeatTimeout_) {
             if (role_ == LanRole::Host && (roomState_.phase == LanRoomPhase::Lobby || roomState_.phase == LanRoomPhase::Hosting)) {
@@ -564,10 +535,7 @@ void LanRoomController::onTransportConnectionChanged(bool connected) {
             lastPingSentAt_ = now;
             remoteSession_ = std::make_shared<RemoteGameSession>(transport_->connection());
             statusText_ = "TCP 已连接，正在进行房间握手...";
-            sendWire(WireMessage{
-                .kind = MessageKind::Hello,
-                .hello = localPlayerName_,
-            });
+            sendWire(Hello{localPlayerName_});
         } else {
             if (pendingFatalDisconnectReason_) return;
             if (roomState_.phase == LanRoomPhase::Connecting && !disconnected_) {
@@ -591,38 +559,43 @@ void LanRoomController::onTransportConnectionChanged(bool connected) {
 }
 
 void LanRoomController::onTransportMessage(std::span<const std::uint8_t> bytes) {
-    lastTrafficAt_ = Clock::now();
-    if (role_ == LanRole::Host) {
-        handleHostMessage(bytes);
-    } else if (role_ == LanRole::Guest) {
-        handleGuestMessage(bytes);
-    }
-}
-
-void LanRoomController::handleHostMessage(std::span<const std::uint8_t> bytes) {
-    const auto decoded = MessageCodec::decode(bytes);
-    if (!decoded) {
-        if (const auto ver = MessageCodec::peekVersion(bytes); ver && *ver != protocolVersion) {
+    auto message = MessageCodec::decode(bytes);
+    if (!message) {
+        const auto ver = MessageCodec::peekVersion(bytes);
+        if (!ver || *ver == protocolVersion) return;
+        if (role_ == LanRole::Host) {
             const std::string msg = "协议版本不兼容（房主 v" + std::to_string(protocolVersion)
                 + "，访客 v" + std::to_string(*ver) + "）";
             sendRoomErrorToGuest(LanRoomErrorCode::VersionMismatch, msg);
             if (transport_) transport_->poll();
             handleGuestDisconnectedOnHost(msg);
+        } else if (role_ == LanRole::Guest) {
+            triggerFatalDisconnect("协议版本不兼容（本地 v" + std::to_string(protocolVersion)
+                + "，房主 v" + std::to_string(*ver) + "）");
         }
         return;
     }
 
-    switch (decoded->kind) {
-    case MessageKind::Hello: {
+    lastTrafficAt_ = Clock::now();
+    if (const auto* ping = std::get_if<Ping>(&*message)) {
+        sendWire(Pong{ping->requestId, ping->sequence});
+    } else if (role_ == LanRole::Host) {
+        handleHostMessage(*message);
+    } else if (role_ == LanRole::Guest) {
+        handleGuestMessage(std::move(*message));
+    }
+}
+
+void LanRoomController::handleHostMessage(const WireMessage& message) {
+    if (const auto* hello = std::get_if<Hello>(&message)) {
         if (handshakeCompleted_) return;
         handshakeCompleted_ = true;
-        lastTrafficAt_ = Clock::now();
         lastPingSentAt_ = lastTrafficAt_;
         roomState_.seats[1] = LanSeatState{
             .seatId = kGuestSeatId,
             .occupied = true,
             .connected = true,
-            .playerName = decoded->hello.empty() ? "访客" : decoded->hello,
+            .playerName = hello->playerName.empty() ? "访客" : hello->playerName,
             .character = std::nullopt,
             .ready = false,
             .returnConfirmed = false,
@@ -636,97 +609,43 @@ void LanRoomController::handleHostMessage(std::span<const std::uint8_t> bytes) {
             hostSession_->attach(kGuestSeatId, transport_->connection());
         }
         sendRoomStateToGuest();
-        break;
+        return;
     }
-    case MessageKind::RoomCommand: {
-        if (!handshakeCompleted_ || !decoded->roomCommand) return;
-        handleHostRoomCommand(kGuestSeatId, *decoded->roomCommand);
-        break;
-    }
-    case MessageKind::Request: {
-        if (!handshakeCompleted_) return;
+
+    if (!handshakeCompleted_) return;
+    if (const auto* command = std::get_if<LanRoomCommand>(&message)) {
+        handleHostRoomCommand(kGuestSeatId, *command);
+    } else if (const auto* request = std::get_if<RequestMessage>(&message)) {
         if (roomState_.phase != LanRoomPhase::InBattle) {
             sendRoomErrorToGuest(LanRoomErrorCode::InvalidState, "当前不在战斗阶段，拒绝战斗指令");
             return;
         }
         if (hostSession_) {
-            hostSession_->receive(kGuestSeatId, bytes);
+            hostSession_->receive(kGuestSeatId, *request);
             syncHostBattleCompletion();
         }
-        break;
-    }
-    case MessageKind::Ping: {
-        sendWire(WireMessage{
-            .kind = MessageKind::Pong,
-            .requestId = decoded->requestId,
-            .sequence = decoded->sequence,
-        });
-        break;
-    }
-    case MessageKind::Pong:
-        break;
-    default:
-        break;
     }
 }
 
-void LanRoomController::handleGuestMessage(std::span<const std::uint8_t> bytes) {
-    const auto decoded = MessageCodec::decode(bytes);
-    if (!decoded) {
-        if (const auto ver = MessageCodec::peekVersion(bytes); ver && *ver != protocolVersion) {
-            triggerFatalDisconnect("协议版本不兼容（本地 v" + std::to_string(protocolVersion)
-                + "，房主 v" + std::to_string(*ver) + "）");
-        }
-        return;
-    }
-
-    switch (decoded->kind) {
-    case MessageKind::RoomState: {
-        if (!decoded->roomState) return;
-        const bool enteringLobby = (roomState_.phase != LanRoomPhase::Lobby
-            && decoded->roomState->phase == LanRoomPhase::Lobby);
+void LanRoomController::handleGuestMessage(WireMessage&& message) {
+    if (auto* state = std::get_if<LanRoomState>(&message)) {
+        const bool enteringLobby = roomState_.phase != LanRoomPhase::Lobby && state->phase == LanRoomPhase::Lobby;
         handshakeCompleted_ = true;
-        setPhase(decoded->roomState->phase);
-        roomState_ = *decoded->roomState;
+        setPhase(state->phase);
+        roomState_ = std::move(*state);
         roomState_.assignedSeatId = kGuestSeatId;
         localSeatId_ = kGuestSeatId;
-        if (!roomState_.statusNotice.empty()) {
-            statusText_ = roomState_.statusNotice;
+        if (!roomState_.statusNotice.empty()) statusText_ = roomState_.statusNotice;
+        if (enteringLobby) lastError_.clear();
+    } else if (const auto* err = std::get_if<LanRoomError>(&message)) {
+        lastError_ = err->message;
+        if (err->code == LanRoomErrorCode::RoomFull
+            || err->code == LanRoomErrorCode::VersionMismatch
+            || err->code == LanRoomErrorCode::PeerLeft) {
+            triggerFatalDisconnect(err->message);
         }
-        if (enteringLobby) {
-            lastError_.clear();
-        }
-        break;
-    }
-    case MessageKind::RoomError: {
-        if (!decoded->roomError) return;
-        const auto& err = *decoded->roomError;
-        lastError_ = err.message;
-        if (err.code == LanRoomErrorCode::RoomFull
-            || err.code == LanRoomErrorCode::VersionMismatch
-            || err.code == LanRoomErrorCode::PeerLeft) {
-            triggerFatalDisconnect(err.message);
-        }
-        break;
-    }
-    case MessageKind::Update: {
-        if (remoteSession_) {
-            remoteSession_->receive(bytes);
-        }
-        break;
-    }
-    case MessageKind::Ping: {
-        sendWire(WireMessage{
-            .kind = MessageKind::Pong,
-            .requestId = decoded->requestId,
-            .sequence = decoded->sequence,
-        });
-        break;
-    }
-    case MessageKind::Pong:
-        break;
-    default:
-        break;
+    } else if (auto* update = std::get_if<UpdateMessage>(&message)) {
+        if (remoteSession_) remoteSession_->receive(std::move(*update));
     }
 }
 
@@ -965,23 +884,12 @@ void LanRoomController::sendRoomStateToGuest() {
     if (role_ != LanRole::Host || !handshakeCompleted_) return;
     LanRoomState guestCopy = roomState_;
     guestCopy.assignedSeatId = kGuestSeatId;
-    sendWire(WireMessage{
-        .kind = MessageKind::RoomState,
-        .sequence = roomState_.roomRevision,
-        .roomState = std::move(guestCopy),
-    });
+    sendWire(std::move(guestCopy));
 }
 
 void LanRoomController::sendRoomErrorToGuest(LanRoomErrorCode code, std::string message) {
     if (role_ != LanRole::Host) return;
-    sendWire(WireMessage{
-        .kind = MessageKind::RoomError,
-        .roomError = LanRoomError{
-            .code = code,
-            .expectedVersion = protocolVersion,
-            .message = std::move(message),
-        },
-    });
+    sendWire(LanRoomError{.code = code, .message = std::move(message)});
 }
 
 bool LanRoomController::sendRawFrameForTest(std::span<const std::uint8_t> framedBytes) {

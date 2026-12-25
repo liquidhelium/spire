@@ -1,8 +1,8 @@
 #pragma once
 
+#include "spire/game/battle/BattleEvent.hpp"
 #include "spire/game/battle/Types.hpp"
-#include "spire/game/run/Adventure.hpp"
-#include "spire/game/battle/Combatant.hpp"
+#include "spire/game/run/Types.hpp"
 
 #include <array>
 #include <cstdint>
@@ -47,7 +47,15 @@ enum class SessionError {
     StationActionRejected,
 };
 
-struct RequestContext { std::uint64_t id = 0; std::uint64_t sequence = 0; std::string scopeId; ActorId playerId = 0; std::string battleId; };
+struct RequestContext {
+    std::uint64_t id = 0;
+    std::uint64_t sequence = 0;
+    std::string scopeId;
+    ActorId playerId = 0;
+    std::string battleId;
+
+    bool operator==(const RequestContext&) const = default;
+};
 struct PlayerSetupView {
     ActorId id = 0;
     std::string name;

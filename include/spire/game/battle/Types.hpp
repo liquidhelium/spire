@@ -458,6 +458,26 @@ enum class CharacterId { BigFatFish, SmallFatFish };
     return n < 0 ? 0 : n > limit ? limit : static_cast<int>(n);
 }
 
+struct StatusEntry {
+    StatusType type = StatusType::Poison;
+    int stacks = 0;
+};
+
+enum class EnemyIntentKind {
+    Attack,
+    HeavyAttack,
+    Defend,
+    AttackDefend,
+    AllyDefend,
+    Charge,
+    Stun,
+    Buff,
+    Debuff,
+    Rage,
+};
+
+enum class SelectionKind { ExhaustHand, UpgradeHand, RecoverDiscard };
+
 enum class DamagePattern { Fixed, CurrentBlock, RepeatIfPoisoned, EnergyRounds };
 enum class DamageKind { Attack, Effect, Piercing };
 

@@ -1,7 +1,7 @@
 #include "spire/session/LocalGameSession.hpp"
-#include "spire/game/battle/Action.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <tuple>
 #include <utility>
 
@@ -9,6 +9,7 @@ namespace spire::session {
 
 std::vector<CardView> battleCardViews(const std::vector<game::CardInstance>& cards, const game::BattleEngine& engine) {
     std::vector<CardView> result;
+    result.reserve(cards.size());
     for (const auto& card : cards) {
         if (!card.def) continue;
         const auto* player = engine.findPlayer(card.ownerId);
@@ -50,192 +51,215 @@ game::PlayerSetup makePlayer(const PlayerSetupView& view) {
     return {.name=view.name,.maxHp=view.maxHp,.maxEnergy=view.maxEnergy,.drawPerTurn=view.drawPerTurn,.starterDeckIds=view.deckIds};
 }
 
+std::string battleId(std::uint64_t number) {
+    return "battle-" + std::to_string(number);
+}
 } // namespace
 
-LocalGameSession::LocalGameSession() : registry_(game::CardRegistry::createOfficialRegistry()) {}
+LocalGameSession::StandaloneBattle::StandaloneBattle(std::uint64_t initialSeed, std::span<PlayerSetupView> players)
+    : seed(initialSeed), engine(registry, seed),
+      openingPlayers(std::make_move_iterator(players.begin()), std::make_move_iterator(players.end())) {
+    for (auto& player : openingPlayers) player.id = engine.addPlayer(makePlayer(player));
+    if (openingPlayers.size() == 2) {
+        engine.addEnemy({"巡逻兵", 30, std::make_unique<game::BasicAttackEnemyAI>(7, "攻击"), "compliance_sentinel"});
+    }
+    engine.addEnemy({"狂暴怪", 24, std::make_unique<game::ReactiveBruteAI>(), "ban_enforcer"});
+    engine.startBattle();
+}
+
+game::BattleEngine* LocalGameSession::currentBattle() {
+    if (auto* run = std::get_if<game::AdventureRun>(&mode_)) return run->activeBattle();
+    if (auto* standalone = std::get_if<StandaloneBattle>(&mode_)) return &standalone->engine;
+    return nullptr;
+}
+
+std::string LocalGameSession::scopeId() const {
+    if (const auto* run = std::get_if<game::AdventureRun>(&mode_)) return "adventure:" + std::to_string(run->config().seed);
+    if (const auto* standalone = std::get_if<StandaloneBattle>(&mode_)) return "battle:" + std::to_string(standalone->seed);
+    return {};
+}
 
 RequestContext LocalGameSession::nextContext(ActorId playerId) {
     const auto id = nextRequestId_++;
-    return {id, id, current_.scopeId, playerId, current_.battleId};
+    return {id, id, scopeId(), playerId, currentBattle() ? battleId(battleNumber_) : std::string{}};
 }
 
 void LocalGameSession::submit(RequestContext context, Request request) {
-    if (inRequest_) { pending_.push_back({context,false,SessionError::ReentrancyNotAllowed,"结算中，请稍后操作",current_}); return; }
-    struct Guard { bool& f; Guard(bool& v) : f(v) { f = true; } ~Guard() { f = false; } } guard{inRequest_};
-    const auto previousBattle = battleId_;
-    const auto start = currentBattle() ? currentBattle()->eventLog().size() : 0;
-    const auto pendingBefore = pending_.size();
-    std::visit([this, &context](auto& command) { process(context, command); }, request);
-    current_ = makeSnapshot(previousBattle == battleId_ ? start : 0);
-    if (pending_.size() > pendingBefore && pending_.back().context.id == context.id) pending_.back().snapshot = current_;
-    else pending_.push_back({context,true,SessionError::None,{},current_});
+    if (inRequest_) {
+        pending_.push_back({std::move(context), false, SessionError::ReentrancyNotAllowed, "结算中，请稍后操作", snapshot()});
+        return;
+    }
+    struct Guard {
+        bool& flag;
+        explicit Guard(bool& f) : flag(f) { flag = true; }
+        ~Guard() { flag = false; }
+    } guard{inRequest_};
+
+    const auto previousBattle = battleNumber_;
+    const auto* battle = currentBattle();
+    const auto start = battle ? battle->eventLog().size() : 0;
+    Result result;
+    if (!context.battleId.empty() && (!battle || context.battleId != battleId(battleNumber_))) {
+        result = {SessionError::InvalidRequest, "请求不属于当前战斗"};
+    } else {
+        result = std::visit([this, &context](auto& command) {
+            return process(context.playerId, std::move(command));
+        }, request);
+    }
+    const bool accepted = result.error == SessionError::None;
+    if (accepted) ++revision_;
+    pending_.push_back({std::move(context), accepted, result.error, std::move(result.message),
+                        makeSnapshot(previousBattle == battleNumber_ ? start : 0)});
 }
 
-void LocalGameSession::process(RequestContext, StartAdventure start) {
-    game::AdventureConfig cfg{
+LocalGameSession::Result LocalGameSession::fromBattle(game::CommandResult result) {
+    if (result.ok) return {};
+    return {sessionError(result.error), std::move(result.debugMessage)};
+}
+
+LocalGameSession::Result LocalGameSession::fromStation(game::StationCommandResult result) {
+    if (result.ok) return {};
+    return {SessionError::StationActionRejected, std::move(result.message)};
+}
+
+LocalGameSession::Result LocalGameSession::process(ActorId, StartAdventure start) {
+    mode_.emplace<game::AdventureRun>(game::AdventureConfig{
         .character = start.character,
         .seed = start.seed,
-        .startingHp = std::nullopt,
-        .customStarterDeckIds = start.customDeck,
-        .customStarterRelicIds = std::nullopt,
+        .customStarterDeckIds = std::move(start.customDeck),
         .merchantPreset = start.merchantPreset,
-    };
-    adventure_ = std::make_unique<game::AdventureRun>(std::move(cfg));
-    battle_.reset(); openingPlayers_.clear(); battleId_.clear();
-    seed_ = start.seed; playerIds_ = {1}; ++revision_;
+    });
+    return {};
 }
 
-void LocalGameSession::process(RequestContext, StartBattle start) {
-    seed_ = start.seed; adventure_.reset(); battle_ = std::make_unique<game::BattleEngine>(registry_, seed_);
-    start.player.id = battle_->addPlayer(makePlayer(start.player));
-    playerIds_ = {start.player.id};
-    openingPlayers_ = {start.player};
-    battleId_ = "battle-" + std::to_string(++battleNumber_);
-    battle_->addEnemy({"狂暴怪", 24, std::make_unique<game::ReactiveBruteAI>(), "ban_enforcer"});
-    battle_->startBattle(); ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, StartBattle start) {
+    mode_.emplace<StandaloneBattle>(start.seed, std::span{&start.player, 1});
+    ++battleNumber_;
+    return {};
 }
 
-void LocalGameSession::process(RequestContext, StartCoopBattle start) {
-    seed_ = start.seed; adventure_.reset(); battle_ = std::make_unique<game::BattleEngine>(registry_, seed_);
-    playerIds_.clear();
-    for (auto& player : start.players) {
-        player.id = battle_->addPlayer(makePlayer(player));
-        playerIds_.push_back(player.id);
-    }
-    openingPlayers_.assign(start.players.begin(), start.players.end());
-    battleId_ = "battle-" + std::to_string(++battleNumber_);
-    battle_->addEnemy({"巡逻兵", 30, std::make_unique<game::BasicAttackEnemyAI>(7, "攻击"), "compliance_sentinel"});
-    battle_->addEnemy({"狂暴怪", 24, std::make_unique<game::ReactiveBruteAI>(), "ban_enforcer"});
-    battle_->startBattle(); ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, StartCoopBattle start) {
+    mode_.emplace<StandaloneBattle>(start.seed, start.players);
+    ++battleNumber_;
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, PlayCard p) {
-    auto* battle = adventure_ ? adventure_->activeBattle() : battle_.get();
-    if (!battle) { fail(c, SessionError::WrongPhase, "当前没有战斗"); return; }
-    auto r = battle->submitPlayCard({c.playerId, p.cardUid, p.targetId});
-    if (!r.ok) fail(c, sessionError(r.error), r.debugMessage); else ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId player, PlayCard card) {
+    auto* battle = currentBattle();
+    if (!battle) return {SessionError::WrongPhase, "当前没有战斗"};
+    return fromBattle(battle->submitPlayCard({player, card.cardUid, card.targetId}));
 }
 
-void LocalGameSession::process(RequestContext c, EndTurn) {
-    auto* battle = adventure_ ? adventure_->activeBattle() : battle_.get();
-    if (!battle) { fail(c, SessionError::WrongPhase, "当前没有战斗"); return; }
-    auto r = battle->submitEndTurn({c.playerId});
-    if (!r.ok) fail(c, sessionError(r.error), r.debugMessage); else ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId player, EndTurn) {
+    auto* battle = currentBattle();
+    if (!battle) return {SessionError::WrongPhase, "当前没有战斗"};
+    return fromBattle(battle->submitEndTurn({player}));
 }
 
-void LocalGameSession::process(RequestContext c, SelectCard s) {
-    auto* battle = adventure_ ? adventure_->activeBattle() : battle_.get();
-    if (!battle) { fail(c, SessionError::WrongPhase, "当前没有战斗"); return; }
-    auto r = battle->submitCardSelection({c.playerId, s.cardUid});
-    if (!r.ok) fail(c, sessionError(r.error), r.debugMessage); else ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId player, SelectCard card) {
+    auto* battle = currentBattle();
+    if (!battle) return {SessionError::WrongPhase, "当前没有战斗"};
+    return fromBattle(battle->submitCardSelection({player, card.cardUid}));
 }
 
-void LocalGameSession::process(RequestContext c, EnterNode n) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    if (adventure_->phase() == game::RunPhase::InBattle && adventure_->activeNodeId() == n.nodeId) { ++revision_; return; }
-    if (!adventure_->enterNodeStationOrBattle(n.nodeId)) { fail(c, SessionError::WrongPhase, "该节点当前不可进入"); return; }
-    if (adventure_->phase() == game::RunPhase::InBattle && adventure_->activeBattle()) {
-        const auto& hero = adventure_->activeBattle()->players().front();
-        openingPlayers_ = {{hero.id, hero.name, adventure_->config().character, hero.maxHp,
-                            hero.maxEnergy, hero.drawPerTurn, adventure_->masterDeck()}};
-        playerIds_ = {hero.id};
-        battleId_ = "battle-" + std::to_string(++battleNumber_);
-    } else {
-        battleId_.clear();
-        openingPlayers_.clear();
-    }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, EnterNode node) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    if (run->phase() == game::RunPhase::InBattle && run->activeNodeId() == node.nodeId) return {};
+    if (!run->enterNodeStationOrBattle(node.nodeId)) return {SessionError::WrongPhase, "该节点当前不可进入"};
+    if (run->activeBattle()) ++battleNumber_;
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, ContinueAfterBattle) {
-    if (!adventure_ || !adventure_->finishActiveBattle()) { fail(c, SessionError::WrongPhase, "战斗尚未结束"); return; }
-    battleId_.clear(); openingPlayers_.clear(); ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, ContinueAfterBattle) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run || !run->finishActiveBattle()) return {SessionError::WrongPhase, "战斗尚未结束"};
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, SelectReward r) {
-    if (!adventure_ || !adventure_->selectRewardCard(r.choice)) { fail(c, SessionError::WrongPhase, "当前不能选择该奖励"); return; }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, SelectReward reward) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run || !run->selectRewardCard(reward.choice)) return {SessionError::WrongPhase, "当前不能选择该奖励"};
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, SkipReward) {
-    if (!adventure_ || !adventure_->skipReward()) { fail(c, SessionError::WrongPhase, "当前不能跳过奖励"); return; }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, SkipReward) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run || !run->skipReward()) return {SessionError::WrongPhase, "当前不能跳过奖励"};
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, RestartAdventure r) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    auto cfg = adventure_->config();
-    cfg.seed = r.seed;
-    adventure_ = std::make_unique<game::AdventureRun>(cfg);
-    seed_ = r.seed; battleId_.clear(); openingPlayers_.clear(); ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, RestartAdventure restart) {
+    const auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    auto cfg = run->config();
+    cfg.seed = restart.seed;
+    mode_.emplace<game::AdventureRun>(std::move(cfg));
+    return {};
 }
 
-void LocalGameSession::process(RequestContext c, ClaimFreeRelic r) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    auto res = adventure_->claimFreeRelic(r.relicId);
-    if (!res.ok) { fail(c, SessionError::StationActionRejected, res.message); return; }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, const ClaimFreeRelic& claim) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    return fromStation(run->claimFreeRelic(claim.relicId));
 }
 
-void LocalGameSession::process(RequestContext c, BuyOffer b) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    auto res = adventure_->buyOffer(b.offerId, b.deckIndex);
-    if (!res.ok) { fail(c, SessionError::StationActionRejected, res.message); return; }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, const BuyOffer& offer) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    return fromStation(run->buyOffer(offer.offerId, offer.deckIndex));
 }
 
-void LocalGameSession::process(RequestContext c, RestAtCampfire) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    auto res = adventure_->restAtCampfire();
-    if (!res.ok) { fail(c, SessionError::StationActionRejected, res.message); return; }
-    ++revision_;
+LocalGameSession::Result LocalGameSession::process(ActorId, RestAtCampfire) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    return fromStation(run->restAtCampfire());
 }
 
-void LocalGameSession::process(RequestContext c, LeaveStation) {
-    if (!adventure_) { fail(c, SessionError::WrongPhase, "当前没有冒险"); return; }
-    auto res = adventure_->leaveStation();
-    if (!res.ok) { fail(c, SessionError::StationActionRejected, res.message); return; }
-    ++revision_;
-}
-
-void LocalGameSession::fail(RequestContext c, SessionError e, std::string m) {
-    pending_.push_back({c, false, e, std::move(m), current_});
+LocalGameSession::Result LocalGameSession::process(ActorId, LeaveStation) {
+    auto* run = std::get_if<game::AdventureRun>(&mode_);
+    if (!run) return {SessionError::WrongPhase, "当前没有冒险"};
+    return fromStation(run->leaveStation());
 }
 
 GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
     GameSnapshot r;
     r.revision = revision_;
-    r.connection = ConnectionState::Connected; r.seed = seed_; r.controlledPlayers = playerIds_;
-    if (adventure_) {
+    r.scopeId = scopeId();
+    const game::BattleEngine* battle = nullptr;
+    if (const auto* run = std::get_if<game::AdventureRun>(&mode_)) {
         r.mode = GameMode::SoloAdventure;
-        r.phase = adventure_->phase();
-        r.heroHp = adventure_->hp();
-        r.heroMaxHp = adventure_->maxHp();
-        r.completedNodes = adventure_->completedNodeCount();
-        r.heroName = adventure_->heroName();
-        r.gold = adventure_->gold();
-        r.paidRelicsPurchased = adventure_->paidRelicsPurchased();
-        r.newRelicsAcquired = adventure_->newRelicsAcquired();
-        r.lastRewardGold = adventure_->lastRewardGold();
-        if (const auto& relId = adventure_->lastRewardRelicId()) {
-            r.lastRewardRelic = relicView(*relId, adventure_->relicRegistry());
+        r.seed = run->config().seed;
+        r.controlledPlayers = {1};
+        battle = run->activeBattle();
+        r.phase = run->phase();
+        r.heroHp = run->hp();
+        r.heroMaxHp = run->maxHp();
+        r.completedNodes = run->completedNodeCount();
+        r.heroName = run->heroName();
+        r.gold = run->gold();
+        r.paidRelicsPurchased = run->paidRelicsPurchased();
+        r.newRelicsAcquired = run->newRelicsAcquired();
+        r.lastRewardGold = run->lastRewardGold();
+        if (const auto& relId = run->lastRewardRelicId()) {
+            r.lastRewardRelic = relicView(*relId, run->relicRegistry());
         }
-        for (const auto& id : adventure_->relicIds()) {
-            r.relics.push_back(relicView(id, adventure_->relicRegistry()));
+        for (const auto& id : run->relicIds()) {
+            r.relics.push_back(relicView(id, run->relicRegistry()));
         }
-        r.visitedPath = adventure_->visitedPath();
-        r.battlesWon = adventure_->battlesWon();
-        r.elitesWon = adventure_->elitesWon();
-        r.goldEarnedTotal = adventure_->goldEarnedTotal();
-        r.goldSpentTotal = adventure_->goldSpentTotal();
-        r.merchantPreset = adventure_->config().merchantPreset;
+        r.visitedPath = run->visitedPath();
+        r.battlesWon = run->battlesWon();
+        r.elitesWon = run->elitesWon();
+        r.goldEarnedTotal = run->goldEarnedTotal();
+        r.goldSpentTotal = run->goldSpentTotal();
+        r.merchantPreset = run->config().merchantPreset;
 
-        r.players.push_back({1, r.heroName, adventure_->config().character, adventure_->maxHp(), 3, 5, adventure_->masterDeck()});
-        for (const auto& n : adventure_->nodes()) {
-            const bool activeHere = (adventure_->phase() == game::RunPhase::InBattle
-                || adventure_->phase() == game::RunPhase::AtCampfire
-                || adventure_->phase() == game::RunPhase::AtSupplyVault)
-                && adventure_->activeNodeId() == n.id;
+        r.players.push_back({1, r.heroName, run->config().character, run->maxHp(), 3, 5, run->masterDeck()});
+        for (const auto& n : run->nodes()) {
+            const bool activeHere = (run->phase() == game::RunPhase::InBattle
+                || run->phase() == game::RunPhase::AtCampfire
+                || run->phase() == game::RunPhase::AtSupplyVault)
+                && run->activeNodeId() == n.id;
             r.mapNodes.push_back(MapNodeView{
                 .id = n.id,
                 .row = n.row,
@@ -244,29 +268,29 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
                 .subtitle = n.subtitle,
                 .kind = n.kind,
                 .nextNodes = n.nextNodes,
-                .available = adventure_->canEnterNode(n.id),
-                .completed = adventure_->isNodeCompleted(n.id),
+                .available = run->canEnterNode(n.id),
+                .completed = run->isNodeCompleted(n.id),
                 .inProgress = activeHere,
                 .layer = n.layer,
                 .merchant = n.merchant,
                 .enemiesSummary = n.enemiesSummary,
                 .rewardSummary = n.rewardSummary,
-                .missed = adventure_->isNodeMissed(n.id),
+                .missed = run->isNodeMissed(n.id),
             });
         }
-        for (const auto& id : adventure_->rewardChoices()) r.rewards.push_back(rewardView(id, adventure_->registry()));
+        for (const auto& id : run->rewardChoices()) r.rewards.push_back(rewardView(id, run->registry()));
 
-        if (const auto& st = adventure_->activeStation()) {
+        if (const auto& st = run->activeStation()) {
             StationView sv;
             sv.nodeId = st->nodeId;
             sv.title = st->title;
             sv.isVault = st->isVault;
             sv.primaryMerchant = st->primaryMerchant;
             sv.campfireState = st->campfireState;
-            sv.healAmount = game::characterCampfireHeal(adventure_->config().character);
-            sv.canRest = adventure_->canRestAtCampfire(&sv.restUnavailableReason);
+            sv.healAmount = game::characterCampfireHeal(run->config().character);
+            sv.canRest = run->canRestAtCampfire(&sv.restUnavailableReason);
             for (const auto& rid : st->freeRelicChoices) {
-                sv.freeRelicChoices.push_back(relicView(rid, adventure_->relicRegistry()));
+                sv.freeRelicChoices.push_back(relicView(rid, run->relicRegistry()));
             }
             for (const auto& offer : st->offers) {
                 StationOfferView ov;
@@ -277,14 +301,14 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
                 ov.title = offer.title;
                 ov.description = offer.description;
                 if (offer.kind == game::OfferKind::Card) {
-                    if (const auto* def = adventure_->registry().find(offer.targetId)) ov.artPath = def->artPath;
+                    if (const auto* def = run->registry().find(offer.targetId)) ov.artPath = def->artPath;
                 } else if (offer.kind == game::OfferKind::Relic) {
-                    if (const auto* def = adventure_->relicRegistry().find(offer.targetId)) ov.artPath = def->iconPath;
+                    if (const auto* def = run->relicRegistry().find(offer.targetId)) ov.artPath = def->iconPath;
                 }
                 ov.price = offer.price;
                 ov.remainingStock = offer.remainingStock;
-                ov.canBuy = adventure_->canBuyOffer(offer, &ov.unavailableReason);
-                ov.eligibleDeckIndices = adventure_->eligibleDeckIndices(offer.kind);
+                ov.canBuy = run->canBuyOffer(offer, &ov.unavailableReason);
+                ov.eligibleDeckIndices = run->eligibleDeckIndices(offer.kind);
                 sv.offers.push_back(std::move(ov));
             }
             sv.lastFeedback = st->lastFeedback;
@@ -292,15 +316,24 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
             sv.lastMerchantSpeaker = st->lastMerchantSpeaker;
             r.station = std::move(sv);
         }
-        r.scopeId = "adventure:" + std::to_string(seed_);
-    } else if (battle_) {
+        if (battle) {
+            const auto& hero = battle->players().front();
+            r.battlePlayers.push_back({hero.id, hero.name, run->config().character, hero.maxHp,
+                                       hero.maxEnergy, hero.drawPerTurn, run->masterDeck()});
+        }
+    } else if (const auto* standalone = std::get_if<StandaloneBattle>(&mode_)) {
         r.mode = GameMode::StandaloneBattle;
         r.phase = game::RunPhase::InBattle;
-        r.scopeId = "battle:" + std::to_string(seed_);
+        r.seed = standalone->seed;
+        r.battlePlayers = standalone->openingPlayers;
+        for (const auto& player : r.battlePlayers) r.controlledPlayers.push_back(player.id);
+        battle = &standalone->engine;
+    } else {
+        return r;
     }
-    if (const auto* e = currentBattle()) {
-        r.battleId = battleId_;
-        r.battlePlayers = openingPlayers_;
+    r.connection = ConnectionState::Connected;
+    if (const auto* e = battle) {
+        r.battleId = battleId(battleNumber_);
         r.round = e->round(); r.battlePhase = e->phase();
         for (const auto& p : e->players()) {
             r.playerStatuses.push_back(p.statuses);
@@ -344,20 +377,19 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
             }
             r.selection = std::move(v);
         }
-        for (const auto& id : r.controlledPlayers) {
-            if (const auto* p = e->findPlayer(id)) {
-                const auto hand = battleCardViews(p->deck.hand(), *e);
-                r.hand.insert(r.hand.end(), hand.begin(), hand.end());
-                const auto discard = battleCardViews(p->deck.discardPile(), *e);
-                r.discard.insert(r.discard.end(), discard.begin(), discard.end());
-                auto draw = battleCardViews(p->deck.drawPile(), *e);
-                std::ranges::sort(draw, [](const CardView& a, const CardView& b) {
-                    return std::tie(a.ownerId, a.definitionId, a.name, a.cost, a.uid)
-                         < std::tie(b.ownerId, b.definitionId, b.name, b.cost, b.uid);
-                });
-                r.drawPile.insert(r.drawPile.end(), draw.begin(), draw.end());
-            }
+        const auto appendCards = [e](auto& out, const auto& pile) {
+            auto cards = battleCardViews(pile, *e);
+            out.insert(out.end(), std::make_move_iterator(cards.begin()), std::make_move_iterator(cards.end()));
+        };
+        for (const auto& player : e->players()) {
+            appendCards(r.hand, player.deck.hand());
+            appendCards(r.discard, player.deck.discardPile());
+            appendCards(r.drawPile, player.deck.drawPile());
         }
+        std::ranges::sort(r.drawPile, [](const CardView& a, const CardView& b) {
+            return std::tie(a.ownerId, a.definitionId, a.name, a.cost, a.uid)
+                 < std::tie(b.ownerId, b.definitionId, b.name, b.cost, b.uid);
+        });
         const auto& log = e->eventLog();
         start = std::min(start, log.size());
         r.eventBegin = start;
@@ -369,5 +401,8 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
 
 GameSnapshot LocalGameSession::snapshot() const { return makeSnapshot(0); }
 std::vector<Update> LocalGameSession::drainUpdates() { return std::exchange(pending_, {}); }
-void LocalGameSession::disconnect() { adventure_.reset(); battle_.reset(); battleId_.clear(); openingPlayers_.clear(); pending_.clear(); current_ = {}; }
+void LocalGameSession::disconnect() {
+    mode_.emplace<std::monostate>();
+    pending_.clear();
+}
 } // namespace spire::session

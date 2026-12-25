@@ -2,10 +2,9 @@
 
 #include "spire/session/GameSession.hpp"
 #include "spire/game/run/Adventure.hpp"
-#include "spire/game/battle/BattleEngine.hpp"
-#include "spire/game/battle/Card.hpp"
 
-#include <memory>
+#include <span>
+#include <variant>
 #include <vector>
 
 namespace spire::session {
@@ -15,7 +14,6 @@ namespace spire::session {
 
 class LocalGameSession final : public IGameSession {
 public:
-    LocalGameSession();
     [[nodiscard]] GameSnapshot snapshot() const override;
     RequestContext nextContext(ActorId playerId) override;
     void submit(RequestContext context, Request request) override;
@@ -23,37 +21,49 @@ public:
     void disconnect() override;
 
 private:
-    void process(RequestContext,StartAdventure);
-    void process(RequestContext,StartBattle);
-    void process(RequestContext,StartCoopBattle);
-    void process(RequestContext,PlayCard);
-    void process(RequestContext,EndTurn);
-    void process(RequestContext,SelectCard);
-    void process(RequestContext,EnterNode);
-    void process(RequestContext,ContinueAfterBattle);
-    void process(RequestContext,SelectReward);
-    void process(RequestContext,SkipReward);
-    void process(RequestContext,RestartAdventure);
-    void process(RequestContext,ClaimFreeRelic);
-    void process(RequestContext,BuyOffer);
-    void process(RequestContext,RestAtCampfire);
-    void process(RequestContext,LeaveStation);
-    void fail(RequestContext,SessionError,std::string);
-    [[nodiscard]] GameSnapshot makeSnapshot(std::size_t eventStart)const;
-    [[nodiscard]] const game::BattleEngine* currentBattle()const{return adventure_?adventure_->activeBattle():battle_.get();}
+    struct StandaloneBattle {
+        StandaloneBattle(std::uint64_t seed, std::span<PlayerSetupView> players);
 
-    game::CardRegistry registry_;
-    std::unique_ptr<game::AdventureRun> adventure_;
-    std::unique_ptr<game::BattleEngine> battle_;
+        std::uint64_t seed;
+        // The engine borrows card definitions for the lifetime of this battle.
+        game::CardRegistry registry = game::CardRegistry::createOfficialRegistry();
+        game::BattleEngine engine;
+        std::vector<PlayerSetupView> openingPlayers;
+    };
+    using Mode = std::variant<std::monostate, game::AdventureRun, StandaloneBattle>;
+
+    struct Result {
+        SessionError error = SessionError::None;
+        std::string message;
+    };
+    static Result fromBattle(game::CommandResult);
+    static Result fromStation(game::StationCommandResult);
+
+    Result process(ActorId, StartAdventure);
+    Result process(ActorId, StartBattle);
+    Result process(ActorId, StartCoopBattle);
+    Result process(ActorId, PlayCard);
+    Result process(ActorId, EndTurn);
+    Result process(ActorId, SelectCard);
+    Result process(ActorId, EnterNode);
+    Result process(ActorId, ContinueAfterBattle);
+    Result process(ActorId, SelectReward);
+    Result process(ActorId, SkipReward);
+    Result process(ActorId, RestartAdventure);
+    Result process(ActorId, const ClaimFreeRelic&);
+    Result process(ActorId, const BuyOffer&);
+    Result process(ActorId, RestAtCampfire);
+    Result process(ActorId, LeaveStation);
+
+    [[nodiscard]] game::BattleEngine* currentBattle();
+    [[nodiscard]] std::string scopeId() const;
+    [[nodiscard]] GameSnapshot makeSnapshot(std::size_t eventStart) const;
+
+    Mode mode_;
     std::vector<Update> pending_;
-    std::vector<PlayerSetupView> openingPlayers_;
-    std::string battleId_;
     std::uint64_t battleNumber_ = 0;
-    std::vector<ActorId> playerIds_{1};
-    GameSnapshot current_;
-    std::uint64_t seed_=2026;
-    std::uint64_t revision_=0;
+    std::uint64_t revision_ = 0;
     std::uint64_t nextRequestId_ = 1;
-    bool inRequest_=false;
+    bool inRequest_ = false;
 };
 } // namespace spire::session

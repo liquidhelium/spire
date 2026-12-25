@@ -743,11 +743,10 @@ void testAct1RelicPoolsAndCompensation() {
                 run.newRelicsAcquired() == 3 && run.availableRewardRelics().size() == 1, "capped elite compensates +40");
 }
 
-void testAct1ProtocolV3RoundTrip() {
+void testAct1ProtocolV4RoundTrip() {
     // Reject old v2 & v3 protocol packets!
     {
-        net::WireMessage hello{.kind = net::MessageKind::Hello, .hello = "v4"};
-        auto bytes = net::MessageCodec::encode(hello);
+        auto bytes = net::MessageCodec::encode(net::Hello{"v4"});
         requireAct1(net::protocolVersion == 4 && bytes[0] == net::protocolVersion && net::MessageCodec::decode(bytes).has_value(), "current protocol hello valid");
         bytes[0] = 2;
         requireAct1(!net::MessageCodec::decode(bytes).has_value(), "v2 packet must be rejected");
@@ -765,12 +764,11 @@ void testAct1ProtocolV3RoundTrip() {
         session::LeaveStation{},
     };
     for (const auto& req : reqs) {
-        net::WireMessage msg{.kind = net::MessageKind::Request, .requestId = 7, .sequence = 7,
-                             .context = {7, 7, "adventure:42", 1}, .request = req};
+        net::RequestMessage msg{{7, 7, "adventure:42", 1}, req};
         const auto bytes = net::MessageCodec::encode(msg);
         const auto decoded = net::MessageCodec::decode(bytes);
-        requireAct1(decoded.has_value() && decoded->request.has_value(), "v4 request round-trip failed");
-        requireAct1(decoded->request->index() == req.index(), "v4 request variant mismatch");
+        requireAct1(decoded && std::holds_alternative<net::RequestMessage>(*decoded), "v4 request round-trip failed");
+        requireAct1(std::get<net::RequestMessage>(*decoded).request.index() == req.index(), "v4 request variant mismatch");
         requireAct1(net::MessageCodec::encode(*decoded) == bytes, "v4 request payload round trip");
     }
 
@@ -789,11 +787,10 @@ void testAct1ProtocolV3RoundTrip() {
     }
     const auto stationSnap = submitChecked(local, session::EnterNode{6});
     requireAct1(stationSnap.station.has_value(), "station snapshot before encoding");
-    net::WireMessage upd{.kind = net::MessageKind::Update, .requestId = 99, .sequence = 99,
-                         .update = session::Update{{99, 99, stationSnap.scopeId, 1}, true, session::SessionError::None, {}, stationSnap}};
+    net::UpdateMessage upd{99, {{99, 99, stationSnap.scopeId, 1}, true, session::SessionError::None, {}, stationSnap}};
     const auto decoded = net::MessageCodec::decode(net::MessageCodec::encode(upd));
-    requireAct1(decoded.has_value() && decoded->update.has_value(), "v4 station snapshot decode failed");
-    const auto& s = decoded->update->snapshot;
+    requireAct1(decoded && std::holds_alternative<net::UpdateMessage>(*decoded), "v4 station snapshot decode failed");
+    const auto& s = std::get<net::UpdateMessage>(*decoded).update.snapshot;
     requireAct1(s.gold == 60 && s.mapNodes.size() == 21 && s.station.has_value() && s.station->offers.size() == 5,
                 "v4 station snapshot fields preserved");
     requireAct1(s.station->nodeId == 6 && s.station->primaryMerchant == Merchant::Doubao &&
@@ -822,7 +819,7 @@ int runAct1RulesTests(int& registered) {
         {"act1EconomyMerchantsAndVault", testAct1EconomyMerchantsAndVault},
         {"act1ShopSeedsAndRewards", testAct1ShopSeedsAndRewards},
         {"act1RelicPoolsAndCompensation", testAct1RelicPoolsAndCompensation},
-        {"act1ProtocolV3RoundTrip", testAct1ProtocolV3RoundTrip},
+        {"act1ProtocolV4RoundTrip", testAct1ProtocolV4RoundTrip},
     };
     int passed = 0;
     registered += static_cast<int>(sizeof(tests) / sizeof(tests[0]));
