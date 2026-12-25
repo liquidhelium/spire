@@ -6,6 +6,7 @@
 #include "scenes/Act1MapView.hpp"
 #include "scenes/AudioManager.hpp"
 #include "scenes/BattleSkin.hpp"
+#include "scenes/BattleStage.hpp"
 #include "scenes/CombatHud.hpp"
 #include "scenes/HandView.hpp"
 #if SPIRE_ENABLE_LAN
@@ -137,7 +138,9 @@ bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> se
     snapshot_ = session_->snapshot();
     lastMotionBattleId_ = snapshot_.battleId;
     lastMotionEventEnd_ = snapshot_.eventEnd;
-    background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create();
+    auto* stage = BattleStage::create();
+    if (!stage) return false;
+    background_ = LayerColor::create({8, 11, 19, 255}); root_ = Node::create(); content_ = Node::create(); hand_ = HandView::create(*stage);
     gradient_ = LayerGradient::create();
     if (!background_ || !gradient_ || !root_ || !content_ || !hand_) return false;
     hand_->setImmediateSubmit(isLan());
@@ -161,7 +164,9 @@ bool GameSessionScene::initWithSession(std::shared_ptr<session::IGameSession> se
     _eventDispatcher->addEventListenerWithSceneGraphPriority(keyboard, this);
     root_->addChild(content_); root_->addChild(hand_, 10);
     root_->setAnchorPoint({0.5f, 0.5f}); root_->setContentSize({kWidth, kHeight});
-    addChild(background_); addChild(root_);
+    addChild(stage);
+    stage->addChild(background_);
+    stage->addChild(root_);
     hand_->setHandlers([this](Vec2 point, game::TargetType type) { return resolveDropTarget(point, type); },
         [this](std::optional<game::ActorId> target) { return targetPosition(target); },
         [this](const CardView& card, std::optional<game::ActorId> target) { completeCardPlay(card, target); });
@@ -549,8 +554,7 @@ void GameSessionScene::refresh() {
     // Modal pages replace the interactive layer, including the map's scroll listener.
     hand_->setResolving(modal);
     if (modal) {
-        if (hand_->isPlaying()) hand_->reset();
-        hand_->setVisible(false);
+        hand_->hideForModal();
         renderModal();
         return;
     }

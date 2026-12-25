@@ -3,7 +3,10 @@
 #include "scenes/Act1AssetCatalog.hpp"
 #include "2d/CCNode.h"
 
+#include <chrono>
 #include <string_view>
+#include <unordered_map>
+#include <vector>
 
 namespace spire::battleui {
 
@@ -28,6 +31,13 @@ public:
 private:
     bool init() override;
     void spawnClipNode(const assets::VfxClipDef& clip, cocos2d::Vec2 pos, float scale, float delay);
+
+    struct PendingClip {
+        cocos2d::Vec2 position;
+        float scale, delay;
+        std::chrono::steady_clock::time_point requested;
+    };
+    std::unordered_map<const assets::VfxClipDef*, std::vector<PendingClip>> pending_;
 };
 
 } // namespace spire::battleui

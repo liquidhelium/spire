@@ -10,6 +10,7 @@
 
 namespace cocos2d { class DrawNode; }
 namespace spire {
+class BattleStage;
 
 class HandView final : public cocos2d::Node {
 public:
@@ -17,13 +18,14 @@ public:
     using TargetPosition = std::function<cocos2d::Vec2(std::optional<game::ActorId>)>;
     using PlayCard = std::function<void(const session::CardView&, std::optional<game::ActorId>)>;
 
-    static HandView* create();
+    static HandView* create(BattleStage& stage);
     bool init() override;
     void update(float) override;
     void setHandlers(ResolveTarget, TargetPosition, PlayCard);
     void setCards(std::vector<session::CardView>, bool interactive);
     void setImmediateSubmit(bool value) { immediateSubmit_ = value; }
     void reset();
+    void hideForModal();
     void setResolving(bool value) {
         resolving_ = value;
         if (value) cancelGesture();
@@ -36,6 +38,9 @@ public:
     }
 
 private:
+    explicit HandView(BattleStage& stage) : stage_(stage) {}
+    BattleStage& stage_;
+
     struct CardSlot {
         cocos2d::Node* node = nullptr;
         cocos2d::DrawNode* glow = nullptr;

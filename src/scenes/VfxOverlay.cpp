@@ -5,6 +5,7 @@
 #include "2d/CCActionInterval.h"
 #include "2d/CCSprite.h"
 #include "base/CCDirector.h"
+#include "base/CCRefPtr.h"
 #include "base/CCVector.h"
 #include "renderer/CCTextureCache.h"
 
@@ -18,8 +19,7 @@ namespace {
 
 using namespace cocos2d;
 
-Sprite* createAnimatedClipSprite(const assets::VfxClipDef& clip, float scale, float delay) {
-    auto* tex = Director::getInstance()->getTextureCache()->addImage(clip.file);
+Sprite* createAnimatedClipSprite(Texture2D* tex, const assets::VfxClipDef& clip, float scale, float delay) {
     if (!tex) {
         return nullptr;
     }
@@ -29,7 +29,7 @@ Sprite* createAnimatedClipSprite(const assets::VfxClipDef& clip, float scale, fl
     const float h = static_cast<float>(std::max(1, clip.height));
 
     const Rect firstRect(0.0f, 0.0f, w, h);
-    auto* sprite = Sprite::create(clip.file, firstRect);
+    auto* sprite = Sprite::createWithTexture(tex, firstRect);
     if (!sprite) {
         return nullptr;
     }
@@ -112,12 +112,32 @@ void VfxOverlay::playV3(std::string_view clipName, Vec2 pos, float scale, float 
 }
 
 void VfxOverlay::spawnClipNode(const assets::VfxClipDef& clip, Vec2 pos, float scale, float delay) {
-    auto* sprite = createAnimatedClipSprite(clip, scale, delay);
-    if (!sprite) {
+    auto* cache = Director::getInstance()->getTextureCache();
+    auto spawn = [this, &clip](Texture2D* tex, Vec2 point, float zoom, float wait) {
+        if (auto* sprite = createAnimatedClipSprite(tex, clip, zoom, wait)) {
+            sprite->setPosition(point);
+            addChild(sprite);
+        }
+    };
+    if (auto* tex = cache->getTextureForKey(clip.file)) {
+        spawn(tex, pos, scale, delay);
         return;
     }
-    sprite->setPosition(pos);
-    addChild(sprite);
+
+    // Decoding the first impact atlas synchronously stalls the card mid-dissolve.
+    // All hits using the same catalog entry share one in-flight decode.
+    auto& queue = pending_[&clip];
+    queue.push_back({pos, scale, delay, std::chrono::steady_clock::now()});
+    if (queue.size() > 1) return;
+    cache->addImageAsync(clip.file, [overlay = RefPtr<VfxOverlay>(this), key = &clip, spawn](Texture2D* tex) {
+        auto batch = overlay->pending_.extract(key);
+        if (!tex || !overlay->isRunning()) return;
+        const auto now = std::chrono::steady_clock::now();
+        for (const auto& cue : batch.mapped()) {
+            const float elapsed = std::chrono::duration<float>(now - cue.requested).count();
+            spawn(tex, cue.position, cue.scale, std::max(0.f, cue.delay - elapsed));
+        }
+    });
 }
 
 void VfxOverlay::spawnDigits(int value, int colorRow, Vec2 pos, std::string_view prefix, float delay) {
@@ -205,7 +225,8 @@ Node* VfxOverlay::createStatusAura(game::StatusType status, float scale) {
     }
     assets::VfxClipDef auraClip = *clip;
     auraClip.loop = true;
-    auto* sprite = createAnimatedClipSprite(auraClip, scale, 0.0f);
+    auto* tex = Director::getInstance()->getTextureCache()->addImage(clip->file);
+    auto* sprite = createAnimatedClipSprite(tex, auraClip, scale, 0.0f);
     if (sprite) {
         sprite->setOpacity(175);
     }

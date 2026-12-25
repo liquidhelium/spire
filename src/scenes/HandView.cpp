@@ -1,9 +1,9 @@
 #include "scenes/HandView.hpp"
 
 #include "scenes/BattleSkin.hpp"
+#include "scenes/BattleStage.hpp"
 
 #include "2d/CCAction.h"
-#include "2d/CCActionEase.h"
 #include "2d/CCActionInstant.h"
 #include "2d/CCActionInterval.h"
 #include "2d/CCDrawNode.h"
@@ -81,8 +81,8 @@ void drawTargetPath(DrawNode* draw, Vec2 start, Vec2 center) {
 }
 } // namespace
 
-HandView* HandView::create() {
-    auto* view = new (std::nothrow) HandView();
+HandView* HandView::create(BattleStage& stage) {
+    auto* view = new (std::nothrow) HandView(stage);
     if (view && view->init()) {
         view->autorelease();
         return view;
@@ -106,7 +106,14 @@ void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayC
     playCard_ = std::move(play);
 }
 
+void HandView::hideForModal() {
+    if (playing_) reset();
+    else stage_.cancelDissolve();
+    setVisible(false);
+}
+
 void HandView::reset() {
+    stage_.cancelDissolve();
     setCards({}, false);
     knownCards_.clear();
     resolving_ = false;
@@ -118,6 +125,7 @@ void HandView::setCards(std::vector<session::CardView> cards, bool interactive) 
     // (e.g. leaving the window during the flight) ends an active drag only.
     if (playing_) {
         targetLine_->stopAllActions();
+        stage_.cancelDissolve();
         playing_ = false;
     }
     for (auto& slot : cards_) {
@@ -132,6 +140,7 @@ void HandView::setCards(std::vector<session::CardView> cards, bool interactive) 
     const float radius = std::max(2.f, half);
     const float spread = (kHandRight - kHandLeft) * .5f - 111.f;
     const bool animate = !battleui::reducedMotion();
+    if (animate && count) stage_.prepare(cardSize);
     float dealDelay = 0.f;
     for (std::size_t i = 0; i < count; ++i) {
         auto& card = cards[i];
@@ -329,30 +338,27 @@ void HandView::updateTargetLine() {
 }
 
 void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
-    auto* node = card.node;
     cancelGesture();
-
-    node->setLocalZOrder(1500);
-    const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
-    auto* movement = Spawn::create(MoveTo::create(0.18f, destination), RotateTo::create(0.18f, 0.0f),
-        ScaleTo::create(0.18f, 0.72f), FadeTo::create(0.18f, 90), nullptr);
-    auto* flight = EaseSineOut::create(movement);
+    auto* node = card.node;
+    card.glow->setVisible(false);
+    if (!battleui::reducedMotion()) {
+        const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
+        stage_.dissolve(*node, destination);
+    }
+    // A synchronous LAN reply can replace the hand before the effect finishes.
+    auto view = std::move(card.card);
+    node->removeFromParent();
+    std::erase_if(cards_, [node](const CardSlot& slot) { return slot.node == node; });
     if (immediateSubmit_) {
-        // Submission can synchronously rebuild the hand. Let the flying node finish independently.
-        const auto view = card.card;
-        std::erase_if(cards_, [node](const CardSlot& slot) { return slot.node == node; });
-        node->runAction(Sequence::create(flight, RemoveSelf::create(), nullptr));
         const auto play = playCard_;
         if (play) play(view, target);
         return;
     }
 
     playing_ = true;
-    node->runAction(flight);
     targetLine_->runAction(Sequence::create(DelayTime::create(0.18f),
-        CallFunc::create([this, view = card.card, target] {
+        CallFunc::create([this, view = std::move(view), target] {
             playing_ = false;
-            if (auto* played = findCard(view.uid)) played->node->setVisible(false);
             const auto play = playCard_;
             if (play) play(view, target);
         }), nullptr));
