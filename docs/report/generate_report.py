@@ -64,7 +64,7 @@ HEI = "黑体"
 LAT = "Times New Roman"
 bodyW = 158
 figs = {}
-shots = sorted((ROOT / "docs" / "lan-evidence").glob("*.png"))
+coop_shot = ROOT / "docs" / "lan-evidence" / "04_battle_distinct_hands.png"
 
 def _orig_newdoc():
  d=Document();s=d.sections[0];s.page_width=Mm(210);s.page_height=Mm(297);s.top_margin=Mm(24);s.bottom_margin=Mm(23);s.left_margin=Mm(27);s.right_margin=Mm(25);s.header_distance=Mm(12);s.footer_distance=Mm(12);s.different_first_page_header_footer=True
@@ -99,20 +99,13 @@ def cover(d):
   p.paragraph_format.left_indent=Mm(23);p.paragraph_format.tab_stops.add_tab_stop(Mm(135),WD_TAB_ALIGNMENT.RIGHT);p.runs[-1].text='\t';p.runs[-1].underline=WD_UNDERLINE.SINGLE
 
 
-def _orig_toc(d):
+def tocpage(d):
  pp=titleline(d,'摘　要',17,0,10,HEI,True);pp.paragraph_format.page_break_before=True
  basepara(d,abstract);p=pf(d.add_paragraph(),21,1,13,0,Align.LEFT);addtxt(p,'关键词：',12,HEI);addtxt(p,'卡组构筑；面向对象设计；回合制战斗；双人合作',11.5)
  titleline(d,'目　录',17,10,7,HEI,True)
  for i,h in enumerate(chapters,1):
-  p=pf(d.add_paragraph(),26.5,align=Align.LEFT);p.paragraph_format.tab_stops.add_tab_stop(Mm(bodyW-2),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
+  p=pf(d.add_paragraph(),28,pre=12 if h.startswith('附录 A') else 0,align=Align.LEFT);p.paragraph_format.tab_stops.add_tab_stop(Mm(bodyW-2),WD_TAB_ALIGNMENT.RIGHT,WD_TAB_LEADER.DOTS)
   link=el('hyperlink',anchor=f'SpireCh{i}');r=addtxt(p,h,12);link.append(r._r);p._p.append(link);addtxt(p,'\t',12);field(p,f'PAGEREF SpireCh{i} \\h',12)
-
-
-def tocpage(d):
- _orig_toc(d)
- p=pf(d.add_paragraph(),21,16,4,0,Align.LEFT);addtxt(p,'基础功能索引',12,HEI,LAT,True)
- for left,right in [('角色选择与开局　　　1.2、1.3 节','回合与出牌　　　　　2.3—3.2 节'),('伤害、护盾和中毒　　3.3、3.4 节','遗物与效果联动　　　3.5—3.7 节'),('敌人意图　　　　　　3.8 节','单机冒险与奖励　　　第 4 章'),('双人合作与实测　　　第 5 章','测试结果与复现　　　第 8 章、附录 A')]:
-  p=pf(d.add_paragraph(),19,0,0,0,Align.LEFT);p.paragraph_format.tab_stops.add_tab_stop(Mm(81),WD_TAB_ALIGNMENT.LEFT);addtxt(p,left+'\t'+right,10.5)
 
 
 def titleline(d,t,size,pre=0,post=0,cn=HEI,bold=False,ln=None):
@@ -144,7 +137,7 @@ def tblock(d,cap,widths,rows):
  for n,(rr,values) in enumerate(zip(tab.rows,rows)):
   trp=rr._tr.get_or_add_trPr();trp.append(el('cantSplit'))
   if n==0:trp.append(el('tblHeader'))
-  if cap.startswith('表 C.1') and n:rr.height=Mm(10)
+  if cap.startswith('表 G.1') and n:rr.height=Mm(10)
   for j,(c,v) in enumerate(zip(rr.cells,values)):
    c.width=tab.columns[j].width;c.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
    p=pf(c.paragraphs[0],16,0,0,0,Align.LEFT);p.paragraph_format.widow_control=False
@@ -154,7 +147,7 @@ def tblock(d,cap,widths,rows):
 
 def insertfig(d,name,cap):
  buf=io.BytesIO();figs[name].save(buf,format='PNG');buf.seek(0);p=d.add_paragraph();p.alignment=Align.CENTER;f=p.paragraph_format;f.line_spacing=1.0;f.space_before=Pt(4);f.space_after=Pt(0);f.keep_with_next=True
- p.add_run().add_picture(buf,width=Mm({'route':147,'objects':157,'coop':158}[name]));titleline(d,cap,10,3,7,CN,False,16)
+ p.add_run().add_picture(buf,width=Mm({'route':147,'architecture':158,'coop':158}[name]));titleline(d,cap,10,3,7,CN,False,16)
 
 
 def _original_create():
@@ -257,19 +250,60 @@ def fig_canvas(W,H):
 def _face(sz,face='simsun.ttc'): return ImageFont.truetype('C:/Windows/Fonts/'+face,sz)
 
 
-def ownership():
- a,txt,edge,box=fig_canvas(1950,775)
- def obj(x,y,en,cn,w=491):
-  box(x,y,w,144,'#f4f4f4' if x==980 else 'white');txt(x,y-27,en,40,'consola.ttf');txt(x,y+31,cn,38)
- obj(272,100,'GameSessionScene','地图、战斗与结算画面',528);obj(980,100,'IGameSession','场景使用的会话接口',490);obj(1680,100,'RemoteGameSession','访客端收发请求和更新',520)
- obj(272,388,'AdventureRun','路线、生命与永久牌组',528);obj(980,388,'LocalGameSession','处理请求，生成快照');obj(1680,388,'HostGameSession','按席位接收和分发',520)
- obj(272,674,'BattleEngine','冒险中的当前战斗',528);obj(980,674,'StandaloneBattle','内含 BattleEngine');obj(1680,674,'CardRegistry','独立战斗的卡牌定义',520)
- edge(537,100,734,100);txt(635,52,'调用',38);edge(1420,100,1226,100);txt(1326,52,'实现',38);edge(980,315,980,174);txt(1057,248,'实现',38);edge(1680,172,1680,315);txt(1766,247,'经网络',36);edge(1420,388,1226,388);txt(1326,339,'持有',38);edge(735,388,537,388);txt(635,342,'单机持有',37);edge(272,460,272,602);txt(380,530,'持有',38);edge(980,460,980,602);txt(1120,530,'独立模式持有',36);edge(1225,674,1419,674);txt(1324,627,'持有',38)
- return a
+def architecture():
+    """Match the four bands of the defense slide at print resolution."""
+    image, text, line, _ = fig_canvas(1950, 948)
+    draw = ImageDraw.Draw(image)
+    ink, blue, purple, teal = '#19314a', '#1a50ac', '#634397', '#04675c'
+    for y, height, label, color, fill in [
+        (0, 154, '表现与交互', ink, '#eff3f7'),
+        (210, 154, '游戏会话', blue, '#ebf2ff'),
+        (420, 154, '玩法组织', purple, '#f2eef9'),
+        (630, 318, '战斗内核', teal, '#e4f4ef'),
+    ]:
+        draw.rectangle((0, y, 1949, y + height - 1), fill)
+        draw.rectangle((0, y, 9, y + height - 1), color)
+        text(172, y + height / 2, label, 43, 'msyhbd.ttc', color)
+
+    left, mid, right = 545, 1110, 1675
+
+    def node(x, y, label, color, half_width=218):
+        draw.rectangle((x - half_width, y - 51, x + half_width, y + 51),
+                       fill='white', outline=color, width=3)
+        text(x, y, label, 42, 'msyhbd.ttc', color)
+
+    node(mid, 77, '游戏场景', ink)
+    node(right, 77, '跨平台适配', ink)
+    line(mid + 220, 77, right - 222, 77)
+    line(left, 182, right, 182, False)
+    for x, label in [(left, '本地会话'), (mid, '房主会话'), (right, '远端会话')]:
+        line(x, 129 if x == mid else 182, x, 232)
+        node(x, 287, label, blue)
+    line(right - 220, 287, mid + 222, 287)
+    text((mid + right) / 2, 254, 'TCP', 36, 'consola.ttf', blue)
+    line(mid - 220, 287, left + 222, 287)
+
+    line(left, 392, right, 392, False)
+    for x, label in [(left, '单人冒险'), (right, '独立合作战斗')]:
+        line(x, 339 if x == left else 392, x, 442)
+        node(x, 497, label, purple)
+        line(x, 548, x, 602, False)
+    line(left, 602, right, 602, False)
+    line(mid, 602, mid, 652)
+    node(mid, 707, '战斗引擎  BattleEngine', teal, 310)
+    line(left, 790, right, 790, False)
+    for x, label in [(left, '卡牌与效果'), (mid, '敌人策略'), (right, '遗物与触发器')]:
+        line(x, 759 if x == mid else 790, x, 814)
+        node(x, 869, label, teal)
+    return image
 
 
 def coopfigure():
- a=Image.new('RGB',(1860,650),'white');src=Image.open(shots[3]);a.paste(src.crop((11,39,926,689)),(0,0));a.paste(src.crop((994,39,1909,689)),(945,0));return a
+    image = Image.new('RGB', (1860, 650), 'white')
+    with Image.open(coop_shot) as src:
+        image.paste(src.crop((11, 39, 926, 689)), (0, 0))
+        image.paste(src.crop((994, 39, 1909, 689)), (945, 0))
+    return image
 
 
 def v1route():
@@ -284,24 +318,9 @@ def v1route():
  return a
 
 
-def newpg(k,*items):report.append([k,*items])
-
-
-def table(label,widths,data):return ('t',label,widths,[l.split('|') for l in data.strip().splitlines()])
-
-
-def pic(name,label):return ('pic',name,label)
-
-
-def code(s):return ('code',s)
-
-
-def ref(s):return ('ref',s)
-
-
 def main() -> int:
     figs["route"] = v1route()
-    figs["objects"] = ownership()
+    figs["architecture"] = architecture()
     figs["coop"] = coopfigure()
     try:
         exportdoc()
