@@ -72,7 +72,6 @@ struct StartAdventure {
     game::CharacterId character = game::CharacterId::BigFatFish;
     std::uint64_t seed = 2026;
     std::optional<std::vector<std::string>> customDeck;
-    game::MerchantPreset merchantPreset = game::MerchantPreset::DefaultDoubaoCenter;
 };
 struct StartBattle { PlayerSetupView player; std::uint64_t seed = 2026; };
 struct StartCoopBattle { std::array<PlayerSetupView, 2> players; std::uint64_t seed = 2026; };
@@ -232,7 +231,6 @@ struct GameSnapshot {
     int elitesWon = 0;
     int goldEarnedTotal = 0;
     int goldSpentTotal = 0;
-    game::MerchantPreset merchantPreset = game::MerchantPreset::DefaultDoubaoCenter;
 };
 struct Update { RequestContext context; bool accepted = false; SessionError error = SessionError::None; std::string message; GameSnapshot snapshot; };
 

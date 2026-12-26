@@ -99,7 +99,7 @@ std::string battleArenaBackdropPath(const session::GameSnapshot& snapshot, bool 
             break;
         }
     }
-    if (layer >= 7) return "backgrounds/bg_arena_boss_p1.png";
+    if (layer >= 10) return "backgrounds/bg_arena_boss_p1.png";
     if (layer >= 4) return "backgrounds/bg_arena_parallel.png";
     return "backgrounds/bg_arena_outer.png";
 }
@@ -1078,7 +1078,8 @@ void GameSessionScene::renderResult() {
     skin::code(*content_, "SEED  /  " + std::to_string(snapshot_.seed), {1100,727}, 18)->setAnchorPoint({1,.5f});
     auto* grid = skin::layer(*content_);
     skin::code(*content_, "ROUTE  //", {52,630}, 18);
-    skin::caption(*content_, std::to_string(snapshot_.completedNodes) + " / 11", {52,541}, 95, 340, accent)
+    skin::caption(*content_, std::to_string(snapshot_.completedNodes) + " / " + std::to_string(game::kAct1BossLayer),
+                  {52,541}, 95, 340, accent)
         ->setAnchorPoint({0,.5f});
     skin::caption(*content_, snapshot_.heroName, {52,443}, 30, 241)->setAnchorPoint({0,.5f});
     skin::code(*content_, "HP   " + std::to_string(snapshot_.heroHp) + " / " + std::to_string(snapshot_.heroMaxHp),

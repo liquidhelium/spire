@@ -2,24 +2,30 @@
 #include "spire/game/run/Act1Enemies.hpp"
 #include "spire/game/run/Adventure.hpp"
 #include "spire/net/Protocol.hpp"
-#include "spire/net/RemoteGameSession.hpp"
 #include "spire/session/LocalGameSession.hpp"
 
 #include <algorithm>
 #include <array>
-#include <set>
-#include <utility>
+#include <cstdint>
+#include <cstdlib>
+#include <initializer_list>
 #include <iostream>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_map>
-#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using namespace spire;
+
+using Encounter = game::EncounterKind;
+using Kind = game::MapNodeKind;
+using Merchant = game::MerchantId;
+using Hero = game::CharacterId;
+using Run = game::AdventureRun;
 
 void requireAct1(bool cond, const char* msg) {
     if (!cond) {
@@ -32,92 +38,166 @@ session::GameSnapshot submitChecked(session::LocalGameSession& sess,
                                     bool expectAccepted = true) {
     const auto ctx = sess.nextContext(1);
     sess.submit(ctx, std::move(req));
-    const auto updates = sess.drainUpdates();
+    auto updates = sess.drainUpdates();
     requireAct1(updates.size() == 1, "expected 1 session update");
     requireAct1(updates.front().accepted == expectAccepted,
                 expectAccepted ? "expected command accepted" : "expected command rejected");
-    return updates.front().snapshot;
+    return std::move(updates.front().snapshot);
 }
 
-void autoWinSessionBattle(session::LocalGameSession& sess) {
-    for (int turn = 0; turn < 60; ++turn) {
-        auto snap = sess.snapshot();
-        if (snap.phase != game::RunPhase::InBattle || snap.battlePhase != game::BattlePhase::PlayerTurn) {
-            break;
+bool sameGeometry(const auto& a, const auto& b) {
+    return a.id == b.id && a.layer == b.layer && a.row == b.row && a.col == b.col && a.nextNodes == b.nextNodes;
+}
+
+bool sameMapDescription(const auto& a, const auto& b) {
+    return sameGeometry(a, b) && a.kind == b.kind && a.merchant == b.merchant &&
+           a.title == b.title && a.subtitle == b.subtitle && a.enemiesSummary == b.enemiesSummary &&
+           a.rewardSummary == b.rewardSummary;
+}
+
+bool sameMapViews(const session::GameSnapshot& a, const session::GameSnapshot& b) {
+    return std::equal(a.mapNodes.begin(), a.mapNodes.end(), b.mapNodes.begin(), b.mapNodes.end(),
+                      [](const auto& x, const auto& y) {
+                          return sameMapDescription(x, y) && x.available == y.available &&
+                                 x.completed == y.completed && x.inProgress == y.inProgress && x.missed == y.missed;
+                      });
+}
+
+void checkAct1Map(const std::vector<game::MapNode>& nodes) {
+    const std::set easy{Encounter::ComplianceSentinelSolo, Encounter::CacheHermitCrabSolo, Encounter::RetryJellyfishSolo};
+    const std::set elite{Encounter::ComputeMonopolistElite, Encounter::SecurityParanoidElite, Encounter::TwinsTrainersElite};
+    const std::set merchants{Merchant::Doubao, Merchant::WhiteDragon, Merchant::CatGirl};
+    std::array<int, 17> widths{};
+    std::array<bool, 17> nonElite{};
+    std::array<std::set<Encounter>, 4> opening;
+    std::set<Merchant> earlyShops, finalShops;
+    int earlyEliteLayer = 0;
+    bool lateCamp = false, lateElite = false;
+    std::vector<bool> reachable(nodes.size());
+    int previousRightmost = -1;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        const auto& n = nodes[i];
+        requireAct1(n.id == static_cast<int>(i) && n.layer >= 1 && n.layer <= 16 &&
+                    n.row == n.layer - 1 && n.col >= -3 && n.col <= 3, "node id and coordinates");
+        if (i > 0) {
+            const auto& prev = nodes[i - 1];
+            requireAct1(prev.layer < n.layer || (prev.layer == n.layer && prev.col < n.col), "distinct ordered positions");
         }
-        while (true) {
-            snap = sess.snapshot();
-            if (snap.battlePhase != game::BattlePhase::PlayerTurn) break;
-            if (snap.selection && !snap.selection->candidates.empty()) {
-                submitChecked(sess, session::SelectCard{snap.selection->candidates.front().uid});
-                continue;
+        if (widths[n.layer]++ == 0) previousRightmost = -1;
+        if (n.kind != Kind::Elite) nonElite[n.layer] = true;
+        requireAct1(!n.concealed || n.kind == Kind::Combat || n.kind == Kind::Campfire, "only normal rooms or camps hidden");
+        if (n.layer <= 5) {
+            requireAct1(n.kind == Kind::Combat, "five opening combats");
+            if (n.layer <= 3) opening[n.layer].insert(n.encounter);
+            else requireAct1(!easy.contains(n.encounter), "stronger encounters after opening");
+        }
+        requireAct1((n.kind == Kind::SupplyVault) == (n.layer == 9) &&
+                    (n.kind == Kind::Boss) == (n.layer == 16), "vault and boss floors");
+        if (n.layer == 15) requireAct1(n.kind == Kind::Campfire, "pre-boss camp");
+        if (n.kind == Kind::Campfire) {
+            requireAct1(n.layer != 13 && n.layer != 14 && merchants.contains(n.merchant) &&
+                        n.encounter == Encounter::None, "camp placement and merchant");
+            if (n.layer < 9) earlyShops.insert(n.merchant);
+            else if (n.layer == 15) finalShops.insert(n.merchant);
+            else lateCamp = true;
+        } else if (n.kind == Kind::Elite) {
+            requireAct1(elite.contains(n.encounter), "elite encounter");
+            if (n.layer < 9) {
+                requireAct1(n.layer >= 7 && (!earlyEliteLayer || earlyEliteLayer == n.layer), "one early elite floor");
+                earlyEliteLayer = n.layer;
+            } else {
+                lateElite = true;
             }
-            const auto targetIt = std::find_if(snap.enemies.begin(), snap.enemies.end(),
-                                               [](const auto& e) { return e.alive(); });
-            if (targetIt == snap.enemies.end()) break;
-            bool played = false;
-            for (const auto& card : snap.hand) {
-                if (!card.affordable) continue;
-                std::optional<game::ActorId> tgt;
-                if (game::requiresExplicitTarget(card.target)) tgt = targetIt->id;
-                const auto ctx = sess.nextContext(1);
-                sess.submit(ctx, session::PlayCard{card.uid, tgt});
-                const auto u = sess.drainUpdates();
-                if (!u.empty() && u.front().accepted) {
-                    played = true;
-                    break;
-                }
-            }
-            if (!played) break;
+        } else if (n.kind == Kind::SupplyVault) {
+            requireAct1(n.encounter == Encounter::None && n.merchant == Merchant::BothVault, "vault merchants");
+        } else if (n.kind == Kind::Boss) {
+            requireAct1(n.encounter == Encounter::BossDario, "Dario finale");
+        } else {
+            requireAct1(n.kind == Kind::Combat && n.encounter != Encounter::None &&
+                        n.encounter != Encounter::BossDario && !elite.contains(n.encounter), "normal encounter");
         }
-        snap = sess.snapshot();
-        if (snap.battlePhase == game::BattlePhase::PlayerTurn) {
-            submitChecked(sess, session::EndTurn{});
+
+        // 按层传播可达性；每个非终点都向上连一层，因此每个节点都在一条完整路线中。
+        requireAct1(n.layer == 1 || reachable[i], "unreachable map node");
+        requireAct1(n.nextNodes.empty() == (n.layer == 16) && n.nextNodes.size() <= 3, "exit count");
+        bool avoidsElite = false;
+        int rightmost = previousRightmost;
+        for (int next : n.nextNodes) {
+            const auto& dest = nodes.at(next);
+            requireAct1(dest.layer == n.layer + 1 && next >= previousRightmost &&
+                        std::count(n.nextNodes.begin(), n.nextNodes.end(), next) == 1, "adjacent, non-crossing, unique edges");
+            requireAct1(dest.kind == Kind::Boss || std::abs(n.col - dest.col) <= 1, "no lane jumps before boss");
+            requireAct1(dest.kind != n.kind || (n.kind != Kind::Elite && n.kind != Kind::Campfire),
+                        "no consecutive elites or camps");
+            if (dest.kind != Kind::Elite) avoidsElite = true;
+            rightmost = std::max(rightmost, next);
+            reachable[next] = true;
         }
+        requireAct1(n.nextNodes.empty() || avoidsElite, "no forced elite battle");
+        previousRightmost = rightmost;
     }
-    requireAct1(sess.snapshot().battlePhase == game::BattlePhase::Victory, "expected battle victory");
+    for (int layer = 1; layer <= 15; ++layer) {
+        requireAct1(widths[layer] >= 3 && widths[layer] <= 5 && nonElite[layer], "floor width and non-elite choice");
+        if (layer <= 3) requireAct1(opening[layer] == easy, "all three opening solos on each floor");
+    }
+    requireAct1(widths[16] == 1 && earlyEliteLayer && lateElite && lateCamp, "elite and camp opportunities in both halves");
+    requireAct1(earlyShops == merchants && finalShops == merchants, "all merchants before vault and before boss");
 }
 
 void testAct1MapTopologyAndRoutes() {
-    const auto nodes = game::buildAct1Map();
-    requireAct1(nodes.size() == 21, "21 nodes");
-    std::unordered_map<int, const game::MapNode*> byId;
-    for (const auto& n : nodes) {
-        requireAct1(n.id >= 0 && n.id <= 20 && byId.emplace(n.id, &n).second, "unique ids 0..20");
-        requireAct1(n.layer >= 1 && n.layer <= 11 && n.row == n.layer - 1, "layer and row");
-        requireAct1(n.nextNodes.empty() == (n.id == 20), "only boss is terminal");
-    }
-    for (const auto& n : nodes) {
-        for (int next : n.nextNodes) requireAct1(byId.at(next)->layer == n.layer + 1, "edge skips layer");
-    }
-    const auto routes = game::enumerateAct1Routes();
-    requireAct1(routes.size() == 96 && std::set<std::vector<int>>(routes.begin(), routes.end()).size() == 96,
-                "96 distinct routes");
-    std::unordered_set<int> visited;
-    std::array<int, 3> distribution{};
-    for (const auto& route : routes) {
-        requireAct1(route.size() == 11 && route.front() == 0 && route.back() == 20, "route endpoints");
-        std::size_t elites = 0;
-        for (std::size_t i = 0; i < route.size(); ++i) {
-            const auto& n = *byId.at(route[i]);
-            visited.insert(n.id);
-            requireAct1(n.layer == static_cast<int>(i) + 1, "one node per layer");
-            if (i > 0) {
-                const auto& edges = byId.at(route[i - 1])->nextNodes;
-                requireAct1(std::find(edges.begin(), edges.end(), n.id) != edges.end(), "invalid route edge");
-            }
-            using K = game::MapNodeKind;
-            if (n.layer == 4 || n.layer == 10) requireAct1(n.kind == K::Campfire, "campfire layer");
-            else if (n.layer == 7) requireAct1(n.kind == K::SupplyVault, "vault layer");
-            else if (n.layer == 11) requireAct1(n.kind == K::Boss, "boss layer");
-            else {
-                requireAct1(n.kind == K::Combat || n.kind == K::Elite, "seven pre-boss battles");
-                if (n.kind == K::Elite) ++elites;
-            }
+    const auto baseline = game::buildAct1Map(0);
+    bool differentEdges = false, differentEncounters = false, differentMerchants = false;
+    for (std::uint64_t seed = 0; seed < 64; ++seed) {
+        const auto nodes = game::buildAct1Map(seed);
+        checkAct1Map(nodes);
+        const auto replay = game::buildAct1Map(seed);
+        requireAct1(std::equal(nodes.begin(), nodes.end(), replay.begin(), replay.end(), [](const auto& a, const auto& b) {
+            return sameMapDescription(a, b) && a.encounter == b.encounter && a.concealed == b.concealed;
+        }), "same seed reproduces layout, shops and encounters");
+        if (nodes[nodes.size() - 2].merchant != baseline[baseline.size() - 2].merchant) differentMerchants = true;
+        for (std::size_t i = 0; i < std::min(nodes.size(), baseline.size()); ++i) {
+            if (nodes[i].nextNodes != baseline[i].nextNodes) differentEdges = true;
+            if (nodes[i].layer == 1 && baseline[i].layer == 1 && nodes[i].encounter != baseline[i].encounter)
+                differentEncounters = true;
         }
-        ++distribution.at(elites);
     }
-    requireAct1(visited.size() == nodes.size() && distribution == std::array{16, 48, 32}, "reachability and elite counts");
+    requireAct1(differentEdges && differentEncounters && differentMerchants, "seeds change routes, opening matchups and shops");
+}
+
+void testAct1MapState() {
+    session::LocalGameSession sess;
+    constexpr std::uint64_t seed = 0x123456780000002aULL;
+    const auto initial = submitChecked(sess, session::StartAdventure{Hero::SmallFatFish, seed});
+    const auto nodes = game::buildAct1Map(seed);
+    requireAct1(initial.seed == seed && initial.mapNodes.size() == nodes.size(), "initial map seed");
+    for (const auto& n : nodes) {
+        const auto& view = initial.mapNodes.at(n.id);
+        requireAct1(sameGeometry(view, n) && view.available == (n.layer == 1) &&
+                    !view.inProgress && !view.completed && !view.missed, "all and only starts selectable");
+        if (n.concealed) {
+            requireAct1(view.kind == Kind::Unknown && view.merchant == Merchant::None && view.title != n.title &&
+                        view.enemiesSummary != n.enemiesSummary && view.rewardSummary != n.rewardSummary,
+                        "unopened mystery room hides encounter, merchant and rewards");
+        } else {
+            requireAct1(sameMapDescription(view, n), "visible room matches run");
+        }
+        if (n.layer != 1) continue;
+        submitChecked(sess, session::EnterNode{n.nextNodes.at(0)}, false);
+        const auto entered = submitChecked(sess, session::EnterNode{n.id});
+        requireAct1(entered.phase == game::RunPhase::InBattle && entered.visitedPath.empty(), "start is active, not completed");
+        for (const auto& v : entered.mapNodes) {
+            requireAct1(!v.available && !v.completed && v.inProgress == (v.id == n.id), "only chosen node active");
+            if (v.layer == 1) requireAct1(v.missed == (v.id != n.id), "other starts missed");
+        }
+        const auto reset = submitChecked(sess, session::RestartAdventure{seed});
+        requireAct1(reset.phase == game::RunPhase::ChoosingNode && reset.seed == seed && sameMapViews(initial, reset),
+                    "same-seed restart restores all choices");
+    }
+    const auto changed = submitChecked(sess, session::RestartAdventure{seed + 1});
+    const auto other = game::buildAct1Map(seed + 1);
+    requireAct1(changed.seed == seed + 1 && !sameMapViews(initial, changed) &&
+                std::equal(other.begin(), other.end(), changed.mapNodes.begin(), changed.mapNodes.end(),
+                           [](const auto& n, const auto& v) { return sameGeometry(n, v); }), "new seed replaces the map");
 }
 
 game::BattleEngine makeDummyBattle(const game::CardRegistry& reg, game::EncounterKind enc, int playerHp = 500) {
@@ -134,7 +214,6 @@ game::BattleEngine makeDummyBattle(const game::CardRegistry& reg, game::Encounte
     return engine;
 }
 
-using Encounter = game::EncounterKind;
 using Status = game::StatusType;
 using Event = game::BattleEventType;
 
@@ -466,14 +545,54 @@ void testAct1EnemyTurnPoisonDelaysPhaseTransition() {
     }
 }
 
-using Run = game::AdventureRun;
-using Hero = game::CharacterId;
-using Merchant = game::MerchantId;
 using Offer = game::OfferKind;
 using Camp = game::CampfireState;
 constexpr auto chipId = "malicious_payload_chip";
 constexpr auto upgradeId = "service:campfire_upgrade";
 constexpr auto recycleId = "service:recycle_strike";
+
+struct Stop {
+    Kind kind;
+    Merchant merchant = Merchant::None;
+    int layer = 0;
+    bool concealed = false;
+};
+
+struct Route {
+    std::uint64_t seed;
+    std::vector<int> ids;
+};
+
+// 只在指定站点之间穿插普通战。商人、精英与后续分支不一定在同一条路上。
+Route findRoute(std::initializer_list<Stop> stops, std::uint64_t firstSeed = 1) {
+    for (std::uint64_t seed = firstSeed; seed < firstSeed + 128; ++seed) {
+        const auto nodes = game::buildAct1Map(seed);
+        Route route{seed, {}};
+        const auto visit = [&](auto&& self, int id, const Stop* stop) -> bool {
+            const auto& n = nodes.at(id);
+            if (n.kind == stop->kind && (stop->merchant == Merchant::None || n.merchant == stop->merchant) &&
+                (!stop->layer || n.layer == stop->layer) && (!stop->concealed || n.concealed)) {
+                ++stop;
+            } else if (n.kind != Kind::Combat) {
+                return false;
+            }
+            route.ids.push_back(id);
+            if (stop == stops.end()) return true;
+            for (int next : n.nextNodes) if (self(self, next, stop)) return true;
+            route.ids.pop_back();
+            return false;
+        };
+        for (const auto& n : nodes) {
+            if (n.layer != 1) break;
+            if (visit(visit, n.id, stops.begin())) return route;
+        }
+    }
+    throw std::runtime_error("No seeded route through requested Act 1 stops");
+}
+
+const game::MapNode& nextNode(const Run& run, const Route& route) {
+    return run.nodes().at(route.ids.at(run.visitedPath().size()));
+}
 
 void clearBattle(Run& run, int node) {
     auto* b = run.enterNode(node);
@@ -483,22 +602,55 @@ void clearBattle(Run& run, int node) {
     }
     requireAct1(b->submitEndTurn({1}).ok, "resolve queued lethal damage");
     requireAct1(b->phase() == game::BattlePhase::Victory && run.finishActiveBattle(), "settle victory");
-    if (node != 20) requireAct1(run.skipReward(), "skip reward");
+    requireAct1(run.skipReward(), "skip reward");
 }
 
-void reachCamp(Run& run, int node) {
-    clearBattle(run, 0);
-    clearBattle(run, node == 7 ? 2 : 1);
-    clearBattle(run, node == 7 ? 4 : 3);
-    requireAct1(run.gold() == 60 && run.enterNodeStationOrBattle(node) && run.phase() == game::RunPhase::AtCampfire,
-                "L4 camp with 60 gold");
+void clearOrdinaryBattles(Run& run, const Route& route) {
+    while (nextNode(run, route).kind == Kind::Combat) {
+        const int gold = run.gold();
+        clearBattle(run, nextNode(run, route).id);
+        requireAct1(run.gold() == gold + 20 && !run.lastRewardRelicId(), "ordinary battle pays 20 gold");
+    }
 }
 
-void reachVault(Run& run, int sixth) {
-    requireAct1(run.leaveStation().ok, "leave camp");
-    clearBattle(run, 8);
-    clearBattle(run, sixth);
-    requireAct1(run.enterNodeStationOrBattle(12) && run.phase() == game::RunPhase::AtSupplyVault, "enter L7 vault");
+void reachStation(Run& run, const Route& route) {
+    clearOrdinaryBattles(run, route);
+    const auto& node = nextNode(run, route);
+    const auto phase = node.kind == Kind::Campfire ? game::RunPhase::AtCampfire : game::RunPhase::AtSupplyVault;
+    requireAct1(run.enterNodeStationOrBattle(node.id) && run.phase() == phase && run.activeStation() &&
+                run.activeStation()->primaryMerchant == node.merchant, "enter planned station");
+}
+
+void clearElite(Run& run, const Route& route) {
+    clearOrdinaryBattles(run, route);
+    const auto& node = nextNode(run, route);
+    requireAct1(node.kind == Kind::Elite, "next battle is an elite");
+    clearBattle(run, node.id);
+}
+
+// 五张牌每回合都能抽齐：先叠盾再反冲，不依赖洗牌顺序或所选路线的敌人。
+const std::vector<std::string> sessionDeck{
+    "reverse_proxy+", "shallow_thinking", "compute_recoil+", "compute_recoil+", "compute_recoil+",
+};
+
+void autoWinSessionBattle(session::LocalGameSession& sess) {
+    auto snap = sess.snapshot();
+    for (int turn = 0; turn < 10 && snap.battlePhase == game::BattlePhase::PlayerTurn; ++turn) {
+        for (const auto& id : sessionDeck) {
+            const auto card = std::find_if(snap.hand.begin(), snap.hand.end(), [&](const auto& c) { return c.definitionId == id; });
+            requireAct1(card != snap.hand.end() && card->affordable, "expected shield deck card");
+            std::optional<game::ActorId> target;
+            if (game::requiresExplicitTarget(card->target)) {
+                const auto enemy = std::find_if(snap.enemies.begin(), snap.enemies.end(), [](const auto& e) { return e.alive(); });
+                requireAct1(enemy != snap.enemies.end(), "live target for recoil");
+                target = enemy->id;
+            }
+            snap = submitChecked(sess, session::PlayCard{card->uid, target});
+            if (snap.battlePhase != game::BattlePhase::PlayerTurn) break;
+        }
+        if (snap.battlePhase == game::BattlePhase::PlayerTurn) snap = submitChecked(sess, session::EndTurn{});
+    }
+    requireAct1(snap.battlePhase == game::BattlePhase::Victory, "expected battle victory");
 }
 
 const game::StationOffer& offerById(const Run& run, std::string_view id) {
@@ -510,76 +662,94 @@ const game::StationOffer& offerById(const Run& run, std::string_view id) {
 
 void testAct1EconomyMerchantsAndVault() {
     // 保留本地会话的完整通关、重复请求拒绝与重新开始覆盖。
+    const auto route = findRoute({{Kind::Campfire}, {Kind::Elite}, {Kind::SupplyVault},
+                                  {Kind::Campfire, Merchant::None, 15}, {Kind::Boss}});
+    const auto nodes = game::buildAct1Map(route.seed);
     for (const auto hero : {Hero::BigFatFish, Hero::SmallFatFish}) {
         session::LocalGameSession sess;
-        const std::vector<std::string> deck(10, "moe_sparse_activation+");
-        auto snap = submitChecked(sess, session::StartAdventure{hero, 2026ULL, deck});
+        auto snap = submitChecked(sess, session::StartAdventure{hero, route.seed, sessionDeck});
         requireAct1(snap.gold == 0 && snap.relics.size() == 1 && snap.relics[0].id == game::characterProfile(hero).starterRelic, "starter");
-        for (int node : {0, 1, 3, 6, 8, 9, 12, 13, 15, 18, 20}) {
-            snap = submitChecked(sess, session::EnterNode{node});
-            if (node == 6 || node == 18) {
-                requireAct1(snap.station && snap.station->primaryMerchant == (node == 6 ? Merchant::Doubao : Merchant::WhiteDragon),
-                            "camp merchant");
-                if (snap.station->canRest) submitChecked(sess, session::RestAtCampfire{});
-                else submitChecked(sess, session::RestAtCampfire{}, false);
-                submitChecked(sess, session::LeaveStation{});
-                submitChecked(sess, session::EnterNode{node}, false);
-            } else if (node == 12) {
-                requireAct1(snap.gold == 115 && snap.station && snap.station->isVault && snap.station->freeRelicChoices.size() == 2,
+        int gold = 0;
+        for (int id : route.ids) {
+            const auto& node = nodes.at(id);
+            snap = submitChecked(sess, session::EnterNode{id});
+            requireAct1(snap.mapNodes.at(id).inProgress && snap.mapNodes.at(id).kind == node.kind, "entered room revealed");
+            if (node.kind == Kind::Campfire) {
+                requireAct1(snap.station && snap.station->primaryMerchant == node.merchant, "camp merchant");
+                submitChecked(sess, session::RestAtCampfire{}, snap.station->canRest);
+                snap = submitChecked(sess, session::LeaveStation{});
+                submitChecked(sess, session::EnterNode{id}, false);
+            } else if (node.kind == Kind::SupplyVault) {
+                requireAct1(snap.gold == gold && snap.station && snap.station->isVault && snap.station->freeRelicChoices.size() == 2,
                             "mandatory vault gift");
                 submitChecked(sess, session::LeaveStation{}, false);
                 submitChecked(sess, session::BuyOffer{"service:crystal_refine", 0}, false);
                 submitChecked(sess, session::RestAtCampfire{}, false);
                 const auto gift = snap.station->freeRelicChoices[0].id;
                 snap = submitChecked(sess, session::ClaimFreeRelic{gift});
-                requireAct1(snap.gold == 115 && snap.newRelicsAcquired == 2 && snap.paidRelicsPurchased == 0, "free gift");
+                requireAct1(snap.gold == gold && snap.newRelicsAcquired == 2 && snap.paidRelicsPurchased == 0, "free gift");
                 submitChecked(sess, session::ClaimFreeRelic{gift}, false);
-                submitChecked(sess, session::LeaveStation{});
+                snap = submitChecked(sess, session::LeaveStation{});
             } else {
                 autoWinSessionBattle(sess);
                 snap = submitChecked(sess, session::ContinueAfterBattle{});
                 submitChecked(sess, session::ContinueAfterBattle{}, false);
-                if (node == 20) break;
-                requireAct1(snap.lastRewardGold == (node == 9 ? 35 : 20) && snap.lastRewardRelic.has_value() == (node == 9),
-                            "session battle rewards");
-                submitChecked(sess, session::SkipReward{});
+                if (node.kind != Kind::Boss) {
+                    const bool elite = node.kind == Kind::Elite;
+                    const int reward = elite ? 35 : 20;
+                    gold += reward;
+                    requireAct1(snap.lastRewardGold == reward && snap.lastRewardRelic.has_value() == elite, "session battle rewards");
+                    snap = submitChecked(sess, session::SkipReward{});
+                }
+            }
+            requireAct1(snap.gold == gold && snap.goldEarnedTotal == gold && snap.completedNodes == node.layer &&
+                        snap.mapNodes.at(id).completed && snap.visitedPath.at(node.row) == id, "settled room and cumulative gold");
+            for (const auto& v : snap.mapNodes) {
+                const bool adjacent = std::find(node.nextNodes.begin(), node.nextNodes.end(), v.id) != node.nextNodes.end();
+                requireAct1(v.available == adjacent && (!adjacent || !v.missed), "only connected rooms selectable");
+                if (v.layer <= node.layer) requireAct1(v.missed == !v.completed, "unvisited alternatives missed");
             }
         }
-        requireAct1(snap.phase == game::RunPhase::Victory && snap.completedNodes == 11, "session victory");
-        snap = submitChecked(sess, session::RestartAdventure{3030ULL});
+        requireAct1(snap.phase == game::RunPhase::Victory && snap.visitedPath == route.ids &&
+                    snap.completedNodes == 16 && snap.elitesWon == 1, "session victory");
+        snap = submitChecked(sess, session::RestartAdventure{route.seed + 1});
         requireAct1(snap.phase == game::RunPhase::ChoosingNode && snap.gold == 0 && snap.completedNodes == 0 &&
                     snap.relics.size() == 1 && snap.visitedPath.empty(), "restart cleared run");
     }
 
+    const auto doubao = findRoute({{Kind::Campfire, Merchant::Doubao}});
     for (const auto hero : {Hero::BigFatFish, Hero::SmallFatFish}) {
-        Run run({.character = hero, .startingHp = 30});
-        reachCamp(run, 6);
+        Run run({.character = hero, .seed = doubao.seed, .startingHp = 20});
+        reachStation(run, doubao);
         requireAct1(run.activeStation()->offers.size() == 5 && offerById(run, "card:elastic_scaling").price == 40 &&
                     offerById(run, "card:concurrency_flood").price == 60 && offerById(run, "relic:bastion_host").price == 85 &&
                     offerById(run, upgradeId).price == 0, "Doubao prices");
-        requireAct1(!run.buyOffer("relic:bastion_host").ok && run.gold() == 60, "insufficient gold");
         const int hp = run.hp();
         requireAct1(run.restAtCampfire().ok && run.hp() == hp + (hero == Hero::BigFatFish ? 24 : 21), "exact rest heal");
         requireAct1(!run.restAtCampfire().ok && !run.buyOffer(upgradeId, 4).ok, "rest excludes free upgrade");
-        requireAct1(run.buyOffer("card:concurrency_flood").ok && run.gold() == 0 &&
+        const int gold = run.gold();
+        requireAct1(run.buyOffer("card:concurrency_flood").ok && run.gold() == gold - 60 &&
                     run.activeStation()->campfireState == Camp::Rested, "trade after rest");
+        requireAct1(run.gold() < 85 && !run.buyOffer("relic:bastion_host").ok && run.gold() == gold - 60, "insufficient gold");
     }
-    Run capped({.startingHp = 50});
-    reachCamp(capped, 6);
+    Run capped({.seed = doubao.seed, .startingHp = 50});
+    reachStation(capped, doubao);
     requireAct1(capped.restAtCampfire().ok && capped.hp() == 80, "rest clamp");
 
-    // L4 只有 60 金。保留金币到 L10，逐种商品验证休整和免费升级前后的购买行为。
+    // 保留金币到首领前，逐种商品验证休整和免费升级前后的购买行为。
+    const auto cat = findRoute({{Kind::Campfire, Merchant::CatGirl}, {Kind::SupplyVault}, {Kind::Campfire, Merchant::CatGirl, 15}});
+    const auto dragon = findRoute({{Kind::Campfire}, {Kind::SupplyVault}, {Kind::Campfire, Merchant::WhiteDragon, 15}});
     for (const auto kind : {Offer::Card, Offer::BananaBox, Offer::RemoveCard, Offer::Relic}) {
+        const auto& shops = kind == Offer::Relic ? dragon : cat;
         for (bool rest : {false, true}) {
             for (bool tradeFirst : {false, true}) {
-                Run run({.character = Hero::SmallFatFish, .startingHp = 30});
-                reachCamp(run, 7);
-                reachVault(run, 10);
+                Run run({.character = Hero::SmallFatFish, .seed = shops.seed, .startingHp = 30});
+                reachStation(run, shops);
+                requireAct1(run.leaveStation().ok, "leave first camp");
+                reachStation(run, shops);
                 const auto gifts = run.activeStation()->freeRelicChoices;
                 requireAct1(gifts.size() == 2 && run.claimFreeRelic(gifts.front()).ok && run.leaveStation().ok, "claim gift");
-                clearBattle(run, 13);
-                clearBattle(run, 15);
-                requireAct1(run.gold() == 140 && run.enterNodeStationOrBattle(kind == Offer::Relic ? 18 : 19), "L10 camp");
+                reachStation(run, shops);
                 const auto trade = [&] {
                     const auto state = run.activeStation()->campfireState;
                     const auto& offers = run.activeStation()->offers;
@@ -615,21 +785,22 @@ void testAct1EconomyMerchantsAndVault() {
             }
         }
     }
-    Run services({.character = Hero::SmallFatFish});
-    reachCamp(services, 7);
+    Run services({.character = Hero::SmallFatFish, .seed = cat.seed});
+    reachStation(services, cat);
     requireAct1(services.eligibleDeckIndices(Offer::UpgradeCard).size() == services.masterDeck().size(), "all starters eligible");
     const auto* def = services.registry().find(services.masterDeck()[9]);
     requireAct1(def && services.buyOffer(upgradeId, 9).ok && services.masterDeck()[9] == def->upgradedId, "class upgrade");
     requireAct1(services.eligibleDeckIndices(Offer::UpgradeCard).size() == 9 &&
                 services.eligibleDeckIndices(Offer::RemoveCard).size() == 10, "upgraded card removable only");
-    reachVault(services, 10);
+    requireAct1(services.leaveStation().ok, "leave after upgrade");
+    reachStation(services, cat);
     const auto gift = services.activeStation()->freeRelicChoices.at(0);
-    requireAct1(services.claimFreeRelic(gift).ok && services.buyOffer(recycleId, 9).ok && services.gold() == 25 &&
+    const int gold = services.gold();
+    requireAct1(services.claimFreeRelic(gift).ok && services.buyOffer(recycleId, 9).ok && services.gold() == gold - 75 &&
                 services.masterDeck().back() == "shallow_thinking", "recycle upgraded card at vault");
     requireAct1(services.leaveStation().ok, "leave vault");
-    clearBattle(services, 13);
-    clearBattle(services, 16);
-    requireAct1(services.enterNodeStationOrBattle(19) && services.gold() >= 75 && services.cardRemovedCount() == 1 &&
+    reachStation(services, cat);
+    requireAct1(services.gold() >= 75 && services.cardRemovedCount() == 1 &&
                 offerById(services, recycleId).remainingStock == 0 && !services.buyOffer(recycleId, 0).ok &&
                 services.cardRemovedCount() == 1, "chapter-wide recycle limit");
 }
@@ -648,15 +819,15 @@ void testAct1ShopSeedsAndRewards() {
             requireAct1(tier == game::RewardTier::EliteBattle ? rare > 0 : rare == 0, "rare cards only in elite rewards");
         }
     }
-    std::set<Merchant> legacy;
     std::set<std::vector<std::string>> shelves;
-    for (std::uint64_t seed = 1; seed <= 12; ++seed) {
-        Run old({.seed = seed, .merchantPreset = game::MerchantPreset::LegacyV7RandomCenter});
-        legacy.insert(old.findNode(6)->merchant);
+    std::uint64_t nextSeed = 1;
+    for (int sample = 0; sample < 12; ++sample) {
+        const auto route = findRoute({{Kind::Campfire, Merchant::CatGirl}}, nextSeed);
+        nextSeed = route.seed + 1;
         std::vector<std::string> previous;
         for (int repeat = 0; repeat < 2; ++repeat) {
-            Run run({.seed = seed});
-            reachCamp(run, 7);
+            Run run({.seed = route.seed});
+            reachStation(run, route);
             const auto& station = *run.activeStation();
             requireAct1(station.primaryMerchant == Merchant::CatGirl && station.offers.size() == 7 &&
                         offerById(run, recycleId).price == 75 && offerById(run, "service:banana_box").price == 35,
@@ -671,7 +842,8 @@ void testAct1ShopSeedsAndRewards() {
                         reg.find(cards[2])->rarity == game::CardRarity::Common && reg.find(cards[3])->rarity == game::CardRarity::Uncommon &&
                         std::set<std::string>(cards.begin(), cards.end()).size() == 4, "CatGirl card slots");
             shelves.insert(cards);
-            requireAct1(run.buyOffer("service:banana_box").ok && run.gold() == 25, "banana box");
+            const int gold = run.gold();
+            requireAct1(run.buyOffer("service:banana_box").ok && run.gold() == gold - 35, "banana box");
             const auto& drawn = run.masterDeck().back();
             requireAct1(drawn == "hallucination_induction" || drawn == "hot_patch" || drawn == "kv_cache_reuse", "banana pool");
             cards.push_back(drawn);
@@ -679,50 +851,60 @@ void testAct1ShopSeedsAndRewards() {
             previous = cards;
         }
     }
-    requireAct1(legacy == std::set{Merchant::WhiteDragon, Merchant::CatGirl} && shelves.size() > 1, "seed variation");
+    requireAct1(shelves.size() > 1, "seed variation in shop stock");
 
-    // 独立推进战斗种子与奖励抽取，参考序列完全不访问商店。
-    for (int node : {5, 6, 7}) {
-        Run run({.seed = 4096});
-        std::mt19937_64 expected(4096);
-        reachCamp(run, node);
-        for (int i = 0; i < 3; ++i) {
+    // 独立推进战斗种子与奖励抽取，参考序列完全不生成地图、不访问商店。
+    for (auto merchant : {Merchant::WhiteDragon, Merchant::Doubao, Merchant::CatGirl}) {
+        const auto route = findRoute({{Kind::Campfire, merchant}, {Kind::Combat}}, 4096);
+        Run run({.seed = route.seed});
+        std::mt19937_64 expected(route.seed);
+        reachStation(run, route);
+        for (int i = 0; i < run.battlesWon(); ++i) {
             (void)expected();
             (void)game::drawRewards(Hero::BigFatFish, reg, expected,
                                     i == 0 ? game::RewardTier::FirstBattle : game::RewardTier::NormalBattle);
         }
         requireAct1(run.leaveStation().ok, "leave shop");
-        auto* b = run.enterNode(8);
+        const auto& node = nextNode(run, route);
+        auto* b = run.enterNode(node.id);
         game::BattleEngine reference(reg, expected());
         reference.addPlayer({.name = "大肥鱼", .maxHp = 80, .maxEnergy = 3, .drawPerTurn = 5, .starterDeckIds = run.masterDeck()});
-        Run::populateEncounter(reference, Encounter::HotPatchDuo);
-        requireAct1(b && reference.startBattle().ok && b->rng() == reference.rng(), "shop preserves battle RNG");
+        Run::populateEncounter(reference, node.encounter);
+        requireAct1(b && reference.startBattle().ok && b->rng() == reference.rng(), "map and shop preserve battle RNG");
         for (const auto& e : b->enemies()) b->enqueueBottom(std::make_unique<game::DamageAction>(1, e.id, 100));
         endRound(*b, 0);
         requireAct1(run.finishActiveBattle() && run.rewardChoices() == game::drawRewards(Hero::BigFatFish, reg, expected),
-                    "shop preserves reward RNG");
+                    "map and shop preserve reward RNG");
     }
 }
 
 void testAct1RelicPoolsAndCompensation() {
+    const auto ordinary = findRoute({{Kind::Campfire, Merchant::WhiteDragon}, {Kind::SupplyVault}});
+    const auto elites = findRoute({{Kind::Campfire, Merchant::WhiteDragon}, {Kind::Elite}, {Kind::SupplyVault}, {Kind::Elite}});
     for (auto hero : {Hero::BigFatFish, Hero::SmallFatFish}) {
         const bool small = hero == Hero::SmallFatFish;
         // 占满共享池，让职业过滤成为三个来源能否产出芯片的唯一条件。
-        for (int sixth : {9, 10}) {
-            Run run({.character = hero});
+        for (bool elite : {false, true}) {
+            const auto& route = elite ? elites : ordinary;
+            Run run({.character = hero, .seed = route.seed});
             for (const auto& id : game::relicRewardPool()) if (id != chipId) requireAct1(run.addRelic(id), "fill shared pool");
-            reachCamp(run, 5);
+            reachStation(run, route);
             const auto& shop = *run.activeStation();
             requireAct1(shop.primaryMerchant == Merchant::WhiteDragon && shop.offers.size() == (small ? 2u : 1u), "filtered shelf");
             if (small) requireAct1(offerById(run, "relic:malicious_payload_chip").price == 100, "chip price");
-            reachVault(run, sixth);
-            if (sixth == 9) {
+            requireAct1(run.leaveStation().ok, "leave WhiteDragon");
+            if (elite) {
+                clearElite(run, route);
                 requireAct1(run.lastRewardGold() == (small ? 35 : 75) && run.hasRelic(chipId) == small &&
                             (small ? run.lastRewardRelicId() == chipId : !run.lastRewardRelicId()), "elite chip or +40");
             }
-            const int before = 80 + run.lastRewardGold();
+            clearOrdinaryBattles(run, route);
+            const int before = run.gold();
+            requireAct1(before == 20 * (run.battlesWon() - run.elitesWon()) + (elite ? (small ? 35 : 75) : 0),
+                        "pre-vault earnings include elite compensation");
+            reachStation(run, route);
             const auto& vault = *run.activeStation();
-            if (small && sixth == 10) {
+            if (small && !elite) {
                 requireAct1(vault.freeRelicChoices == std::vector<std::string>{chipId} && run.gold() == before &&
                             run.claimFreeRelic(chipId).ok && run.hasRelic(chipId), "small fish claims chip");
             } else {
@@ -736,19 +918,21 @@ void testAct1RelicPoolsAndCompensation() {
         }
     }
     // 小肥鱼有四件合法遗物，达到三件上限时池中仍有一件。
-    Run run({.character = Hero::SmallFatFish});
-    reachCamp(run, 5);
+    Run run({.character = Hero::SmallFatFish, .seed = elites.seed});
+    reachStation(run, elites);
     requireAct1(run.activeStation()->offers.size() == 3, "two WhiteDragon relic slots plus upgrade");
-    reachVault(run, 11);
+    requireAct1(run.leaveStation().ok, "leave first camp");
+    clearElite(run, elites);
+    reachStation(run, elites);
     const auto gift = run.activeStation()->freeRelicChoices.at(0);
     requireAct1(run.claimFreeRelic(gift).ok, "claim second relic");
     const auto& offers = run.activeStation()->offers;
     const auto it = std::find_if(offers.begin(), offers.end(), [](const auto& o) { return o.kind == Offer::Relic; });
     requireAct1(it != offers.end() && run.buyOffer(it->offerId).ok && run.newRelicsAcquired() == Run::kMaxNewRelics &&
                 run.availableRewardRelics().size() == 1 && run.leaveStation().ok, "relic cap before second elite");
-    clearBattle(run, 14);
+    clearOrdinaryBattles(run, elites);
     const int before = run.gold();
-    clearBattle(run, 16);
+    clearElite(run, elites);
     requireAct1(run.lastRewardGold() == 75 && run.gold() == before + 75 && !run.lastRewardRelicId() &&
                 run.newRelicsAcquired() == 3 && run.availableRewardRelics().size() == 1, "capped elite compensates +40");
 }
@@ -757,7 +941,8 @@ void testAct1ProtocolRoundTrip() {
 
     // Round-trip all new station Requests
     const std::vector<session::Request> reqs = {
-        session::StartAdventure{game::CharacterId::SmallFatFish, 42ULL, std::nullopt, game::MerchantPreset::LegacyV7RandomCenter},
+        session::StartAdventure{Hero::SmallFatFish, 0x123456780000002aULL, std::nullopt},
+        session::RestartAdventure{0xabcdef010000002aULL},
         session::ClaimFreeRelic{"bastion_host"},
         session::BuyOffer{"service:crystal_refine", 2},
         session::BuyOffer{"card:elastic_scaling", std::nullopt},
@@ -775,26 +960,28 @@ void testAct1ProtocolRoundTrip() {
 
     // Round-trip a populated Station snapshot from LocalGameSession
     session::LocalGameSession local;
-    const std::vector<std::string> fastDeck = {
-        "token_strike", "physical_disconnect+", "physical_disconnect+",
-        "physical_disconnect+", "physical_disconnect+", "api_limit_break+",
-    };
-    submitChecked(local, session::StartAdventure{game::CharacterId::BigFatFish, 555ULL, fastDeck});
-    for (int id : {0, 1, 3}) {
+    const auto route = findRoute({{.kind = Kind::Campfire, .merchant = Merchant::Doubao, .concealed = true}}, 555);
+    const auto initial = submitChecked(local, session::StartAdventure{Hero::BigFatFish, route.seed, sessionDeck});
+    requireAct1(initial.mapNodes.at(route.ids.back()).kind == Kind::Unknown, "hidden station before entry");
+    for (int id : route.ids) {
+        if (id == route.ids.back()) break;
         submitChecked(local, session::EnterNode{id});
         autoWinSessionBattle(local);
         submitChecked(local, session::ContinueAfterBattle{});
         submitChecked(local, session::SkipReward{});
     }
-    const auto stationSnap = submitChecked(local, session::EnterNode{6});
-    requireAct1(stationSnap.station.has_value(), "station snapshot before encoding");
+    const auto stationSnap = submitChecked(local, session::EnterNode{route.ids.back()});
+    const auto& room = stationSnap.mapNodes.at(route.ids.back());
+    requireAct1(stationSnap.station && room.kind == Kind::Campfire && room.merchant == Merchant::Doubao &&
+                room.inProgress, "hidden station revealed on entry");
     net::UpdateMessage upd{99, {{99, 99, stationSnap.scopeId, 1}, true, session::SessionError::None, {}, stationSnap}};
     const auto decoded = net::MessageCodec::decode(net::MessageCodec::encode(upd));
     requireAct1(decoded && std::holds_alternative<net::UpdateMessage>(*decoded), "station snapshot decode failed");
     const auto& s = std::get<net::UpdateMessage>(*decoded).update.snapshot;
-    requireAct1(s.gold == 60 && s.mapNodes.size() == 21 && s.station.has_value() && s.station->offers.size() == 5,
-                "station snapshot fields preserved");
-    requireAct1(s.station->nodeId == 6 && s.station->primaryMerchant == Merchant::Doubao &&
+    requireAct1(s.seed == route.seed && s.gold == 20 * static_cast<int>(route.ids.size() - 1) &&
+                sameMapViews(s, stationSnap) && s.visitedPath == stationSnap.visitedPath &&
+                s.station.has_value() && s.station->offers.size() == 5, "map and station snapshot fields preserved");
+    requireAct1(s.station->nodeId == route.ids.back() && s.station->primaryMerchant == Merchant::Doubao &&
                 s.station->offers.size() == stationSnap.station->offers.size(), "Doubao station");
     for (std::size_t i = 0; i < s.station->offers.size(); ++i) {
         const auto& sent = stationSnap.station->offers[i];
@@ -804,6 +991,12 @@ void testAct1ProtocolRoundTrip() {
                     received.eligibleDeckIndices == sent.eligibleDeckIndices, "offer round trip");
     }
     requireAct1(s.relics.size() == 1 && s.relics[0].id == "auto_backup", "relics preserved");
+    const auto left = submitChecked(local, session::LeaveStation{});
+    const auto& completed = left.mapNodes.at(room.id);
+    requireAct1(completed.completed && !completed.inProgress && sameMapDescription(completed, room),
+                "completed station stays revealed");
+    const auto reset = submitChecked(local, session::RestartAdventure{route.seed});
+    requireAct1(sameMapViews(initial, reset), "same-seed restart conceals rooms again");
 }
 
 } // namespace
@@ -812,6 +1005,7 @@ int runAct1RulesTests(int& registered) {
     struct Test { const char* name; void (*run)(); };
     const Test tests[] = {
         {"act1MapTopologyAndRoutes", testAct1MapTopologyAndRoutes},
+        {"act1MapState", testAct1MapState},
         {"act1NormalEnemyCycles", testAct1NormalEnemyCycles},
         {"act1SupporterWhiffAndTwins", testAct1SupporterWhiffAndTwins},
         {"act1ElitesAndBossThresholds", testAct1ElitesAndBossThresholds},

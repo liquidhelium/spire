@@ -1357,50 +1357,34 @@ struct Fight {
     }
 };
 
+int sentinelEntrance(const AdventureRun& run) {
+    const auto& nodes = run.nodes();
+    const auto sentinel = std::ranges::find_if(nodes, [](const MapNode& node) {
+        return node.layer == 1 && node.encounter == EncounterKind::ComplianceSentinelSolo;
+    });
+    TEST_CHECK(sentinel != nodes.end());
+    return sentinel->id;
+}
+
 void testAdventureRunBranchingRewardAndVictory() {
+    // Cycle free block/draw cards before attacking so any generated route is playable.
+    // Even with the reward there are only four non-cycling cards in a five-card hand.
     auto autoWinBattle = [](BattleEngine& engine) {
+        const auto& player = engine.players().front();
         for (int turn = 0; turn < 30 && engine.phase() == BattlePhase::PlayerTurn; ++turn) {
-            const ActorId pid = engine.players().front().id;
-            while (engine.phase() == BattlePhase::PlayerTurn) {
-                if (const auto& pending = engine.pendingSelection()) {
-                    TEST_CHECK(engine.submitCardSelection({pid, pending->candidates.front()}).ok);
-                    continue;
-                }
-                const auto* player = engine.findPlayer(pid);
-                if (!player || player->energy <= 0) {
-                    break;
-                }
-                ActorId livingEnemy = kInvalidActorId;
-                for (const auto& e : engine.enemies()) {
-                    if (e.isAlive()) {
-                        livingEnemy = e.id;
-                        break;
-                    }
-                }
-                if (livingEnemy == kInvalidActorId) {
-                    break;
-                }
-                // Play any affordable attack/skill cleanly.
-                bool playedAny = false;
-                for (const auto& card : player->deck.hand()) {
-                    if (!card.def || player->energy < card.effectiveCost()) {
-                        continue;
-                    }
-                    const std::optional<ActorId> target =
-                        requiresExplicitTarget(card.def->target)
-                            ? std::optional<ActorId>(livingEnemy)
-                            : std::nullopt;
-                    if (engine.submitPlayCard({pid, card.uid, target}).ok) {
-                        playedAny = true;
-                        break;
-                    }
-                }
-                if (!playedAny) {
-                    break;
-                }
+            for (int i = 0; i < 7; ++i) {
+                const auto* block = findFirstCardInHand(player, "shallow_thinking+");
+                TEST_CHECK(block && engine.submitPlayCard({player.id, block->uid, std::nullopt}).ok);
+            }
+            while (engine.phase() == BattlePhase::PlayerTurn && player.energy > 0) {
+                const auto* attack = findFirstCardInHand(player, "moe_sparse_activation+");
+                if (!attack) break;
+                const auto target = std::ranges::find_if(engine.enemies(), [](const auto& e) { return e.isAlive(); });
+                TEST_CHECK(target != engine.enemies().end());
+                TEST_CHECK(engine.submitPlayCard({player.id, attack->uid, target->id}).ok);
             }
             if (engine.phase() == BattlePhase::PlayerTurn) {
-                TEST_CHECK(engine.submitEndTurn({pid}).ok);
+                TEST_CHECK(engine.submitEndTurn({player.id}).ok);
             }
         }
         TEST_CHECK(engine.phase() == BattlePhase::Victory);
@@ -1408,19 +1392,20 @@ void testAdventureRunBranchingRewardAndVictory() {
 
     AdventureConfig cfg;
     cfg.seed = 2026ULL;
-    cfg.customStarterDeckIds = std::vector<std::string>(10, "moe_sparse_activation+");
+    cfg.customStarterDeckIds.emplace(7, "shallow_thinking+");
+    cfg.customStarterDeckIds->insert(cfg.customStarterDeckIds->end(), 3, "moe_sparse_activation+");
     AdventureRun run(cfg);
-    TEST_CHECK(run.nodes().size() == 21);
-
     TEST_CHECK(run.phase() == RunPhase::ChoosingNode);
     TEST_CHECK(run.hp() == 80 && run.masterDeck().size() == 10);
     const auto startNodes = run.availableNextNodes();
-    TEST_CHECK(startNodes.size() == 1 && startNodes[0] == 0);
-    TEST_CHECK(!run.canEnterNode(1) && !run.canEnterNode(2) && !run.canEnterNode(3));
-    TEST_CHECK(run.enterNode(1) == nullptr);
-
-    // 首层合规审查哨兵
-    BattleEngine* b0 = run.enterNode(0);
+    TEST_CHECK(startNodes.size() >= 3 && startNodes.size() <= 5);
+    for (const auto& node : run.nodes()) {
+        TEST_CHECK(run.canEnterNode(node.id) == (node.layer == 1));
+        TEST_CHECK((std::ranges::find(startNodes, node.id) != startNodes.end()) == (node.layer == 1));
+    }
+    const auto& sentinel = run.nodes().at(sentinelEntrance(run));
+    TEST_CHECK(run.enterNode(sentinel.nextNodes.at(0)) == nullptr);
+    BattleEngine* b0 = run.enterNode(sentinel.id);
     TEST_CHECK(b0 != nullptr && run.activeBattle() == b0);
     TEST_CHECK(run.phase() == RunPhase::InBattle);
     // Reject settling with a foreign/unrelated BattleEngine without mutating state.
@@ -1456,22 +1441,22 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(b0->players().front().hp == 61);
     TEST_CHECK(b0->enemies().front().maxHp == 42 && b0->enemies().front().intent.damage() == 12);
     autoWinBattle(*b0);
-    const int hpAfterNode0 = b0->players().front().hp;
+    const int hpAfterSentinel = b0->players().front().hp;
     int damageTaken = 0;
     for (const auto& e : b0->eventLog()) {
         if (e.type == BattleEventType::DamageDealt && e.targetId == b0->players().front().id)
             damageTaken += e.tertiaryValue;
     }
-    TEST_CHECK(hpAfterNode0 == 80 - damageTaken + 4);
+    TEST_CHECK(hpAfterSentinel == 80 - damageTaken + 4);
     TEST_CHECK(countEventType(b0->eventLog(), BattleEventType::RelicTriggered) == 1);
     const auto& heal = b0->eventLog()[eventIndex(b0->eventLog(), BattleEventType::RelicTriggered)];
-    TEST_CHECK(heal.detail == "自动备份" && heal.value == 4 && heal.secondaryValue == hpAfterNode0);
-    TEST_CHECK(hpAfterNode0 < 80 && hpAfterNode0 > 0);
+    TEST_CHECK(heal.detail == "自动备份" && heal.value == 4 && heal.secondaryValue == hpAfterSentinel);
+    TEST_CHECK(hpAfterSentinel < 80 && hpAfterSentinel > 0);
 
     TEST_CHECK(run.finishActiveBattle());
     TEST_CHECK(run.activeBattle() == nullptr);
     TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
-    TEST_CHECK(run.hp() == hpAfterNode0);
+    TEST_CHECK(run.hp() == hpAfterSentinel);
     TEST_CHECK(run.rewardChoices().size() == 3);
     TEST_CHECK(run.rewardChoices()[0] != run.rewardChoices()[1]);
     TEST_CHECK(run.rewardChoices()[1] != run.rewardChoices()[2]);
@@ -1481,21 +1466,36 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(!run.selectRewardCard(99));
     TEST_CHECK(run.phase() == RunPhase::ChoosingReward);
 
-    // Pick reward card 0 -> must enter masterDeck and open branch {1, 2}!
+    // Picking a reward opens exactly the outgoing edges of the chosen entrance.
     const std::string pickedCard = run.rewardChoices()[0];
     TEST_CHECK(run.selectRewardCard(0));
     TEST_CHECK(run.phase() == RunPhase::ChoosingNode);
     TEST_CHECK(run.masterDeck().size() == 11);
     TEST_CHECK(run.masterDeck().back() == pickedCard);
     const auto branchNodes = run.availableNextNodes();
-    TEST_CHECK(branchNodes.size() == 2 && branchNodes[0] == 1 && branchNodes[1] == 2);
-    TEST_CHECK(!run.canEnterNode(0) && !run.canEnterNode(3));
-
-    // Choose left branch Node 1 (Cache Hermit Crab: 44 HP, 1 enemy)
-    BattleEngine* b1 = run.enterNode(1);
-    TEST_CHECK(b1 != nullptr);
-    TEST_CHECK(b1->enemies().size() == 1 && b1->enemies()[0].maxHp == 44);
-    TEST_CHECK(b1->players().front().hp == hpAfterNode0);
+    TEST_CHECK(!branchNodes.empty() && branchNodes == sentinel.nextNodes);
+    TEST_CHECK(!run.canEnterNode(sentinel.id));
+    const auto& second = run.nodes().at(branchNodes.front());
+    TEST_CHECK(second.layer == 2 && run.enterNode(second.nextNodes.at(0)) == nullptr);
+    BattleEngine* b1 = run.enterNode(second.id);
+    TEST_CHECK(b1 && b1->enemies().size() == 1);
+    const auto checkOpeningEnemy = [](const MapNode& node, const EnemyState& enemy) {
+        switch (node.encounter) {
+        case EncounterKind::ComplianceSentinelSolo:
+            TEST_CHECK(enemy.archetypeId == "compliance_sentinel" && enemy.maxHp == 42);
+            break;
+        case EncounterKind::CacheHermitCrabSolo:
+            TEST_CHECK(enemy.archetypeId == "cache_hermit_crab" && enemy.maxHp == 44);
+            break;
+        case EncounterKind::RetryJellyfishSolo:
+            TEST_CHECK(enemy.archetypeId == "retry_jellyfish" && enemy.maxHp == 41);
+            break;
+        default:
+            TEST_CHECK(false);
+        }
+    };
+    checkOpeningEnemy(second, b1->enemies().front());
+    TEST_CHECK(b1->players().front().hp == hpAfterSentinel);
     // Verify the 11-card deck (including pickedCard) was loaded into Battle 2!
     const auto& d1 = b1->players().front().deck;
     TEST_CHECK(d1.hand().size() + d1.drawPile().size() == 11);
@@ -1518,44 +1518,59 @@ void testAdventureRunBranchingRewardAndVictory() {
     TEST_CHECK(run.gold() == 40);
     TEST_CHECK(run.skipReward());
     TEST_CHECK(run.masterDeck().size() == 11);
-    const auto layer3Nodes = run.availableNextNodes();
-    TEST_CHECK(layer3Nodes.size() == 1 && layer3Nodes[0] == 3);
-
-    for (int node : {3, 6, 8, 10, 12, 13, 15, 18, 20}) {
-        TEST_CHECK(run.enterNodeStationOrBattle(node));
-        if (run.activeStation()) {
-            if (node == 12) {
-                const auto gifts = run.activeStation()->freeRelicChoices;
-                TEST_CHECK(gifts.size() == 2 && run.claimFreeRelic(gifts.front()).ok);
+    int battles = 2;
+    std::vector<int> path{sentinel.id, second.id};
+    for (int layer = 3; layer <= 16; ++layer) {
+        const auto exits = run.availableNextNodes();
+        TEST_CHECK(!exits.empty() && exits == run.nodes().at(path.back()).nextNodes);
+        const auto& node = run.nodes().at(exits.front());
+        TEST_CHECK(node.layer == layer && run.enterNodeStationOrBattle(node.id));
+        path.push_back(node.id);
+        TEST_CHECK((node.kind == MapNodeKind::SupplyVault) == (layer == 9));
+        TEST_CHECK((node.kind == MapNodeKind::Boss) == (layer == 16));
+        if (node.kind == MapNodeKind::SupplyVault || node.kind == MapNodeKind::Campfire) {
+            TEST_CHECK(run.activeStation() && run.activeStation()->nodeId == node.id);
+            if (node.kind == MapNodeKind::SupplyVault) {
+                const auto& gifts = run.activeStation()->freeRelicChoices;
+                TEST_CHECK(gifts.size() == std::min<std::size_t>(2, run.availableRewardRelics().size()));
+                const auto gift = gifts.at(0);
+                TEST_CHECK(run.claimFreeRelic(gift).ok && run.hasRelic(gift));
             } else if (run.canRestAtCampfire()) {
                 TEST_CHECK(run.restAtCampfire().ok);
             }
             TEST_CHECK(run.leaveStation().ok);
         } else {
-            TEST_CHECK(run.activeBattle() && run.isActiveNodeBoss() == (node == 20));
+            TEST_CHECK(run.activeBattle() && run.isActiveNodeBoss() == (layer == 16));
+            if (layer == 16) TEST_CHECK(node.encounter == EncounterKind::BossDario);
             autoWinBattle(*run.activeBattle());
             TEST_CHECK(run.finishActiveBattle());
-            if (node != 20) TEST_CHECK(run.skipReward());
+            ++battles;
+            if (layer != 16) TEST_CHECK(run.skipReward());
         }
+        TEST_CHECK(run.visitedPath() == path && run.completedNodeCount() == layer && run.battlesWon() == battles);
     }
-    TEST_CHECK(run.phase() == RunPhase::Victory && run.completedNodeCount() == 11);
-    TEST_CHECK(run.battlesWon() == 8 && run.visitedPath().back() == 20 && run.availableNextNodes().empty());
+    TEST_CHECK(run.phase() == RunPhase::Victory && run.availableNextNodes().empty());
 
-    // Also verify the right branch path 0 -> 2 -> 4 advances cleanly on the official Act 1 map.
-    AdventureConfig lowerCfg = cfg;
-    lowerCfg.seed = 2027ULL;
-    AdventureRun lowerRun(lowerCfg);
-    BattleEngine* lb0 = lowerRun.enterNode(0);
-    TEST_CHECK(lb0 != nullptr && lb0->enemies()[0].maxHp == 42);
-    autoWinBattle(*lb0);
-    TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
-    BattleEngine* lb2 = lowerRun.enterNode(2);
-    TEST_CHECK(lb2 != nullptr && lb2->enemies().size() == 1 && lb2->enemies()[0].maxHp == 41);
-    autoWinBattle(*lb2);
-    TEST_CHECK(lowerRun.finishActiveBattle() && lowerRun.skipReward());
-    const auto rightLayer3 = lowerRun.availableNextNodes();
-    TEST_CHECK(rightLayer3.size() == 1 && rightLayer3[0] == 4);
-    TEST_CHECK(lowerRun.completedNodeCount() == 2);
+    // Exercise every alternative entrance and its actual onward route, including both other solo enemies.
+    cfg.seed = 2027ULL;
+    for (int entry : AdventureRun(cfg).availableNextNodes()) {
+        AdventureRun alternate(cfg);
+        const auto& start = alternate.nodes().at(entry);
+        auto* first = alternate.enterNode(entry);
+        TEST_CHECK(first && first->enemies().size() == 1);
+        checkOpeningEnemy(start, first->enemies().front());
+        autoWinBattle(*first);
+        TEST_CHECK(alternate.finishActiveBattle() && alternate.skipReward());
+        const auto next = alternate.availableNextNodes();
+        TEST_CHECK(!next.empty() && next == start.nextNodes);
+        const auto& other = alternate.nodes().at(next.back());
+        auto* battle = alternate.enterNode(other.id);
+        TEST_CHECK(other.layer == 2 && battle && battle->enemies().size() == 1);
+        checkOpeningEnemy(other, battle->enemies().front());
+        autoWinBattle(*battle);
+        TEST_CHECK(alternate.finishActiveBattle() && alternate.skipReward());
+        TEST_CHECK(alternate.availableNextNodes() == other.nextNodes && alternate.completedNodeCount() == 2);
+    }
 }
 
 void testAdventureRunDefeatAndInvalidTransitions() {
@@ -1567,9 +1582,10 @@ void testAdventureRunDefeatAndInvalidTransitions() {
     TEST_CHECK(!run.skipReward());
     TEST_CHECK(!run.selectRewardCard(0));
 
-    BattleEngine* b0 = run.enterNode(0);
+    const int entry = sentinelEntrance(run);
+    BattleEngine* b0 = run.enterNode(entry);
     TEST_CHECK(b0 != nullptr);
-    TEST_CHECK(b0->players().front().hp == 5);
+    TEST_CHECK(b0->players().front().hp == 5 && b0->enemies().front().intent.damage() == 10);
     // Cannot finish battle while still in progress
     TEST_CHECK(!run.finishActiveBattle());
     // End turn without blocking -> sentinel deals 10 dmg -> Defeat!
@@ -1581,7 +1597,7 @@ void testAdventureRunDefeatAndInvalidTransitions() {
     TEST_CHECK(run.hp() == 0);
     TEST_CHECK(run.activeBattle() == nullptr);
     TEST_CHECK(run.availableNextNodes().empty());
-    TEST_CHECK(run.enterNode(0) == nullptr);
+    TEST_CHECK(run.enterNode(entry) == nullptr);
     TEST_CHECK(!run.selectRewardCard(0));
 }
 
@@ -1894,7 +1910,7 @@ void testOfficialCatalogAndCharacters() {
         deck.push_back("shallow_thinking");
         deck.push_back(big ? "prompt_jailbreak" : "data_poisoning");
         TEST_CHECK(run.masterDeck() == deck && run.maxHp() == (big ? 80 : 70));
-        auto* battle = run.enterNode(0);
+        auto* battle = run.enterNode(run.availableNextNodes().at(0));
         TEST_CHECK(battle && battle->players().front().energy == 3 && battle->players().front().name == (big ? "大肥鱼" : "小肥鱼"));
         const auto& pool = rewardPool(id);
         std::set<std::string> unique(pool.begin(), pool.end());
@@ -2320,7 +2336,7 @@ void testCoopSelectionResumesQueueAndTurn() {
 void testUpgradeDoesNotEscapeAdventureBattle() {
     AdventureRun run({.character = CharacterId::SmallFatFish});
     const auto original = run.masterDeck();
-    auto* first = run.enterNode(0);
+    auto* first = run.enterNode(run.availableNextNodes().at(0));
     TEST_CHECK(first);
     const auto owner = first->players().front().id;
     auto& deck = first->findPlayer(owner)->deck;
@@ -2332,7 +2348,7 @@ void testUpgradeDoesNotEscapeAdventureBattle() {
     first->enqueueBottom(std::make_unique<DamageAction>(owner, first->enemies()[0].id, 99));
     TEST_CHECK(first->submitEndTurn({owner}).ok && run.finishActiveBattle() && run.skipReward());
     TEST_CHECK(run.masterDeck() == original);
-    const auto* next = run.enterNode(1);
+    const auto* next = run.enterNode(run.availableNextNodes().at(0));
     TEST_CHECK(next);
     const auto& fresh = next->players().front().deck;
     TEST_CHECK(fresh.hand().size() + fresh.drawPile().size() == original.size());
@@ -2770,7 +2786,7 @@ void testAutoBackupAndAdventureRelicPersistence() {
         TEST_CHECK(run.relicIds() == (std::vector<std::string>{"auto_backup", "bastion_host", "preload_cache"}));
         TEST_CHECK(run.availableRewardRelics().size() == 2);
 
-        BattleEngine* b0 = run.enterNode(0);
+        BattleEngine* b0 = run.enterNode(run.availableNextNodes().at(0));
         TEST_CHECK(b0 != nullptr);
         const auto& hero0 = b0->players().front();
         TEST_CHECK(hero0.relics.size() == 3 && hero0.relics[0]->id() == "auto_backup"
@@ -2781,7 +2797,7 @@ void testAutoBackupAndAdventureRelicPersistence() {
         TEST_CHECK(b0->players().front().hp == 64);
         TEST_CHECK(run.finishActiveBattle() && run.hp() == 64 && run.skipReward());
 
-        BattleEngine* b1 = run.enterNode(1);
+        BattleEngine* b1 = run.enterNode(run.availableNextNodes().at(0));
         TEST_CHECK(b1 && b1->players().front().hp == 64 && b1->players().front().block == 5
                    && b1->players().front().deck.hand().size() == 7);
     }
@@ -2805,7 +2821,7 @@ void testCustomAdventureStartingDeck() {
                                             "concurrency_flood+", "weight_leak+", "compute_recoil+"};
     AdventureRun run(cfg);
     TEST_CHECK(run.masterDeck() == expected); // keep duplicates, original order and cross-pool upgrades
-    const auto* battle = run.enterNode(0);
+    const auto* battle = run.enterNode(run.availableNextNodes().at(0));
     TEST_CHECK(battle && battle->players().size() == 1);
     const auto& player = battle->players().front();
     TEST_CHECK(player.maxHp == 70 && player.deck.hand().size() == 7 && player.deck.drawPile().empty());
@@ -2821,7 +2837,7 @@ void testCustomAdventureStartingDeck() {
 
     cfg.customStarterRelicIds = std::vector<std::string>{};
     AdventureRun bare(cfg);
-    const auto* plain = bare.enterNode(0);
+    const auto* plain = bare.enterNode(bare.availableNextNodes().at(0));
     TEST_CHECK(plain && bare.relicIds().empty() && plain->players().front().relics.empty());
     const auto& deck = plain->players().front().deck;
     TEST_CHECK(deck.hand().size() == 5 && deck.drawPile().size() == 2);
@@ -2831,7 +2847,7 @@ void testCustomAdventureStartingDeck() {
     cfg.customStarterRelicIds.reset();
     cfg.customStarterDeckIds = std::vector<std::string>{"deep_thinking+"};
     AdventureRun single(cfg);
-    auto* first = single.enterNode(0);
+    auto* first = single.enterNode(single.availableNextNodes().at(0));
     TEST_CHECK(first && first->players().front().deck.hand().size() == 1);
     const auto& hero = first->players().front();
     TEST_CHECK(first->submitPlayCard({hero.id, hero.deck.hand().front().uid, {}}).ok);

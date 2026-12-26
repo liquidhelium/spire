@@ -306,7 +306,6 @@ template<> void Writer::write(const GameSnapshot& v) {
     integer(v.elitesWon);
     integer(v.goldEarnedTotal);
     integer(v.goldSpentTotal);
-    enumeration(v.merchantPreset);
 }
 template<> void Writer::write(const Update& v) {
     write(v.context);
@@ -324,7 +323,6 @@ struct RequestWriter {
         w.enumeration(v.character);
         w.integer(v.seed);
         w.optional(v.customDeck);
-        w.enumeration(v.merchantPreset);
     }
     void operator()(const session::StartBattle& v) const {
         w.enumeration(RequestTag::StartBattle);
@@ -515,7 +513,7 @@ template<> session::MapNodeView Reader::read<session::MapNodeView>() {
     v.col = integer<int>();
     v.title = text();
     v.subtitle = text();
-    v.kind = enumeration(game::MapNodeKind::Combat, game::MapNodeKind::Boss);
+    v.kind = enumeration(game::MapNodeKind::Combat, game::MapNodeKind::Unknown);
     v.nextNodes = list<int>();
     v.available = boolean();
     v.completed = boolean();
@@ -609,7 +607,6 @@ template<> GameSnapshot Reader::read<GameSnapshot>() {
     v.elitesWon = integer<int>();
     v.goldEarnedTotal = integer<int>();
     v.goldSpentTotal = integer<int>();
-    v.merchantPreset = enumeration(game::MerchantPreset::DefaultDoubaoCenter, game::MerchantPreset::LegacyV7RandomCenter);
 
     const auto n = v.battlePlayers.size();
     if (v.hp.size() != n || v.maxHp.size() != n || v.playerBlocks.size() != n || v.playerStatuses.size() != n
@@ -673,7 +670,6 @@ Request readRequest(Reader& r) {
         v.character = r.enumeration(game::CharacterId::BigFatFish, game::CharacterId::SmallFatFish);
         v.seed = r.integer<std::uint64_t>();
         v.customDeck = r.optional<std::vector<std::string>>();
-        v.merchantPreset = r.enumeration(game::MerchantPreset::DefaultDoubaoCenter, game::MerchantPreset::LegacyV7RandomCenter);
         return v;
     }
     case RequestTag::StartBattle: return session::StartBattle{r.read<PlayerSetupView>(), r.integer<std::uint64_t>()};

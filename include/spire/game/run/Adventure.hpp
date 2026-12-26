@@ -38,8 +38,8 @@ private:
 struct MapNode {
     int id = 0;
     int row = 0;   // 0-based layer (layer - 1)
-    int layer = 1; // 1..11
-    int col = 0;   // -2..+2
+    int layer = 1;
+    int col = 0;   // -3..+3
     std::string title;
     std::string subtitle;
     std::string enemiesSummary;
@@ -48,6 +48,7 @@ struct MapNode {
     EncounterKind encounter = EncounterKind::None;
     MerchantId merchant = MerchantId::None;
     std::vector<int> nextNodes;
+    bool concealed = false;
 };
 
 struct StationOffer {
@@ -85,7 +86,6 @@ struct AdventureConfig {
     std::optional<int> startingHp;
     std::optional<std::vector<std::string>> customStarterDeckIds = std::nullopt;
     std::optional<std::vector<std::string>> customStarterRelicIds = std::nullopt;
-    MerchantPreset merchantPreset = MerchantPreset::DefaultDoubaoCenter;
 };
 
 [[nodiscard]] constexpr int characterCampfireHeal(CharacterId id) { return characterProfile(id).maxHp * 3 / 10; }
@@ -97,8 +97,8 @@ struct AdventureConfig {
                                             const std::vector<std::string>& deckIds,
                                             std::size_t entriesPerLine = 0);
 
-[[nodiscard]] std::vector<MapNode> buildAct1Map();
-[[nodiscard]] std::vector<std::vector<int>> enumerateAct1Routes();
+// IDs are indices, ordered by layer and then by column. Edges only point forward.
+[[nodiscard]] std::vector<MapNode> buildAct1Map(std::uint64_t seed);
 
 class AdventureRun {
 public:
@@ -175,8 +175,7 @@ public:
     static void populateEncounter(BattleEngine& engine, EncounterKind encounter);
 
 private:
-    [[nodiscard]] std::optional<std::size_t> findNodeIndex(int nodeId) const;
-    void assignMerchants();
+    void enterBranch(int nodeId);
     void openStation(const MapNode& node);
     void populateStationOffers(StationState& station, const MapNode& node);
 
@@ -186,6 +185,7 @@ private:
     std::mt19937_64 rng_;
     std::vector<MapNode> nodes_;
     std::vector<bool> completed_;
+    std::vector<bool> missed_;
     std::vector<int> visitedPath_;
     std::optional<int> activeNodeId_;
     std::optional<int> lastCompletedNodeId_;
@@ -198,7 +198,6 @@ private:
     int cardRemovedCount_ = 0;
     int lastRewardGold_ = 0;
     std::optional<std::string> lastRewardRelicId_;
-    int battleIndex_ = 0;
     int battlesWon_ = 0;
     int elitesWon_ = 0;
     int goldEarnedTotal_ = 0;

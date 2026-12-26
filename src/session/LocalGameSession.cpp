@@ -158,7 +158,6 @@ LocalGameSession::Result LocalGameSession::process(ActorId, StartAdventure start
         .character = start.character,
         .seed = start.seed,
         .customStarterDeckIds = std::move(start.customDeck),
-        .merchantPreset = start.merchantPreset,
     });
     return {};
 }
@@ -283,10 +282,10 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
         r.elitesWon = run->elitesWon();
         r.goldEarnedTotal = run->goldEarnedTotal();
         r.goldSpentTotal = run->goldSpentTotal();
-        r.merchantPreset = run->config().merchantPreset;
 
         r.players.push_back({.id = 1, .name = r.heroName, .character = run->config().character,
                              .maxHp = run->maxHp(), .deckIds = run->masterDeck()});
+        r.mapNodes.reserve(run->nodes().size());
         for (const auto& n : run->nodes()) {
             const bool activeHere = (run->phase() == game::RunPhase::InBattle
                 || run->phase() == game::RunPhase::AtCampfire
@@ -296,17 +295,17 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
                 .id = n.id,
                 .row = n.row,
                 .col = n.col,
-                .title = n.title,
-                .subtitle = n.subtitle,
-                .kind = n.kind,
+                .title = n.concealed ? "未知信号" : n.title,
+                .subtitle = n.concealed ? "进入后揭晓" : n.subtitle,
+                .kind = n.concealed ? game::MapNodeKind::Unknown : n.kind,
                 .nextNodes = n.nextNodes,
                 .available = run->canEnterNode(n.id),
                 .completed = run->isNodeCompleted(n.id),
                 .inProgress = activeHere,
                 .layer = n.layer,
-                .merchant = n.merchant,
-                .enemiesSummary = n.enemiesSummary,
-                .rewardSummary = n.rewardSummary,
+                .merchant = n.concealed ? game::MerchantId::None : n.merchant,
+                .enemiesSummary = n.concealed ? "可能遭遇普通敌人，也可能找到驻有商人的营火。" : n.enemiesSummary,
+                .rewardSummary = n.concealed ? "进入后揭晓，无法返回岔路。" : n.rewardSummary,
                 .missed = run->isNodeMissed(n.id),
             });
         }

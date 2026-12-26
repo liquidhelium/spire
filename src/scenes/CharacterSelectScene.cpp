@@ -15,10 +15,16 @@
 #include "platform/Viewport.hpp"
 
 #include <algorithm>
+#include <random>
 #include <string>
 
 namespace spire {
 namespace {
+std::uint64_t newMapSeed() {
+    static std::mt19937 rng{std::random_device{}()};
+    return std::uniform_int_distribution<int>(10000000, 99999999)(rng);
+}
+
 
 using namespace cocos2d;
 
@@ -96,7 +102,7 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
         std::optional<std::vector<std::string>> deck;
         if (config.hasCustomDeck(0)) deck = config.customDecks.front();
         session->submit(session->nextContext(1),
-            session::StartAdventure{config.characters.front(), config.seed, std::move(deck), config.merchantPreset});
+            session::StartAdventure{config.characters.front(), config.seed, std::move(deck)});
     }
     return GameSessionScene::create(std::move(session), sessions);
 }
@@ -104,6 +110,7 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
 CharacterSelectScene* CharacterSelectScene::create(BattleMode mode, session::SessionFactory sessions) {
     DebugBattleConfig config;
     config.mode = mode;
+    if (mode == BattleMode::Solo) config.seed = newMapSeed();
     return create(std::move(config), std::move(sessions));
 }
 
@@ -223,14 +230,10 @@ void CharacterSelectScene::refresh() {
             scheduleRefresh();
         });
     } else {
-        const std::string presetLabel = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
-            ? "中央营火：豆包（默认）" : "中央营火：V7 随机";
-        control(presetLabel, {576, 161}, {372, 48}, [this](Ref*) {
+        control("换一张地图  /  " + std::to_string(config_.seed), {576, 161}, {372, 48}, [this](Ref*) {
             if (refreshPending_) return;
             audio::AudioManager::instance().playSfx("click");
-            config_.merchantPreset = config_.merchantPreset == game::MerchantPreset::DefaultDoubaoCenter
-                ? game::MerchantPreset::LegacyV7RandomCenter
-                : game::MerchantPreset::DefaultDoubaoCenter;
+            config_.seed = newMapSeed();
             scheduleRefresh();
         });
     }

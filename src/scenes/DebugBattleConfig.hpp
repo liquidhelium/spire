@@ -22,7 +22,6 @@ struct DebugBattleConfig {
     std::vector<CharacterId> characters = {CharacterId::BigFatFish};
     bool useTrialDeck = false;
     std::uint64_t seed = 2026ULL;
-    game::MerchantPreset merchantPreset = game::MerchantPreset::DefaultDoubaoCenter;
     std::vector<std::vector<std::string>> customDecks;
 
     // Canonical slot layout shared by the picker and editor; custom decks belong

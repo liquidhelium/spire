@@ -8,7 +8,10 @@ enum class MapNodeKind {
     Campfire,
     SupplyVault,
     Boss,
+    Unknown, // Unvisited, concealed room in the player's map view.
 };
+
+inline constexpr int kAct1BossLayer = 16;
 
 enum class EncounterKind {
     None,
@@ -28,11 +31,6 @@ enum class EncounterKind {
     BossDario,
     BanGuardDuo,
     DestroyerOperatorDuo,
-};
-
-enum class MerchantPreset {
-    DefaultDoubaoCenter,
-    LegacyV7RandomCenter,
 };
 
 enum class MerchantId {
@@ -89,6 +87,7 @@ enum class RunPhase {
     case MapNodeKind::Campfire: return "营火站点";
     case MapNodeKind::SupplyVault: return "遗物补给仓";
     case MapNodeKind::Boss: return "首领战斗";
+    case MapNodeKind::Unknown: return "未知节点";
     }
     return "未知";
 }

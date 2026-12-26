@@ -20,7 +20,9 @@ namespace {
 using namespace cocos2d;
 
 // The network scrolls independently of the status line, navigation and inspector.
-constexpr float kCanvasH = 2219.2f;
+constexpr float kFirstLayerY = 274.f;
+constexpr float kLayerSpacing = 148.f;
+constexpr float kCanvasH = kFirstLayerY + (game::kAct1BossLayer - 1) * kLayerSpacing + 105.f;
 constexpr float kViewportW = 786.0f;
 constexpr float kViewportH = 744.0f;
 constexpr float kCenter = 396.0f;
@@ -58,10 +60,7 @@ void text(Node& parent, const std::string& value, float size, Vec2 pos,
 }
 
 Vec2 nodeCanvasPos(const session::MapNodeView& node) {
-    // Alternate the spread to keep single routes and forks visually distinct.
-    static constexpr float spread[]{0, 0, 170, 216, 135, 0, 135, 0, 188, 135, 170, 0};
-    const int layer = std::clamp(node.layer, 1, 11);
-    return {kCenter + node.col * spread[layer], 274.f + (layer - 1) * 184.f};
+    return {kCenter + node.col * 102.f, kFirstLayerY + node.row * kLayerSpacing};
 }
 
 void dottedLink(DrawNode& draw, Vec2 start, Vec2 end, Color4F color, float radius) {
@@ -84,7 +83,7 @@ void drawLocalHost(Node& canvas, DrawNode& draw) {
     for (float side : {-1.f, 1.f}) {
         draw.drawSolidRect(host + Vec2{side * 10,-27}, host + Vec2{side * 41,-25}, green);
     }
-    text(canvas, "root@localhost\nip:100.12.65.47", 18, host + Vec2{58,0}, kMuted);
+    text(canvas, "root@localhost", 18, host + Vec2{58,11}, kMuted);
 
     for (float x = 32; x < kViewportW - 30; x += 12) {
         draw.drawSegment({x,176}, {x + 6,176}, .65f, {.73f,.78f,.97f,.58f});
@@ -161,6 +160,16 @@ void drawIcon(DrawNode& draw, const session::MapNodeView& node, Vec2 p, Color4F 
             line({s*9,22}, {s*14,15});
         }
         break;
+    case game::MapNodeKind::Unknown:
+        line({-13,9}, {-13,16});
+        line({-13,16}, {-7,21});
+        line({-7,21}, {8,21});
+        line({8,21}, {14,15});
+        line({14,15}, {14,6});
+        line({14,6}, {0,-3});
+        line({0,-3}, {0,-9});
+        disc({0,-19}, 3.5f);
+        break;
     case game::MapNodeKind::Boss:
         disc({0,4}, 23);
         rect({-14,-20}, {14,-5});
@@ -206,10 +215,7 @@ Act1MapView* Act1MapView::create(const session::GameSnapshot& snapshot,
 }
 
 const session::MapNodeView* Act1MapView::findNode(int id) const {
-    for (const auto& n : nodes_) {
-        if (n.id == id) return &n;
-    }
-    return nullptr;
+    return id >= 0 && static_cast<std::size_t>(id) < nodes_.size() ? &nodes_[id] : nullptr;
 }
 
 bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
@@ -253,6 +259,7 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
     canvas_->setContentSize({kViewportW, kCanvasH});
     clip->addChild(canvas_);
     buildMapCanvas();
+    text(*canvas_, "seed:" + std::to_string(snapshot.seed), 18, kHost + Vec2{58,-11}, kMuted);
 
     auto* guides = DrawNode::create();
     guides->setBlendFunc(BlendFunc::ALPHA_NON_PREMULTIPLIED);
@@ -268,7 +275,8 @@ bool Act1MapView::initWithSnapshot(const session::GameSnapshot& snapshot,
 
     text(*this, "// ACT 01", 18, {kInspectorX,705}, kCyan);
     text(*this, "深海机房", 17, {918,705});
-    text(*this, std::to_string(snapshot.completedNodes) + " / 11", 18, {1040,705}, kMuted);
+    text(*this, std::to_string(snapshot.completedNodes) + " / " + std::to_string(game::kAct1BossLayer),
+         18, {1040,705}, kMuted);
     guides->drawSegment({kInspectorX,681}, {kInspectorX + kInspectorW,681}, .7f, {.69f,.77f,1,.4f});
     inspectorRoot_ = Node::create();
     inspectorRoot_->setPosition({kInspectorX,0});
@@ -348,13 +356,13 @@ void Act1MapView::buildMapCanvas() {
             for (float radius : {50.f, 43.f, 36.f, 29.f}) {
                 draw->drawSolidCircle(p, radius, 0, 48, {.78f,1,0,.045f});
             }
-            text(*canvas_, node.inProgress ? "ONLINE" : "READY", 15, p + Vec2{56,0}, kLime);
+            draw->drawCircle(p, 32.f, 0, 48, false, Color4F(kLime));
         }
         const auto socket = node.missed ? Color4F{.48f,.54f,.74f,.6f} : cyan;
         draw->drawCircle(p - kPort, 4, 0, 20, false, socket);
         if (!node.nextNodes.empty()) draw->drawCircle(p + kPort, 4, 0, 20, false, socket);
         drawIcon(*draw, node, p, node.completed ? cyan : node.missed ? Color4F{.44f,.4f,.6f,1}
-                                                                   : Color4F(kLime));
+                                                                   : active ? Color4F(kLime) : Color4F(kInk));
         if (node.completed) {
             draw->drawSegment(p + Vec2{27,20}, p + Vec2{32,15}, 1.7f, cyan);
             draw->drawSegment(p + Vec2{32,15}, p + Vec2{42,26}, 1.7f, cyan);

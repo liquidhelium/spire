@@ -4,25 +4,12 @@
 
 #include <algorithm>
 #include <array>
-#include <queue>
 #include <sstream>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 
 namespace spire::game {
 namespace {
-
-std::string merchantSummaryText(MerchantId merchant) {
-    switch (merchant) {
-    case MerchantId::Doubao: return "卡牌 40 / 60 金，前置堡垒机 85 金";
-    case MerchantId::WhiteDragon: return "随机遗物至多 2 件，70 至 105 金";
-    case MerchantId::CatGirl: return "卡牌 40 至 65 金，盲盒 35 金，回收旧牌 75 金（全章限 1 次）";
-    case MerchantId::BothVault: return "免费遗物最多 2 选 1，无可领取时补偿 +40 金。联合商店含晶石精炼 75 金";
-    case MerchantId::None: return {};
-    }
-    return {};
-}
 
 std::mt19937_64 shopRng(const AdventureConfig& config, int nodeId, MerchantId merchant, int slot) {
     const auto mix = [](std::uint64_t x) {
@@ -39,98 +26,6 @@ std::mt19937_64 shopRng(const AdventureConfig& config, int nodeId, MerchantId me
 }
 
 } // namespace
-
-std::vector<MapNode> buildAct1Map() {
-    using E = EncounterKind;
-    using K = MapNodeKind;
-    using M = MerchantId;
-    const auto battle = [](int id, int layer, int col, const char* title, K kind, E encounter,
-                           const char* enemies, const char* mechanics, std::vector<int> next) {
-        const char* reward = kind == K::Boss ? "击败达里奥，通关第一章"
-            : kind == K::Elite ? "35 金 + 卡牌 3 选 1（稀有 10%）+ 遗物 1 件，无法获得时补偿 +40 金"
-            : layer == 1 ? "20 金 + 卡牌 3 选 1（普通 70% / 罕见 30%）"
-                         : "20 金 + 卡牌 3 选 1（普通 68% / 罕见 32%）";
-        return MapNode{
-            .id = id, .row = layer - 1, .layer = layer, .col = col,
-            .title = title, .subtitle = enemies,
-            .enemiesSummary = std::string(enemies) + " · " + mechanics,
-            .rewardSummary = reward, .kind = kind, .encounter = encounter, .nextNodes = std::move(next),
-        };
-    };
-    const auto station = [](int id, int layer, int col, const char* title, M merchant, std::vector<int> next) {
-        const bool vault = merchant == M::BothVault;
-        return MapNode{
-            .id = id, .row = layer - 1, .layer = layer, .col = col,
-            .title = title, .subtitle = toDisplayName(merchant),
-            .enemiesSummary = vault ? "领取赠礼后开放交易，不可休整" : "休整或免费升级 1 张牌，商店独立交易",
-            .rewardSummary = merchantSummaryText(merchant), .kind = vault ? K::SupplyVault : K::Campfire,
-            .merchant = merchant, .nextNodes = std::move(next),
-        };
-    };
-    return {
-        battle(0, 1, 0, "01 接入闸门", K::Combat, E::ComplianceSentinelSolo,
-               "合规审查哨兵 42 HP", "攻击 10 / 9 / 12 循环", {1, 2}),
-        battle(1, 2, -1, "02 左 · 缓存阵列", K::Combat, E::CacheHermitCrabSolo,
-               "缓存寄居蟹 44 HP", "攻 7 盾 7 / 攻 13", {3}),
-        battle(2, 2, 1, "02 右 · 重试水道", K::Combat, E::RetryJellyfishSolo,
-               "重试水母 41 HP", "攻击 6 / 10 / 16 循环", {4}),
-        battle(3, 3, -1, "03 左 · 并发交换台", K::Combat, E::ConcurrentOperatorSolo,
-               "并发接线员 48 HP", "盾 6 算力 +2 / 攻 6×2 / 攻 9", {5, 6}),
-        battle(4, 3, 1, "03 右 · 沉没档案库", K::Combat, E::ArchiveDestroyerSolo,
-               "古籍毁灭者 46 HP", "虚弱 1 / 攻 9 盾 6 / 攻 17", {6, 7}),
-        station(5, 4, -2, "04 左 · 冷却营火", M::WhiteDragon, {8}),
-        station(6, 4, 0, "04 中 · 中央营火", M::Doubao, {8}),
-        station(7, 4, 2, "04 右 · 减压营火", M::CatGirl, {8}),
-        battle(8, 5, 0, "05 热补丁廊道", K::Combat, E::HotPatchDuo,
-               "重试水母 34 HP + 补丁章鱼 22 HP", "水母攻 6/9/13，章鱼盾 7 或攻 6，独活攻 7", {9, 10, 11}),
-        battle(9, 6, -2, "06 左 · 算力中心", K::Elite, E::ComputeMonopolistElite,
-               "算力垄断者 90 HP", "攻 12 / 盾 8 算力 +3 / 攻 17 / 停机", {12}),
-        battle(10, 6, 0, "06 中 · 巡检通道", K::Combat, E::PatrolSquadDuo,
-               "缓存寄居蟹 36 HP + 合规审查哨兵 22 HP", "寄居蟹攻 6 盾 6 / 攻 11，哨兵每轮攻 5", {12}),
-        battle(11, 6, 2, "06 右 · 风控终端", K::Elite, E::SecurityParanoidElite,
-               "安全偏执狂 86 HP", "攻 13 / 盾 12 算力 +1 / 封禁 19，破盾降至 9", {12}),
-        station(12, 7, 0, "07 遗物补给仓", M::BothVault, {13, 14}),
-        battle(13, 8, -1, "08 左 · 重试回流池", K::Combat, E::RetryPoolDuo,
-               "重试水母甲 34 HP + 乙 32 HP", "甲攻 4/7/10，乙攻 8/10/5", {15, 16}),
-        battle(14, 8, 1, "08 右 · 封禁闸门", K::Combat, E::BanEnforcerSolo,
-               "封号卫士 64 HP", "常攻 10，半血后重击 17", {16, 17}),
-        battle(15, 9, -2, "09 左 · 封禁防线", K::Combat, E::BanGuardDuo,
-               "封号卫士 44 HP + 补丁章鱼 26 HP", "卫士攻 9，半血攻 15，章鱼盾 8 或攻 7，独活攻 8", {18, 19}),
-        battle(16, 9, 0, "09 中 · 双子训练室", K::Elite, E::TwinsTrainersElite,
-               "判别器 50 HP + 生成器 46 HP", "判别器攻 11/6，生成器盾 9 或攻 10，独活攻 13", {18, 19}),
-        battle(17, 9, 2, "09 右 · 档案并发室", K::Combat, E::DestroyerOperatorDuo,
-               "古籍毁灭者 37 HP + 并发接线员 34 HP", "毁灭者施加虚弱，接线员错相起手攻 8", {18, 19}),
-        station(18, 10, -1, "10 左 · 冷却营火", M::WhiteDragon, {20}),
-        station(19, 10, 1, "10 右 · 减压营火", M::CatGirl, {20}),
-        battle(20, 11, 0, "11 总控室", K::Boss, E::BossDario,
-               "安全总控官达里奥 210 HP", "105 HP 时转阶段，终极封号令攻 16", {}),
-    };
-}
-
-std::vector<std::vector<int>> enumerateAct1Routes() {
-    const auto nodes = buildAct1Map();
-    std::unordered_map<int, const MapNode*> byId;
-    for (const auto& n : nodes) byId[n.id] = &n;
-
-    std::vector<std::vector<int>> routes;
-    std::vector<int> current;
-    auto dfs = [&](auto&& self, int id) -> void {
-        current.push_back(id);
-        const auto* node = byId.at(id);
-        if (node->nextNodes.empty()) {
-            routes.push_back(current);
-        } else {
-            for (int next : node->nextNodes) {
-                self(self, next);
-            }
-        }
-        current.pop_back();
-    };
-    if (byId.contains(0)) {
-        dfs(dfs, 0);
-    }
-    return routes;
-}
 
 ReactiveBruteAI::ReactiveBruteAI(int normalDamage,
                                  int enragedDamage,
@@ -255,8 +150,9 @@ AdventureRun::AdventureRun(AdventureConfig config)
       registry_(CardRegistry::createOfficialRegistry()),
       relicRegistry_(RelicRegistry::createOfficialRegistry()),
       rng_(config_.seed),
-      nodes_(buildAct1Map()),
+      nodes_(buildAct1Map(config_.seed)),
       completed_(nodes_.size(), false),
+      missed_(nodes_.size(), false),
       maxHp_(characterProfile(config_.character).maxHp) {
     hp_ = config_.startingHp.has_value()
         ? std::clamp(*config_.startingHp, 1, maxHp_)
@@ -268,34 +164,22 @@ AdventureRun::AdventureRun(AdventureConfig config)
     } else {
         relicIds_.emplace_back(characterProfile(config_.character).starterRelic);
     }
-    assignMerchants();
-}
-
-void AdventureRun::assignMerchants() {
-    // 固定站点由地图定义，只有旧版预设会改变中央营火。
-    if (config_.merchantPreset != MerchantPreset::LegacyV7RandomCenter) return;
-    for (auto& node : nodes_) {
-        if (node.id != 6) continue;
-        auto rng = shopRng(config_, node.id, MerchantId::None, 0);
-        node.merchant = std::uniform_int_distribution<int>(0, 1)(rng) == 0
-            ? MerchantId::WhiteDragon : MerchantId::CatGirl;
-        node.subtitle = toDisplayName(node.merchant);
-        node.rewardSummary = merchantSummaryText(node.merchant);
-    }
-}
-
-std::optional<std::size_t> AdventureRun::findNodeIndex(int nodeId) const {
-    for (std::size_t i = 0; i < nodes_.size(); ++i) {
-        if (nodes_[i].id == nodeId) {
-            return i;
-        }
-    }
-    return std::nullopt;
 }
 
 const MapNode* AdventureRun::findNode(int nodeId) const {
-    const auto idx = findNodeIndex(nodeId);
-    return idx ? &nodes_[*idx] : nullptr;
+    return nodeId >= 0 && static_cast<std::size_t>(nodeId) < nodes_.size() ? &nodes_[nodeId] : nullptr;
+}
+
+void AdventureRun::enterBranch(int nodeId) {
+    activeNodeId_ = nodeId;
+    nodes_[nodeId].concealed = false;
+    // A single forward pass marks the reachable suffix, including branches
+    // that merge back later. Taking a snapshot never has to walk the graph.
+    std::fill(missed_.begin(), missed_.end(), true);
+    missed_[nodeId] = false;
+    for (std::size_t i = nodeId; i < nodes_.size(); ++i) {
+        if (!missed_[i]) for (int next : nodes_[i].nextNodes) missed_[next] = false;
+    }
 }
 
 bool AdventureRun::hasRelic(std::string_view relicId) const {
@@ -338,19 +222,21 @@ std::vector<int> AdventureRun::availableNextNodes() const {
     if (phase_ != RunPhase::ChoosingNode) {
         return {};
     }
-    if (!lastCompletedNodeId_.has_value()) {
-        return findNode(0) ? std::vector<int>{0} : std::vector<int>{};
+    if (lastCompletedNodeId_) return nodes_[*lastCompletedNodeId_].nextNodes;
+    std::vector<int> starts;
+    for (const auto& node : nodes_) {
+        if (node.layer != 1) break;
+        starts.push_back(node.id);
     }
-    const auto* prev = findNode(*lastCompletedNodeId_);
-    return prev ? prev->nextNodes : std::vector<int>{};
+    return starts;
 }
 
 bool AdventureRun::canEnterNode(int nodeId) const {
-    if (phase_ != RunPhase::ChoosingNode || !findNode(nodeId)) {
-        return false;
-    }
-    const auto avail = availableNextNodes();
-    return std::find(avail.begin(), avail.end(), nodeId) != avail.end();
+    const auto* node = findNode(nodeId);
+    if (phase_ != RunPhase::ChoosingNode || !node) return false;
+    if (!lastCompletedNodeId_) return node->layer == 1;
+    const auto& exits = nodes_[*lastCompletedNodeId_].nextNodes;
+    return std::ranges::find(exits, nodeId) != exits.end();
 }
 
 bool AdventureRun::enterNodeStationOrBattle(int nodeId) {
@@ -375,7 +261,6 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
         return nullptr;
     }
 
-    ++battleIndex_;
     const std::uint64_t battleSeed = rng_();
     auto engine = std::make_unique<BattleEngine>(registry_, battleSeed);
     std::vector<std::unique_ptr<IRelic>> equippedRelics;
@@ -406,7 +291,7 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
     lastRewardGold_ = 0;
     lastRewardRelicId_.reset();
     activeBattle_ = std::move(engine);
-    activeNodeId_ = nodeId;
+    enterBranch(nodeId);
     phase_ = RunPhase::InBattle;
     return activeBattle_.get();
 }
@@ -432,7 +317,7 @@ void AdventureRun::openStation(const MapNode& node) {
         populateStationOffers(station, node);
     }
     activeStation_ = std::move(station);
-    activeNodeId_ = node.id;
+    enterBranch(node.id);
     phase_ = activeStation_->isVault ? RunPhase::AtSupplyVault : RunPhase::AtCampfire;
 }
 
@@ -795,9 +680,7 @@ StationCommandResult AdventureRun::leaveStation() {
         return {false, activeStation_->lastFeedback};
     }
     const int nodeId = activeStation_->nodeId;
-    if (const auto idx = findNodeIndex(nodeId)) {
-        completed_[*idx] = true;
-    }
+    completed_[nodeId] = true;
     visitedPath_.push_back(nodeId);
     lastCompletedNodeId_ = nodeId;
     activeNodeId_.reset();
@@ -829,8 +712,7 @@ bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
     }
 
     const int nodeId = *activeNodeId_;
-    const auto idx = findNodeIndex(nodeId);
-    const MapNodeKind nodeKind = idx ? nodes_[*idx].kind : MapNodeKind::Combat;
+    const MapNodeKind nodeKind = nodes_[nodeId].kind;
     activeNodeId_.reset();
     activeBattle_.reset();
 
@@ -844,9 +726,7 @@ bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
         return true;
     }
 
-    if (idx) {
-        completed_[*idx] = true;
-    }
+    completed_[nodeId] = true;
     visitedPath_.push_back(nodeId);
     lastCompletedNodeId_ = nodeId;
     ++battlesWon_;
@@ -860,7 +740,7 @@ bool AdventureRun::finishBattle(const BattleEngine& finishedEngine) {
     }
 
     lastRewardRelicId_.reset();
-    auto tier = idx && nodes_[*idx].layer == 1 ? RewardTier::FirstBattle : RewardTier::NormalBattle;
+    auto tier = nodes_[nodeId].layer == 1 ? RewardTier::FirstBattle : RewardTier::NormalBattle;
     if (nodeKind == MapNodeKind::Elite) {
         ++elitesWon_;
         lastRewardGold_ = kEliteCombatGold;
@@ -903,38 +783,11 @@ bool AdventureRun::skipReward() {
 }
 
 bool AdventureRun::isNodeCompleted(int nodeId) const {
-    const auto idx = findNodeIndex(nodeId);
-    return idx ? completed_[*idx] : false;
+    return findNode(nodeId) && completed_[nodeId];
 }
 
 bool AdventureRun::isNodeMissed(int nodeId) const {
-    if (isNodeCompleted(nodeId)) return false;
-    if (activeNodeId_.has_value() && *activeNodeId_ == nodeId) return false;
-    if (!lastCompletedNodeId_.has_value() && !activeNodeId_.has_value()) {
-        return false;
-    }
-    std::unordered_set<int> reachable;
-    std::queue<int> q;
-    if (activeNodeId_.has_value()) {
-        reachable.insert(*activeNodeId_);
-        q.push(*activeNodeId_);
-    } else if (lastCompletedNodeId_.has_value()) {
-        if (const auto* last = findNode(*lastCompletedNodeId_)) {
-            for (int next : last->nextNodes) {
-                if (reachable.insert(next).second) q.push(next);
-            }
-        }
-    }
-    while (!q.empty()) {
-        const int cur = q.front();
-        q.pop();
-        if (const auto* n = findNode(cur)) {
-            for (int next : n->nextNodes) {
-                if (reachable.insert(next).second) q.push(next);
-            }
-        }
-    }
-    return !reachable.contains(nodeId);
+    return findNode(nodeId) && missed_[nodeId] && !completed_[nodeId];
 }
 
 int AdventureRun::completedNodeCount() const {

@@ -35,15 +35,28 @@ public:
     bool open=true;
 };
 
+int availableNode(const session::GameSnapshot& state) {
+    const auto it = std::ranges::find_if(state.mapNodes, &session::MapNodeView::available);
+    requireSession(it != state.mapNodes.end(), "no available node");
+    return it->id;
+}
+
+bool sameMap(const session::GameSnapshot& a, const session::GameSnapshot& b) {
+    return std::ranges::equal(a.mapNodes, b.mapNodes, [](const auto& x, const auto& y) {
+        return x.id == y.id && x.layer == y.layer && x.row == y.row && x.col == y.col
+            && x.nextNodes == y.nextNodes && x.kind == y.kind && x.merchant == y.merchant
+            && x.title == y.title && x.subtitle == y.subtitle && x.enemiesSummary == y.enemiesSummary
+            && x.rewardSummary == y.rewardSummary && x.available == y.available && x.completed == y.completed
+            && x.inProgress == y.inProgress && x.missed == y.missed;
+    });
+}
+
 void localAdventureUsesSessionCommands(){
     session::LocalGameSession session;
     session.submit({1,1,"",1},session::StartAdventure{game::CharacterId::SmallFatFish});
     auto updates=session.drainUpdates();requireSession(updates.size()==1&&updates[0].accepted,"adventure start rejected");
-    const auto nodes=session.snapshot().mapNodes;
-    requireSession(!nodes.empty(),"map missing");
-    auto node=std::find_if(nodes.begin(),nodes.end(),[](const auto& n){return n.available;});
-    requireSession(node!=nodes.end(),"no available node");
-    session.submit({2,2,session.snapshot().scopeId,1},session::EnterNode{node->id});
+    const auto& map=updates.front().snapshot;
+    session.submit({2,2,map.scopeId,1},session::EnterNode{availableNode(map)});
     auto snapshot=session.snapshot();
     requireSession(snapshot.phase==game::RunPhase::InBattle,"node did not start battle");
     requireSession(!snapshot.hand.empty()&&!snapshot.enemies.empty(),"battle view missing");
@@ -213,7 +226,7 @@ void checkCodec(const session::GameSnapshot& state) {
     const auto& copy = std::get<net::UpdateMessage>(*decoded).update.snapshot;
     requireSession(copy.battleId == state.battleId && copy.eventBegin == state.eventBegin && copy.eventEnd == state.eventEnd
         && copy.playerBlocks == state.playerBlocks && copy.playerStatuses.size() == state.playerStatuses.size()
-        && copy.hand.size() == state.hand.size(), "snapshot fields lost");
+        && copy.hand.size() == state.hand.size() && sameMap(copy, state), "snapshot fields lost");
     for (std::size_t i = 0; i < state.playerStatuses.size(); ++i) {
         requireSession(std::ranges::equal(copy.playerStatuses[i], state.playerStatuses[i], [](const auto& a, const auto& b) {
             return a.type == b.type && a.stacks == b.stacks;
@@ -309,16 +322,62 @@ void eventSlicesAndRestart() {
     requireSession(next.battleId != opening.battleId && next.eventBegin == 0 && next.eventEnd == opening.eventEnd,
                    "same-seed restart reused log");
     const auto map = command(local, session::StartAdventure{hero.character, 22, hero.deckIds});
-    const auto node = std::ranges::find_if(map.mapNodes, &session::MapNodeView::available);
-    requireSession(node != map.mapNodes.end(), "missing entry node");
-    const auto battle = command(local, session::EnterNode{node->id});
+    const auto entry = availableNode(map);
+    const auto battle = command(local, session::EnterNode{entry});
     requireSession(battle.battlePlayers.at(0).character == hero.character && battle.battlePlayers[0].deckIds == hero.deckIds
         && !battle.battleId.empty() && battle.battleId != next.battleId, "adventure setup missing");
-    const auto duplicate = command(local, session::EnterNode{node->id});
+    const auto duplicate = command(local, session::EnterNode{entry});
     requireSession(duplicate.events.empty() && duplicate.battleId == battle.battleId, "duplicate entry reset log");
     const auto reset = command(local, session::RestartAdventure{22});
     requireSession(reset.battleId.empty() && reset.battlePlayers.empty() && reset.events.empty(), "battle survived reset");
-    requireSession(command(local, session::EnterNode{node->id}).battleId != battle.battleId, "battle ID reused");
+    requireSession(sameMap(map, reset), "same-seed restart changed map or retained progress");
+    const auto replay = command(local, session::EnterNode{entry});
+    requireSession(replay.battleId != battle.battleId, "battle ID reused");
+    requireSession(replay.enemies.at(0).archetypeId == battle.enemies.at(0).archetypeId
+        && std::ranges::equal(replay.hand, battle.hand, [](const auto& a, const auto& b) {
+            return a.uid == b.uid && a.definitionId == b.definitionId;
+        }), "same-seed replay changed enemy or opening hand");
+}
+
+void adventureRespectsMapEdges() {
+    session::LocalGameSession local;
+    const auto map = command(local, session::StartAdventure{game::CharacterId::BigFatFish, 73,
+        std::vector<std::string>{"physical_disconnect+", "physical_disconnect+"}});
+    checkCodec(map);
+    const auto& nodes = map.mapNodes;
+    const auto secondCount = std::ranges::count(nodes, 2, &session::MapNodeView::layer);
+    requireSession(secondCount >= 3 && std::ranges::all_of(nodes, [](const auto& n) {
+        return n.available == (n.layer == 1);
+    }), "initial availability must match the first layer");
+    // Non-crossing routes leave some second-layer nodes out of reach of at least one entrance.
+    const auto start = std::ranges::find_if(nodes, [&](const auto& n) {
+        return n.available && !n.nextNodes.empty() && n.nextNodes.size() < static_cast<std::size_t>(secondCount);
+    });
+    requireSession(start != nodes.end(), "missing entrance with a restricted route");
+    const auto connected = [&](int id) { return std::ranges::find(start->nextNodes, id) != start->nextNodes.end(); };
+    const auto blocked = std::ranges::find_if(nodes, [&](const auto& n) { return n.layer == 2 && !connected(n.id); });
+    requireSession(blocked != nodes.end(), "missing off-route second-layer node");
+    const auto skip = command(local, session::EnterNode{start->nextNodes.front()}, 1, false);
+    requireSession(sameMap(map, skip) && skip.battleId.empty(), "skipping the entrance changed the map");
+    auto fight = command(local, session::EnterNode{start->id});
+    requireSession(fight.phase == game::RunPhase::InBattle && fight.enemies.size() == 1, "invalid opening fight");
+    for (int turn = 0; turn < 2; ++turn) {
+        fight = command(local, session::PlayCard{handCard(fight, "physical_disconnect+").uid, fight.enemies.front().id});
+        if (turn == 0) fight = command(local, session::EndTurn{});
+    }
+    requireSession(fight.battlePhase == game::BattlePhase::Victory, "opening fight not won");
+    const auto rewards = command(local, session::ContinueAfterBattle{});
+    requireSession(rewards.phase == game::RunPhase::ChoosingReward && rewards.gold == 20 && rewards.rewards.size() == 3,
+                   "first victory rewards missing");
+    const auto branch = command(local, session::SkipReward{});
+    requireSession(branch.visitedPath == std::vector<int>{start->id} && std::ranges::all_of(branch.mapNodes,
+        [&](const auto& n) { return n.available == connected(n.id); }), "unconnected route made available");
+    const auto denied = command(local, session::EnterNode{blocked->id}, 1, false);
+    requireSession(sameMap(branch, denied) && denied.visitedPath == branch.visitedPath && denied.battleId.empty(),
+                   "off-route request advanced the run");
+    const auto next = command(local, session::EnterNode{start->nextNodes.front()});
+    requireSession(next.phase == game::RunPhase::InBattle && next.battleId != fight.battleId,
+                   "connected node unavailable after rejection");
 }
 
 void localModeChangesAndStaleCommands() {
@@ -342,7 +401,7 @@ void localModeChangesAndStaleCommands() {
     const auto adventure = command(local, session::StartAdventure{hero.character, 42});
     requireSession(adventure.controlledPlayers == std::vector<game::ActorId>{1} && adventure.battlePlayers.empty()
         && adventure.hand.empty() && !adventure.mapNodes.empty(), "coop state leaked into adventure");
-    local.submit(local.nextContext(1), session::EnterNode{0});
+    local.submit(local.nextContext(1), session::EnterNode{availableNode(adventure)});
     local.disconnect();
     const auto idle = local.snapshot();
     requireSession(idle.connection == session::ConnectionState::Disconnected && idle.battleId.empty()
@@ -466,9 +525,9 @@ net::RequestMessage roundTripRequest(session::RequestContext context, session::R
 void attackOrderAcrossSessionModes() {
     for (bool vulnerableFirst : {false, true}) {
         session::LocalGameSession solo;
-        command(solo, session::StartAdventure{game::CharacterId::BigFatFish, 42,
+        const auto map = command(solo, session::StartAdventure{game::CharacterId::BigFatFish, 42,
             std::vector<std::string>{"prompt_jailbreak", "token_strike"}});
-        auto single = command(solo, session::EnterNode{0});
+        auto single = command(solo, session::EnterNode{availableNode(map)});
 
         net::HostGameSession host;
         host.setBattleOnlyPolicy(true);
@@ -509,8 +568,9 @@ void sessionContexts() {
     requireSession(first.id == 1 && first.sequence == 1 && first.scopeId.empty(), "initial context");
     local.submit(first, session::StartAdventure{});
     auto next = local.nextContext(1);
-    requireSession(next.id == 2 && next.sequence == 2 && next.scopeId == local.snapshot().scopeId, "local context stale");
-    local.submit(next, session::EnterNode{0});
+    const auto map = local.snapshot();
+    requireSession(next.id == 2 && next.sequence == 2 && next.scopeId == map.scopeId, "local context stale");
+    local.submit(next, session::EnterNode{availableNode(map)});
     const auto battle = local.nextContext(1);
     requireSession(local.drainUpdates().size() == 2 && battle.id == 3 && battle.scopeId == local.snapshot().scopeId,
                    "opening and battle contexts collided");
@@ -592,9 +652,13 @@ void remoteOrderingAndRestarts() {
         requireSession(updates.size() == 1 && updates.front().accepted && remote.snapshot().revision == id, "restart dropped");
     };
     send(session::StartAdventure{}, 1);
+    const auto initial = remote.snapshot();
     send(session::RestartAdventure{88}, 2);
-    requireSession(remote.snapshot().scopeId == "adventure:88", "new seed not synchronized");
+    const auto changed = remote.snapshot();
+    requireSession(changed.scopeId == "adventure:88" && changed.seed == 88 && !sameMap(initial, changed)
+        && sameMap(changed, host.snapshot()), "new seed or map not synchronized");
     send(session::RestartAdventure{88}, 3);
+    requireSession(sameMap(changed, remote.snapshot()), "remote same-seed restart changed the map");
     auto old = latest(*downlink);
     remote.receive(latest(*downlink));
     remote.receive(decodeMessage<net::UpdateMessage>(payload(downlink->frames.at(1))));
@@ -604,8 +668,8 @@ void remoteOrderingAndRestarts() {
     remote.receive(decodeMessage<net::UpdateMessage>(net::MessageCodec::encode(old)));
     requireSession(remote.snapshot().revision == 3 && remote.drainUpdates().empty(), "snapshot regression");
     auto stale = remote.nextContext(1);
-    stale.scopeId = "adventure:2026";
-    remote.submit(stale, session::EnterNode{0});
+    stale.scopeId = initial.scopeId;
+    remote.submit(stale, session::EnterNode{availableNode(changed)});
     requireSession(!remote.drainUpdates().at(0).accepted && uplink->frames.size() == 3, "wrong scope request sent");
 }
 
@@ -615,12 +679,13 @@ void boundedReceipts() {
     host.attach(1, peer);
     const auto opening = roundTripRequest({1, 1, "", 1}, session::StartAdventure{});
     host.receive(1, opening);
-    const auto scope = latest(*peer).update.snapshot.scopeId;
+    const auto map = latest(*peer).update.snapshot;
+    const auto& scope = map.scopeId;
     for (std::uint64_t id = 2; id <= 257; ++id)
         host.receive(1, roundTripRequest({id, id, scope, 1}, session::EndTurn{}));
     host.receive(1, opening);
     requireSession(latest(*peer).update.snapshot.revision == 2, "FIFO eviction missing");
-    host.receive(1, roundTripRequest({2, 2, scope, 1}, session::EnterNode{0}));
+    host.receive(1, roundTripRequest({2, 2, scope, 1}, session::EnterNode{availableNode(map)}));
     requireSession(latest(*peer).update.accepted, "old generation receipt reused");
 }
 
@@ -629,7 +694,7 @@ void protocolEnvelope() {
     auto bytes = net::MessageCodec::encode(hello);
     requireSession(bytes.at(0) == net::protocolVersion && decodeMessage<net::Hello>(bytes).playerName == "你好",
                    "valid hello rejected");
-    bytes[0] = 2;
+    bytes[0] = 5;
     requireSession(!net::MessageCodec::decode(bytes), "old version accepted");
     bytes[0] = static_cast<std::uint8_t>(net::protocolVersion); bytes[4] = 255;
     requireSession(!net::MessageCodec::decode(bytes), "invalid message kind");
@@ -639,13 +704,22 @@ void protocolEnvelope() {
 
     // Independent fixture: version, kind, id, sequence, name, context, flags and EndTurn tag.
     const Bytes endTurn{
-        static_cast<std::uint8_t>(net::protocolVersion),0,0,0, 1, 7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0,
+        6,0,0,0, 1, 7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0,
         7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0,
         1,4,0
     };
     requireSession(requestBytes({7,9,"",1}, session::EndTurn{}) == endTurn
         && std::holds_alternative<session::EndTurn>(decodeMessage<net::RequestMessage>(endTurn).request),
         "EndTurn layout changed");
+    // v6: StartAdventure ends after the optional deck and the envelope's hasUpdate flag.
+    Bytes adventure(endTurn.begin(), endTurn.end() - 2);
+    adventure.insert(adventure.end(), {0, 1,0,0,0, 42,0,0,0,0,0,0,0, 1, 1,0,0,0, 1,0,0,0,'x', 0});
+    const session::StartAdventure start{game::CharacterId::SmallFatFish, 42, std::vector<std::string>{"x"}};
+    requireSession(requestBytes({7,9,"",1}, start) == adventure, "StartAdventure layout changed");
+    const auto decoded = decodeMessage<net::RequestMessage>(adventure);
+    const auto& setup = std::get<session::StartAdventure>(decoded.request);
+    requireSession(setup.character == start.character && setup.seed == start.seed && setup.customDeck == start.customDeck,
+                   "StartAdventure fields lost");
     auto bad = endTurn;
     bad[4] = 3;
     requireSession(!net::MessageCodec::decode(bad), "hello with request");
@@ -682,8 +756,8 @@ void protocolEnvelope() {
 void protocolListBounds() {
     auto bytes = requestBytes({}, session::StartAdventure{game::CharacterId::BigFatFish, 1, std::vector<std::string>{"x"}});
     requireSession(net::MessageCodec::decode(bytes).has_value(), "valid list rejected");
-    // The trailing fields are count(4), len(4)+'x'(1), merchantPreset(4), and hasUpdate(1).
-    const auto count = bytes.size() - 14;
+    // The trailing fields are count(4), len(4)+'x'(1), and hasUpdate(1).
+    const auto count = bytes.size() - 10;
     auto truncated = bytes;
     truncated.resize(count + 2);
     requireSession(!net::MessageCodec::decode(truncated), "truncated count accepted");
@@ -725,7 +799,11 @@ void protocolSnapshotChecks() {
     invalid([](auto& s) { s.hand.emplace_back().type = game::CardType::Power; });
     invalid([](auto& s) { s.selection.emplace().kind = static_cast<game::SelectionKind>(-1); });
     state.eventBegin = 4; state.eventEnd = 5; state.events.emplace_back();
-    requireSession(net::MessageCodec::decode(net::MessageCodec::encode(message)).has_value(), "valid event slice rejected");
+    state.goldSpentTotal = 123;
+    const auto bytes = net::MessageCodec::encode(message);
+    const auto decoded = decodeMessage<net::UpdateMessage>(bytes);
+    requireSession(decoded.update.snapshot.goldSpentTotal == 123 && bytes.at(bytes.size() - 4) == 123,
+                   "v6 snapshot must end with total gold spent");
     invalid([](auto& s) { s.events.front().type = static_cast<game::BattleEventType>(100); });
 }
 
@@ -790,6 +868,7 @@ int runSessionTests(int& registered) {
         {"dynamicBattleViews", dynamicBattleViews},
         {"weakAndLivingTargets", weakAndLivingTargets},
         {"eventSlicesAndRestart", eventSlicesAndRestart},
+        {"adventureRespectsMapEdges", adventureRespectsMapEdges},
         {"localModeChangesAndStaleCommands", localModeChangesAndStaleCommands},
         {"coopSetupsAndRestart", coopSetupsAndRestart},
         {"selectionOwnerAndVictory", selectionOwnerAndVictory},
