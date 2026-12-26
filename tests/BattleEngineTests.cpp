@@ -1915,21 +1915,18 @@ void testOfficialCatalogAndCharacters() {
         TEST_CHECK(run.masterDeck() == deck && run.maxHp() == (big ? 80 : 70));
         auto* battle = run.enterNode(run.availableNextNodes().at(0));
         TEST_CHECK(battle && battle->players().front().energy == 3 && battle->players().front().name == (big ? "大肥鱼" : "小肥鱼"));
-        const auto& pool = rewardPool(id);
-        std::set<std::string> unique(pool.begin(), pool.end());
-        TEST_CHECK(unique.size() == pool.size() && pool.size() == (big ? 15u : 13u));
+        const auto pool = rewardPool(id, registry);
+        std::set<std::string> unique;
+        std::array<int, 3> counts{};
+        for (const auto* card : pool) {
+            TEST_CHECK(!card->upgraded && card->rarity != Starter);
+            TEST_CHECK(unique.insert(card->id).second);
+            ++counts[static_cast<std::size_t>(card->rarity) - 1];
+        }
         for (const auto& e : expected) {
-            const std::string_view cardId{e.id};
-            const bool eligible = e.rarity != Starter &&
-                (e.pool == (big ? BigFatFish : SmallFatFish) ||
-                 (e.pool == Shared &&
-                  (cardId == "elastic_scaling" || cardId == "hot_patch" ||
-                   cardId == "concurrency_flood" || cardId == "api_limit_break")));
+            const bool eligible = e.rarity != Starter && (e.pool == Shared || e.pool == (big ? BigFatFish : SmallFatFish));
             TEST_CHECK(unique.contains(e.id) == eligible);
         }
-        TEST_CHECK(unique.contains("data_poisoning") == !big);
-        std::array<int, 3> counts{};
-        for (const auto& key : pool) ++counts[static_cast<std::size_t>(registry.find(key)->rarity) - 1];
         TEST_CHECK(counts == (big ? std::array{6, 5, 4} : std::array{6, 4, 3}));
         std::mt19937_64 rng(2718);
         std::array<int, 3> first{};
@@ -2000,6 +1997,12 @@ void testDirectOfficialEffects() {
 }
 
 void testShieldDamageAndStrengthMultipliers() {
+    Fight shield({"firewall", "firewall", "compute_recoil"}, {100});
+    shield.play("firewall");
+    shield.play("firewall");
+    shield.play("compute_recoil");
+    TEST_CHECK(shield.hero().energy == 0 && shield.hero().block == 10 && shield.foe().hp == 90);
+
     for (bool up : {false, true}) {
         const std::string suffix = up ? "+" : "";
         const auto recoil = "compute_recoil" + suffix, redundancy = "machine_redundancy" + suffix, burst = "reasoning_burst" + suffix;
@@ -2032,6 +2035,13 @@ void testShieldDamageAndStrengthMultipliers() {
 }
 
 void testPoisonConditionAndMultiplication() {
+    Fight combo({"data_poisoning", "closed_source_collapse", "firewall"}, {100});
+    combo.play("data_poisoning");
+    combo.play("closed_source_collapse");
+    combo.play("firewall");
+    TEST_CHECK(combo.hero().energy == 0 && combo.hero().block == 5 && combo.foe().hp == 83);
+    TEST_CHECK(combo.foe().statusStacks(StatusType::Poison) == 3);
+
     for (bool up : {false, true}) {
         const std::string collapse = up ? "closed_source_collapse+" : "closed_source_collapse";
         const std::string fission = up ? "open_source_fission+" : "open_source_fission";
@@ -2373,6 +2383,12 @@ void testStableOfficialCardLists() {
     CardRegistry reversed;
     for (auto it = upgrades.rbegin(); it != upgrades.rend(); ++it) TEST_CHECK(reversed.registerCard(**it));
     for (auto it = bases.rbegin(); it != bases.rend(); ++it) TEST_CHECK(reversed.registerCard(**it));
+    for (auto hero : {CharacterId::BigFatFish, CharacterId::SmallFatFish}) {
+        std::mt19937_64 a(123), b(123);
+        for (auto tier : {RewardTier::FirstBattle, RewardTier::NormalBattle, RewardTier::EliteBattle}) {
+            TEST_CHECK(drawRewards(hero, registry, a, tier) == drawRewards(hero, reversed, b, tier));
+        }
+    }
     for (bool plus : {false, true}) {
         const auto& cards = plus ? upgrades : bases;
         TEST_CHECK(registry.listCards(plus) == cards);
@@ -2382,6 +2398,27 @@ void testStableOfficialCardLists() {
             TEST_CHECK(cards[i]->upgraded == plus && registry.find(cards[i]->id) == cards[i]);
             TEST_CHECK(cards[i]->id == other[i]->id && (!i || cards[i - 1]->id < cards[i]->id));
             TEST_CHECK(registry.findUpgraded(*bases[i]) == upgrades[i]);
+        }
+    }
+}
+
+void testRewardsFromCustomRegistry() {
+    CardRegistry registry;
+    using enum CardRarity;
+    using enum CardPool;
+    TEST_CHECK(registry.registerCard({.id = "common", .rarity = Common}));
+    TEST_CHECK(registry.registerCard({.id = "common+", .rarity = Common, .upgraded = true}));
+    TEST_CHECK(registry.registerCard({.id = "starter", .rarity = Starter}));
+    TEST_CHECK(registry.registerCard({.id = "big", .rarity = Uncommon, .pool = BigFatFish}));
+    TEST_CHECK(registry.registerCard({.id = "small", .rarity = Uncommon, .pool = SmallFatFish}));
+    TEST_CHECK(registry.registerCard({.id = "rare", .rarity = Rare}));
+    std::mt19937_64 rng(42);
+    for (auto hero : {CharacterId::BigFatFish, CharacterId::SmallFatFish}) {
+        std::set<std::string> expected{"common", hero == CharacterId::BigFatFish ? "big" : "small"};
+        for (auto tier : {RewardTier::FirstBattle, RewardTier::NormalBattle, RewardTier::EliteBattle}) {
+            if (tier == RewardTier::EliteBattle) expected.insert("rare");
+            auto cards = drawRewards(hero, registry, rng, tier);
+            TEST_CHECK(cards.size() == expected.size() && std::set<std::string>(cards.begin(), cards.end()) == expected);
         }
     }
 }
@@ -2882,9 +2919,9 @@ void testCustomDeckFallbacksAndCoopSlots() {
     coop.useTrialDeck = true;
     const auto p2Trial = coop.startingDeck(1, registry);
     TEST_CHECK(p2Trial.size() == 16);
-    const auto& pool = rewardPool(CharacterId::SmallFatFish);
+    const auto pool = rewardPool(CharacterId::SmallFatFish, registry);
     for (std::size_t i = 10; i < p2Trial.size(); ++i)
-        TEST_CHECK(std::find(pool.begin(), pool.end(), p2Trial[i]) != pool.end());
+        TEST_CHECK(std::ranges::find(pool, p2Trial[i], &CardDef::id) != pool.end());
     coop.customDecks = {{"weight_leak+", "missing", "weight_leak+"}};
     const std::vector<std::string> p1{"weight_leak+", "weight_leak+"};
     TEST_CHECK(coop.startingDeck(0, registry) == p1 && coop.startingDeck(1, registry) == p2Trial);
@@ -2908,6 +2945,7 @@ int main() {
 
     const TestCase cases[] = {
         {"testStableOfficialCardLists", testStableOfficialCardLists},
+        {"testRewardsFromCustomRegistry", testRewardsFromCustomRegistry},
         {"testOfficialRelicCatalog", testOfficialRelicCatalog},
         {"testOpeningRelicOrderAndDrawLimit", testOpeningRelicOrderAndDrawLimit},
         {"testBastionHostSynergies", testBastionHostSynergies},

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <ranges>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
@@ -65,39 +66,28 @@ std::vector<std::string> starterDeck(CharacterId id) {
             "data_poisoning", "closed_source_collapse"};
 }
 
-const std::vector<std::string>& rewardPool(CharacterId id) {
-    static const std::vector<std::string> big = {
-        "moe_sparse_activation", "zero_cost_distillation", "compute_recoil",
-        "deep_thinking", "reasoning_burst", "reverse_proxy",
-        "machine_redundancy", "physical_disconnect", "on_premise",
-        "quantized_compression", "elastic_scaling",
-        "hot_patch", "concurrency_flood", "kv_cache_reuse",
-        "api_limit_break",
-    };
-    static const std::vector<std::string> small = {
-        "attention_retrieval", "context_rollback", "data_poisoning",
-        "closed_source_collapse", "open_source_prosperity", "open_source_fission",
-        "continuous_finetuning", "weight_leak", "hallucination_induction",
-        "elastic_scaling", "hot_patch", "concurrency_flood",
-        "api_limit_break",
-    };
-    return id == CharacterId::BigFatFish ? big : small;
+std::vector<const CardDef*> rewardPool(CharacterId id, const CardRegistry& registry) {
+    const auto pool = characterProfile(id).pool;
+    auto cards = registry.listCards(false);
+    std::erase_if(cards, [pool](const CardDef* card) {
+        return card->rarity == CardRarity::Starter || (card->pool != pool && card->pool != CardPool::Shared);
+    });
+    return cards;
 }
 
 std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry,
                                      std::mt19937_64& rng, RewardTier tier) {
-    std::array<std::vector<std::string>, 3> tiers;
-    for (const auto& key : rewardPool(id)) {
-        const auto* def = registry.find(key);
-        if (!def) continue;
-        switch (def->rarity) {
-        case CardRarity::Common: tiers[0].push_back(key); break;
-        case CardRarity::Uncommon: tiers[1].push_back(key); break;
-        case CardRarity::Rare: tiers[2].push_back(key); break;
+    std::array<std::vector<const CardDef*>, 3> tiers;
+    for (const auto* card : rewardPool(id, registry)) {
+        switch (card->rarity) {
+        case CardRarity::Common: tiers[0].push_back(card); break;
+        case CardRarity::Uncommon: tiers[1].push_back(card); break;
+        case CardRarity::Rare: tiers[2].push_back(card); break;
         case CardRarity::Starter: break;
         }
     }
     std::vector<std::string> result;
+    result.reserve(3);
     while (result.size() < 3) {
         auto weights = tier == RewardTier::EliteBattle ? std::array{55, 35, 10}
             : tier == RewardTier::FirstBattle ? std::array{70, 30, 0} : std::array{68, 32, 0};
@@ -106,17 +96,13 @@ std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registr
             if (tiers[i].empty()) weights[i] = 0;
             total += weights[i];
         }
-        if (total == 0) {
-            if (tiers[2].empty()) break;
-            weights[2] = 1;
-            total = 1;
-        }
+        if (total == 0) break;
         int roll = std::uniform_int_distribution<int>(1, total)(rng);
         std::size_t bucket = 0;
         while (roll > weights[bucket]) roll -= weights[bucket++];
         auto& cards = tiers[bucket];
         const auto pick = std::uniform_int_distribution<std::size_t>(0, cards.size() - 1)(rng);
-        result.push_back(cards[pick]);
+        result.push_back(cards[pick]->id);
         std::swap(cards[pick], cards.back());
         cards.pop_back();
     }
@@ -201,7 +187,7 @@ bool AdventureRun::addRelic(std::string_view relicId) {
 
 std::vector<std::string> AdventureRun::availableRewardRelics() const {
     std::vector<std::string> available;
-    const auto heroPool = config_.character == CharacterId::BigFatFish ? CardPool::BigFatFish : CardPool::SmallFatFish;
+    const auto heroPool = characterProfile(config_.character).pool;
     for (const auto& id : relicRewardPool()) {
         const auto* def = relicRegistry_.find(id);
         if (def && !hasRelic(id) && (def->pool == CardPool::Shared || def->pool == heroPool)) {
@@ -364,28 +350,28 @@ void AdventureRun::populateStationOffers(StationState& station, const MapNode& n
             .remainingStock = 1,
         });
     };
-    const auto addRandomCard = [&](MerchantId merchant, CardRarity rarity, int slot, int price) {
-        std::vector<std::string> candidates;
-        const auto heroPool = config_.character == CharacterId::BigFatFish
-            ? CardPool::BigFatFish : CardPool::SmallFatFish;
-        for (const auto* def : registry_.listCards(false)) {
-            if (!def || def->upgraded || def->pool != heroPool || def->rarity != rarity) continue;
-            const auto& id = def->id;
-            const bool listed = std::any_of(station.offers.begin(), station.offers.end(), [&](const StationOffer& offer) {
-                return offer.merchant == merchant && offer.kind == OfferKind::Card && offer.targetId == id;
+    const auto addRandomCards = [&](MerchantId merchant) {
+        // Fixed slots are shared. Each random slot has a distinct rarity.
+        const auto cards = rewardPool(config_.character, registry_);
+        const auto addSlot = [&](CardRarity rarity, int slot, int price) {
+            auto candidates = cards | std::views::filter([rarity](const CardDef* card) {
+                return card->pool != CardPool::Shared && card->rarity == rarity;
             });
-            if (!listed) candidates.push_back(id);
-        }
-        if (candidates.empty()) return;
-        auto rng = shopRng(config_, node.id, merchant, slot);
-        const auto pick = std::uniform_int_distribution<std::size_t>(0, candidates.size() - 1)(rng);
-        addCard(merchant, candidates[pick], price);
+            const auto count = std::ranges::distance(candidates);
+            if (!count) return;
+            auto rng = shopRng(config_, node.id, merchant, slot);
+            const auto pick = std::uniform_int_distribution<std::size_t>(0, count - 1)(rng);
+            const auto* card = *std::ranges::next(candidates.begin(), pick);
+            addCard(merchant, card->id, price);
+        };
+        addSlot(CardRarity::Common, 0, 40);
+        if (merchant == MerchantId::CatGirl) addSlot(CardRarity::Uncommon, 1, 65);
     };
     if (node.merchant == MerchantId::Doubao) {
         addCard(node.merchant, "elastic_scaling", 40);
         addCard(node.merchant, "concurrency_flood", 60);
         if (!hasRelic("bastion_host")) addRelicOffer(node.merchant, "bastion_host", 85);
-        addRandomCard(node.merchant, CardRarity::Common, 0, 40);
+        addRandomCards(node.merchant);
     }
     if (station.isVault || node.merchant == MerchantId::WhiteDragon) {
         auto relics = availableRewardRelics();
@@ -405,8 +391,7 @@ void AdventureRun::populateStationOffers(StationState& station, const MapNode& n
     if (station.isVault || node.merchant == MerchantId::CatGirl) {
         addCard(MerchantId::CatGirl, "elastic_scaling", 40);
         addCard(MerchantId::CatGirl, "concurrency_flood", 60);
-        addRandomCard(MerchantId::CatGirl, CardRarity::Common, 0, 40);
-        addRandomCard(MerchantId::CatGirl, CardRarity::Uncommon, 1, 65);
+        addRandomCards(MerchantId::CatGirl);
         station.offers.push_back(StationOffer{
             .offerId = "service:banana_box",
             .kind = OfferKind::BananaBox,

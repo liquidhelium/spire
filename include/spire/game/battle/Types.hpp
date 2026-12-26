@@ -427,7 +427,7 @@ enum class CharacterId { BigFatFish, SmallFatFish };
 
 struct CharacterProfile {
     int maxHp;
-    const char* signatureCard;
+    CardPool pool;
     const char* starterRelic;
     int maxEnergy = 3;
     int drawPerTurn = 5;
@@ -435,8 +435,8 @@ struct CharacterProfile {
 
 [[nodiscard]] constexpr CharacterProfile characterProfile(CharacterId id) {
     switch (id) {
-    case CharacterId::BigFatFish: return {80, "prompt_jailbreak", "auto_backup"};
-    case CharacterId::SmallFatFish: return {70, "data_poisoning", "preload_cache"};
+    case CharacterId::BigFatFish: return {80, CardPool::BigFatFish, "auto_backup"};
+    case CharacterId::SmallFatFish: return {70, CardPool::SmallFatFish, "preload_cache"};
     }
     throw std::invalid_argument("Unknown character");
 }

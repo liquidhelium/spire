@@ -47,10 +47,11 @@ struct DebugBattleConfig {
             // An untouched player's preview and actual deal must agree, even if
             // the other slot changes between trial and custom.
             std::mt19937_64 rng(seed + player);
-            auto pool = game::rewardPool(id);
+            auto pool = game::rewardPool(id, registry);
             std::shuffle(pool.begin(), pool.end(), rng);
             const auto count = std::min<std::size_t>(6, pool.size());
-            deck.insert(deck.end(), pool.begin(), pool.begin() + static_cast<std::ptrdiff_t>(count));
+            deck.reserve(deck.size() + count);
+            for (std::size_t i = 0; i < count; ++i) deck.push_back(pool[i]->id);
         }
         return deck;
     }

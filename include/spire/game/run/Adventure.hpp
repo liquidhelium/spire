@@ -90,7 +90,9 @@ struct AdventureConfig {
 
 [[nodiscard]] constexpr int characterCampfireHeal(CharacterId id) { return characterProfile(id).maxHp * 3 / 10; }
 [[nodiscard]] std::vector<std::string> starterDeck(CharacterId id);
-[[nodiscard]] const std::vector<std::string>& rewardPool(CharacterId id);
+// Non-starter base cards in stable ID order. Definitions belong to the supplied registry.
+[[nodiscard]] std::vector<const CardDef*> rewardPool(CharacterId id, const CardRegistry& registry);
+std::vector<const CardDef*> rewardPool(CharacterId, const CardRegistry&&) = delete;
 [[nodiscard]] std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry,
                                                    std::mt19937_64& rng, RewardTier tier = RewardTier::NormalBattle);
 [[nodiscard]] std::string formatDeckSummary(const CardRegistry& registry,
