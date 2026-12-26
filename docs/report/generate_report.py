@@ -5,14 +5,13 @@ Run from the repository root:
 
 Requirements: Python 3.11+, python-docx, Pillow, lxml. On Windows, Microsoft
 Word and pywin32 are needed to update fields and export the PDF. The DOCX is
-still produced if Word is unavailable. The report figures are regenerated from
-the project source and docs/lan-evidence/04_battle_distinct_hands.png.
+still produced if Word is unavailable. The architecture and floor rules are
+drawn here; the co-op image uses docs/lan-evidence/04_battle_distinct_hands.png.
 """
 from __future__ import annotations
 
 import io
 import math
-import re
 import shutil
 import sys
 import tempfile
@@ -242,8 +241,7 @@ def fig_canvas(W,H):
   d.line((x,y,X,Y),fill='#383838',width=4)
   if arrow:
    t=math.atan2(Y-y,X-x);d.polygon([(X,Y)]+[(X-19*math.cos(t+a),Y-19*math.sin(t+a)) for a in (.41,-.41)],fill=ink)
- def box(x,y,w,h,col='white',bold=False):d.rectangle((x-w/2,y-h/2,x+w/2,y+h/2),fill=col,outline=ink,width=5 if bold else 3)
- return a,label,line,box
+ return a,label,line
 
 
 @lru_cache(None)
@@ -252,7 +250,7 @@ def _face(sz,face='simsun.ttc'): return ImageFont.truetype('C:/Windows/Fonts/'+f
 
 def architecture():
     """Match the four bands of the defense slide at print resolution."""
-    image, text, line, _ = fig_canvas(1950, 948)
+    image, text, line = fig_canvas(1950, 948)
     draw = ImageDraw.Draw(image)
     ink, blue, purple, teal = '#19314a', '#1a50ac', '#634397', '#04675c'
     for y, height, label, color, fill in [
@@ -306,20 +304,36 @@ def coopfigure():
     return image
 
 
-def v1route():
- data=(ROOT / 'src/game/Adventure.cpp').read_text(encoding='utf-8').split('std::vector<MapNode> buildAct1Map()')[1].split('std::vector<std::vector<int>>')[0]
- rows=re.findall(r'(?:battle|station)\((\d+), (\d+), (-?\d+), "([^"]+)"[^{}]*?\{([\d, ]*)\}\)',data);assert len(rows)==21
- a,label,edge,box=fig_canvas(1950,1200);g={int(i):(1045+int(c)*(277 if int(l) in (4,6,9) else 342),54+int(l)*109-109,t.split()[-1],[int(j) for j in nxt.split(', ') if j]) for i,l,c,t,nxt in rows}
- for n in range(11):label(86,54+n*109,'第'+str(n+1)+'层',37)
- for i,(x,y,t,ns) in g.items():
-  for j in ns:
-   X,Y,*_=g[j];edge(x+int((X-x)*.16),y+34,X-int((X-x)*.16),Y-35)
- for i,(x,y,t,ns) in g.items():box(x,y,437,68,'#efefef' if i in (5,6,7,12,18,19) else 'white',i in (9,11,16,20));label(x,y,f'{i}  {t}',40)
- return a
+def act1_floor_rules():
+    """Show the progression by floor band, not a particular seed or path."""
+    combat = '#1a50ac', '#ebf2ff'
+    branch = '#634397', '#f2eef9'
+    supply = '#04675c', '#e4f4ef'
+    stages = [
+        ('第 1—3 层', '单体普通战', '每层都出现哨兵、寄居蟹和水母。', combat),
+        ('第 4—5 层', '加强普通战', '引入行动更复杂的单个敌人和双哨兵组合。', combat),
+        ('第 6—8 层', '营火与精英', '开始出现营火，本段精英集中在第 7 或第 8 层。', branch),
+        ('第 9 层', '遗物补给仓', '每条路线都经过一处补给仓。', supply),
+        ('第 10—14 层', '双敌为主', '本段有精英和营火，第 13、14 层不设营火。', branch),
+        ('第 15 层', '营火', '所有路线均可在首领战前休整或精炼。', supply),
+        ('第 16 层', '首领战', '各条路线汇合，挑战两阶段首领达里奥。', combat),
+    ]
+    step = 108
+    image, text, line = fig_canvas(1950, step * len(stages))
+    draw = ImageDraw.Draw(image)
+    line(336, step // 2, 336, image.height - step // 2, False)
+    for i, (floors, title, rule, (color, fill)) in enumerate(stages):
+        y = i * step + step // 2
+        draw.ellipse((320, y - 16, 352, y + 16), fill=color)
+        draw.rectangle((384, y - 48, image.width - 1, y + 48), fill=fill)
+        text(148, y, floors, 44, 'msyhbd.ttc', color)
+        text(578, y, title, 44, 'msyhbd.ttc', color)
+        draw.text((780, y), rule, font=_face(44), fill='#19314a', anchor='lm')
+    return image
 
 
 def main() -> int:
-    figs["route"] = v1route()
+    figs["route"] = act1_floor_rules()
     figs["architecture"] = architecture()
     figs["coop"] = coopfigure()
     try:
