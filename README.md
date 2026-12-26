@@ -20,6 +20,7 @@ flowchart TD
   Scenes --> Platform[公共视口 / 输入 / 音频]
   Platform --> Windows[GLFW / OpenAL]
   Platform --> Android[Android Surface / Cocos AudioEngine]
+  Platform --> iOS[Metal / UIKit / AVAudioPlayer]
 ```
 
 依赖单向指向规则与抽象接口。`src/scenes/` 就是表现层，不再另设一个反向包含场景的 `presentation` 模块。具体会话由 `src/app/` 通过 `SessionFactory` 注入，场景不直接实例化 `LocalGameSession`。
@@ -35,6 +36,7 @@ flowchart TD
 | `src/scenes/` | 表现层：Cocos 场景、导航与输入；`GameSessionScene` 渲染地图、战斗、奖励和结算 |
 | `src/platform/` | 共享视口、安全区与音频接口，以及桌面实现 |
 | `android/` | Android 启动、系统边距、音频、网卡枚举与 APK 打包，不参与桌面构建 |
+| `ios/` | iOS Metal/UIKit 启动、安全区、AVAudioPlayer 音频、网卡枚举与未签名 IPA 打包，不参与桌面构建 |
 | `src/app/` | 程序入口和依赖组装 |
 | `tests/` | 规则、会话及主机/远端协议回归测试 |
 
@@ -84,6 +86,13 @@ Windows 上使用 `xmake apk`，不需要切换桌面的 `xmake f` 配置。该�
 - 输出 `build/android/spire.apk`，适用于 Android 7.0 及以上、支持 arm64-v8a 的设备。测试签名不用于商店发布。删除 `build/android/debug.keystore` 会导致重建后的包不能直接覆盖之前的安装。
 - 点击开始、选角和确认；地图上下滑动、点选节点。按住手牌预览，拖到目标松开出牌；拖回手牌区或移出战场取消。点按状态徽记查看说明，弹窗点「关闭」返回。手机系统手势区和刘海不参与画布布局，切后台会取消拖动并暂停声音。
 - 资源根目录直接映射到 APK 的 `assets/`，卡图缩到 512×768，角色、图集和特效保留原始像素坐标，音频保持未压缩以供 Android 按文件描述符读取。没有独立乐曲文件的场景沿用桌面的环境音。
+
+### iOS 侧载版（SideStore）
+
+- **最新 IPA 直接下载（`5e1138e`，93.27 MB，arm64 未签名）**：[Spire.ipa](https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa)
+- **GitHub Release 页面**：[v0.1.0-ios](https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios)
+- 由 GitHub Actions `macos-latest`（`.github/workflows/ios-ipa.yml`）云端构建，无需本地 Mac 或付费开发者账号，可通过 SideStore 使用免费 Apple ID 侧载安装，并支持与 Windows / Android 进行局域网或 Tailscale 双人联机。
+- 完整安装与云端重编步骤见 [docs/IOS_SIDESTORE.md](docs/IOS_SIDESTORE.md)。
 
 ## 当前规则内容
 

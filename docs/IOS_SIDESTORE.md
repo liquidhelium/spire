@@ -2,6 +2,12 @@
 
 本项目无需本地 Mac 或付费苹果开发者账号：通过在 GitHub Actions 的 `macos-latest` 云端构建机上编译未签名 `arm64` IPA，再使用 iPhone 上的 **SideStore** 重签名侧载即可游玩，并支持与 Windows / Android 进行局域网或 Tailscale 跨平台双人联机。
 
+## 0. 直接下载最新 IPA
+
+- **最新版直链下载**：[Spire.ipa（`5e1138e`，93.27 MB，arm64 未签名）](https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa)
+- **GitHub Release 页面**：https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios
+- **SHA-256**：`ef675821a8ceeeb6ade76ee50551fd6128639d25ad80a36d6871f5155baa1cd3`
+
 ## 1. 触发云端构建
 
 1. 将包含 `ios/` 与 `.github/workflows/ios-ipa.yml` 的分支（例如 `feat/ios-sidestore`）推送到 GitHub。
