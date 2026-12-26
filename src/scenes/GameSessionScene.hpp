@@ -91,6 +91,7 @@ private:
     std::optional<int> mapSelectedNodeId_;
     std::size_t logPage_ = 0;
     std::size_t selectionPage_ = 0;
+    cocos2d::Vec2 selectionCenter_;
     std::size_t deckPage_ = 0;
     std::size_t drawPilePage_ = 0;
     ModalKind modal_ = ModalKind::None;

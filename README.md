@@ -84,7 +84,7 @@ Windows 上使用 `xmake apk`，不需要切换桌面的 `xmake f` 配置。该�
 - 需要 Android SDK Platform 35、Build Tools 35.0.0、NDK r27d (27.3.13750724)、JDK 17 或 21、CMake 3.22+、Ninja、Python 3.11+ 和 Pillow 9.1+。使用系统 `curl`、`tar` 获取并校验与桌面相同版本的引擎及依赖。首次构建需联网。
 - 设置 `ANDROID_HOME` 指向 SDK，`ANDROID_NDK_HOME` 指向 NDK（默认使用 SDK 内上述版本），`JAVA_HOME` 指向 JDK；确保 `cmake`、`ninja` 和 `python` 可执行。也可在 `build/android-tools/` 下放 `sdk/`、`android-ndk-r27d/`，工具、缓存、密钥和产物都不进 Git。
 - 输出 `build/android/spire.apk`，适用于 Android 7.0 及以上、支持 arm64-v8a 的设备。测试签名不用于商店发布。删除 `build/android/debug.keystore` 会导致重建后的包不能直接覆盖之前的安装。
-- 点击开始、选角和确认；地图上下滑动、点选节点。按住手牌预览，拖到目标松开出牌；拖回手牌区或移出战场取消。点按状态徽记查看说明，弹窗点「关闭」返回。手机系统手势区和刘海不参与画布布局，切后台会取消拖动并暂停声音。
+- 点击开始、选角和确认；地图上下滑动、点选节点。将手牌拖到目标松开出牌；拖回手牌区或移出战场取消，卡牌回到原位。点按状态徽记查看说明，弹窗点「关闭」返回。手机系统手势区和刘海不参与画布布局，切后台会取消拖动并暂停声音。
 - 资源根目录直接映射到 APK 的 `assets/`，卡图缩到 512×768，角色、图集和特效保留原始像素坐标，音频保持未压缩以供 Android 按文件描述符读取。没有独立乐曲文件的场景沿用桌面的环境音。
 
 ### iOS 侧载版（SideStore）

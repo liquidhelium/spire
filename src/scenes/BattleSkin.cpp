@@ -45,16 +45,16 @@ std::string effectText(std::string_view source, int columns) {
     return result;
 }
 
-void pile(Node& parent, float x, const std::string& title, std::size_t count) {
+void pile(Node& parent, Vec2 center, const std::string& title, std::size_t count) {
     auto* cards = layer(parent);
-    cards->setPosition({x, 105});
+    cards->setPosition(center);
     for (int i = 2; i >= 0; --i) {
         const Vec2 p{4.f - i*4.f, 4.f - i*4.f};
         plate(*cards, p, {54, 69}, 4, i == 0 ? Color4F(cyan) : Color4F{.26f, .54f, .64f, 1});
         plate(*cards, p, {51, 66}, 3, panel);
     }
     caption(*cards, std::to_string(count), {4, 4}, 26, 48, cyan, 0, platform::FontRole::Code);
-    caption(parent, title, {x, 47}, 16, 96, white, 0, platform::FontRole::Body);
+    caption(parent, title, {center.x, 47}, 16, 96, white, 0, platform::FontRole::Body);
 }
 
 } // namespace
@@ -117,8 +117,8 @@ void console(Node& parent, int energy, int maxEnergy, std::size_t draw, std::siz
         meter->drawSolidRect({x+2, 198}, {x+step-2, 206},
                              i < energy ? Color4F(lime) : Color4F{.22f,.26f,.45f,1});
     }
-    pile(parent, 76, "抽牌堆", draw);
-    pile(parent, 1076, "弃牌堆", discard);
+    pile(parent, drawPileCenter, "抽牌堆", draw);
+    pile(parent, discardPileCenter, "弃牌堆", discard);
     if (exhausted)
         caption(parent, "量化 " + std::to_string(exhausted), {1076, 168}, 15, 112, cyan, 0, platform::FontRole::Body);
 }

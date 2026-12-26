@@ -26,6 +26,7 @@ public:
     void setImmediateSubmit(bool value) { immediateSubmit_ = value; }
     void reset();
     void hideForModal();
+    void exhaustSelected(game::CardInstanceId uid, cocos2d::Vec2 center);
     void setResolving(bool value) {
         resolving_ = value;
         if (value) cancelGesture();
@@ -44,6 +45,7 @@ private:
     struct CardSlot {
         cocos2d::Node* node = nullptr;
         cocos2d::DrawNode* glow = nullptr;
+        cocos2d::Node* face = nullptr;
         session::CardView card;
         cocos2d::Vec2 restPosition;
         float restRotation = 0.0f;
@@ -51,10 +53,12 @@ private:
         bool hovered = false;
         bool playable = false;
         bool dealing = false;
+        bool returning = false;
     };
 
     void setupInput();
     CardSlot* hoverAt(cocos2d::Vec2);
+    void layoutHand();
     void updateCards(float);
     void updateTargetLine();
     void beginPlay(CardSlot&, std::optional<game::ActorId>);

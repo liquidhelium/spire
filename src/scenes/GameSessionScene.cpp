@@ -378,6 +378,18 @@ void GameSessionScene::update(float dt) {
             if (update.accepted && hud_ && modal_ == ModalKind::None && !snapshot_.selection) {
                 motionRemaining_ = std::max(motionRemaining_, hud_->playMotion(snapshot_, update.snapshot));
             }
+            if (update.accepted && snapshot_.selection && snapshot_.selection->kind == game::SelectionKind::ExhaustHand
+                && snapshot_.selection->playerId == activePlayerId_ && !update.snapshot.selection) {
+                const auto& after = update.snapshot;
+                for (std::size_t i = 0; i < after.events.size(); ++i) {
+                    const auto& event = after.events[i];
+                    if (after.eventBegin + i >= lastMotionEventEnd_ && event.type == game::BattleEventType::CardMoved
+                        && event.toPile == game::PileType::Exhaust && event.sourceId == activePlayerId_) {
+                        hand_->exhaustSelected(event.cardUid, selectionCenter_);
+                        break;
+                    }
+                }
+            }
             lastMotionEventEnd_ = update.snapshot.eventEnd;
         }
 
@@ -838,7 +850,10 @@ void GameSessionScene::renderModal() {
             face->setPosition(center);
             pageRoot.addChild(face);
         } else {
-            auto* item = cardButton(card, cardSize, [this,uid=card.uid](Ref*) { submit(session::SelectCard{uid}); }, allowed);
+            auto* item = cardButton(card, cardSize, [this, uid = card.uid, center](Ref*) {
+                selectionCenter_ = center;
+                submit(session::SelectCard{uid});
+            }, allowed);
             item->setPosition(center);
             menu->addChild(item);
         }

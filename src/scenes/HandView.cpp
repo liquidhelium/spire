@@ -2,6 +2,7 @@
 
 #include "scenes/BattleSkin.hpp"
 #include "scenes/BattleStage.hpp"
+#include "spire/game/battle/Card.hpp"
 
 #include "2d/CCAction.h"
 #include "2d/CCActionInstant.h"
@@ -25,9 +26,13 @@ constexpr float kFanRise = 34.f;
 constexpr float kFanAngle = 11.f;
 constexpr float kCornerCut = 12.f;
 const Size cardSize{166, 236};
-const Vec2 dealOrigin{76, 105};
+using battleui::drawPileCenter;
 const Color4F cyan{0.f, 1.f, 238.f / 255.f, 1.f};
 const Color4F lime{200.f / 255.f, 1.f, 0.f, 1.f};
+
+bool overHand(Vec2 point) {
+    return point.x >= kHandLeft && point.x <= kHandRight && point.y >= 0 && point.y < battleui::kDropY;
+}
 
 bool overBattlefield(Vec2 point) {
     return point.x >= 0 && point.x <= 1152 && point.y >= battleui::kDropY && point.y <= 819;
@@ -108,12 +113,12 @@ void HandView::setHandlers(ResolveTarget resolve, TargetPosition position, PlayC
 
 void HandView::hideForModal() {
     if (playing_) reset();
-    else stage_.cancelDissolve();
+    else stage_.cancelCardMotion();
     setVisible(false);
 }
 
 void HandView::reset() {
-    stage_.cancelDissolve();
+    stage_.cancelCardMotion();
     setCards({}, false);
     knownCards_.clear();
     resolving_ = false;
@@ -125,50 +130,80 @@ void HandView::setCards(std::vector<session::CardView> cards, bool interactive) 
     // (e.g. leaving the window during the flight) ends an active drag only.
     if (playing_) {
         targetLine_->stopAllActions();
-        stage_.cancelDissolve();
+        stage_.cancelCardMotion();
         playing_ = false;
     }
-    for (auto& slot : cards_) {
-        if (slot.node) slot.node->removeFromParent();
-    }
-    cards_.clear();
-
-    const std::size_t count = cards.size();
-    cards_.reserve(count);
-    const float half = (static_cast<float>(count) - 1.f) * .5f;
-    // Reserve 111 px per side for the rotated corners. Small hands occupy the inner arc.
-    const float radius = std::max(2.f, half);
-    const float spread = (kHandRight - kHandLeft) * .5f - 111.f;
     const bool animate = !battleui::reducedMotion();
-    if (animate && count) stage_.prepare(cardSize);
-    float dealDelay = 0.f;
-    for (std::size_t i = 0; i < count; ++i) {
+    if (animate && !cards.empty()) stage_.prepare(cardSize);
+    // Match by instance, not definition: identical cards can be moving independently.
+    // Keep the current pose and deal clock even if the snapshot changes the face.
+    cards_.reserve(cards.size());
+    float dealDelay = cards_.empty() ? 0.f : .065f;
+    for (std::size_t i = 0; i < cards.size(); ++i) {
         auto& card = cards[i];
-        const float t = (static_cast<float>(i) - half) / radius;
-        const Vec2 rest{kHandCenterX + t * spread, kHandCenterY - t * t * kFanRise};
-        const float rotation = t * kFanAngle;
-        const bool playable = interactive && card.affordable;
-
-        auto* node = Node::create();
-        node->setContentSize(cardSize);
-        node->setAnchorPoint(Vec2::ZERO);
-        auto* glow = DrawNode::create();
-        drawCardGlow(glow);
-        glow->setVisible(false);
-        node->addChild(glow, -2);
-
-        node->addChild(battleui::cardFace(card, cardSize, playable));
-        node->setCascadeOpacityEnabled(true);
-        addChild(node, static_cast<int>(i));
-        const bool dealing = knownCards_.insert(card.uid).second && animate;
-        node->setPosition(dealing ? dealOrigin : rest);
-        node->setRotation(dealing ? -18.f : rotation);
-        if (dealing) {
-            node->setScale(.65f);
-            node->setOpacity(0);
+        const auto it = std::find_if(cards_.begin() + i, cards_.end(),
+            [&](const CardSlot& slot) { return slot.card.uid == card.uid; });
+        const auto index = static_cast<std::size_t>(it - cards_.begin());
+        if (it == cards_.end()) cards_.emplace_back();
+        if (index != i) std::swap(cards_[i], cards_[index]);
+        auto& slot = cards_[i];
+        if (!slot.node) {
+            slot.node = Node::create();
+            slot.node->setContentSize(cardSize);
+            slot.node->setAnchorPoint(Vec2::ZERO);
+            slot.node->setCascadeOpacityEnabled(true);
+            slot.glow = DrawNode::create();
+            drawCardGlow(slot.glow);
+            slot.glow->setVisible(false);
+            slot.node->addChild(slot.glow, -2);
+            slot.dealing = knownCards_.insert(card.uid).second && animate;
+            if (slot.dealing) {
+                slot.dealElapsed = -dealDelay;
+                dealDelay += .045f;
+                slot.node->setPosition(drawPileCenter);
+                slot.node->setRotation(-18.f);
+                slot.node->setScale(.65f);
+                slot.node->setOpacity(0);
+            }
         }
-        cards_.push_back({node, glow, std::move(card), rest, rotation, -dealDelay, false, playable, dealing});
-        if (dealing) dealDelay += .045f;
+
+        const bool playable = interactive && card.affordable;
+        if (!slot.face || slot.playable != playable || slot.card.definitionId != card.definitionId
+            || slot.card.cost != card.cost || slot.card.description != card.description) {
+            if (slot.face) slot.face->removeFromParent();
+            slot.face = battleui::cardFace(card, cardSize, playable);
+            slot.node->addChild(slot.face);
+        }
+        slot.card = std::move(card);
+        slot.playable = playable;
+    }
+    while (cards_.size() > cards.size()) {
+        cards_.back().node->removeFromParent();
+        cards_.pop_back();
+    }
+    layoutHand();
+}
+
+void HandView::layoutHand() {
+    // Removing a slot is visual only: the snapshot's order is never changed by a drag.
+    const bool detached = dragging_ && !overHand(pointer_);
+    const float half = (static_cast<float>(cards_.size()) - (detached ? 2.f : 1.f)) * .5f;
+    const float radius = std::max(2.f, half);
+    constexpr float spread = (kHandRight - kHandLeft) * .5f - 111.f;
+    int index = 0;
+    for (auto& slot : cards_) {
+        if (detached && slot.card.uid == pressedCardId_) continue;
+        const float t = (index - half) / radius;
+        slot.restPosition = {kHandCenterX + t * spread, kHandCenterY - t * t * kFanRise};
+        slot.restRotation = t * kFanAngle;
+        if (!slot.node->getParent()) {
+            if (!slot.dealing) {
+                slot.node->setPosition(slot.restPosition);
+                slot.node->setRotation(slot.restRotation);
+            }
+            addChild(slot.node, index);
+        }
+        ++index;
     }
 }
 
@@ -184,17 +219,25 @@ void HandView::setupInput() {
             if (playing_ || resolving_) return false;
             auto* card = hoverAt(point);
             if (!card) return false;
-            // Unaffordable cards can still be held up to read.
             pressedCardId_ = card->card.uid;
-            grabOffset_ = card->node->getPosition() - point;
+            card->returning = false;
+            pointer_ = point;
             return true;
         },
         .move = [this](Vec2 point) {
+            const bool wasInHand = overHand(pointer_);
             pointer_ = point;
-            if (dragging_ || !input_.dragged()) return;
+            if (dragging_) {
+                if (wasInHand != overHand(point)) layoutHand();
+                return;
+            }
+            if (!input_.dragged()) return;
             auto* card = findCard(pressedCardId_);
             if (!card || !card->playable) return;
+            // Hover may still be settling when the pointer crosses the drag threshold.
+            grabOffset_ = card->node->getPosition() - input_.start();
             dragging_ = true;
+            if (!overHand(point)) layoutHand();
             card->node->setLocalZOrder(1200);
             card->glow->setVisible(true);
             if (needsTarget(card->card.target)) selectedCardId_ = pressedCardId_;
@@ -214,7 +257,11 @@ void HandView::setupInput() {
             cancelGesture();
         },
         .cancel = [this] {
-            dragging_ = false;
+            if (dragging_) {
+                dragging_ = false;
+                if (auto* card = findCard(pressedCardId_)) card->returning = true;
+                layoutHand();
+            }
             pressedCardId_ = selectedCardId_ = 0;
             selectedTargetId_ = game::kInvalidActorId;
             targetLine_->clear();
@@ -259,19 +306,23 @@ void HandView::update(float dt) {
 }
 
 void HandView::updateCards(float dt) {
-    if (playing_) return;
     const bool reducedMotion = battleui::reducedMotion();
     const float blend = reducedMotion ? 1.f : 1.f - std::exp(-dt * 18.f);
     for (std::size_t i = 0; i < cards_.size(); ++i) {
         auto& card = cards_[i];
         if (card.dealing) {
+            constexpr float dealTime = .30f;
+            const float previous = std::max(0.f, card.dealElapsed);
             card.dealElapsed += dt;
             if (card.dealElapsed < 0.f && !reducedMotion) continue;
-            const float t = reducedMotion ? 1.f : std::min(card.dealElapsed / .30f, 1.f);
+            const float t = reducedMotion ? 1.f : std::min(card.dealElapsed / dealTime, 1.f);
             const float remain = 1.f - t;
             const float eased = 1.f - remain * remain * remain;
-            card.node->setPosition(dealOrigin + (card.restPosition - dealOrigin) * eased);
-            card.node->setRotation(-18.f + (card.restRotation + 18.f) * eased);
+            // Ease from the current pose if a drag changes the destination mid-deal.
+            const float ratio = remain / (1.f - previous / dealTime);
+            const float step = 1.f - ratio * ratio * ratio;
+            card.node->setPosition(card.node->getPosition() + (card.restPosition - card.node->getPosition()) * step);
+            card.node->setRotation(card.node->getRotation() + (card.restRotation - card.node->getRotation()) * step);
             card.node->setScale(.65f + .35f * eased);
             card.node->setOpacity(static_cast<std::uint8_t>(255*eased));
             if (t >= 1) card.dealing = false;
@@ -282,8 +333,9 @@ void HandView::updateCards(float dt) {
             // The pointer stays on the same part of the card, including during quick drags.
             const Vec2 target = pointer_ + grabOffset_;
             card.node->setPosition({std::clamp(target.x, 110.f, 1042.f), std::clamp(target.y, 147.f, 672.f)});
-            card.node->setScale(1.16f);
-            card.node->setRotation(reducedMotion ? 0.f : std::clamp((target.x-card.restPosition.x)*.018f,-6.f,6.f));
+            const float tilt = reducedMotion ? 0.f : std::clamp((target.x-card.restPosition.x)*.018f,-6.f,6.f);
+            card.node->setScale(card.node->getScale() + (1.16f - card.node->getScale()) * blend);
+            card.node->setRotation(card.node->getRotation() + (tilt - card.node->getRotation()) * blend);
             const bool coversTarget = selectedTargetId_ != game::kInvalidActorId && targetPosition_
                 && target.distanceSquared(targetPosition_(selectedTargetId_)) < 145.f*145.f;
             card.node->setOpacity(coversTarget ? 170 : 255);
@@ -296,17 +348,15 @@ void HandView::updateCards(float dt) {
             if (i + 1 < cards_.size() && cards_[i + 1].hovered) target.x -= nudge;
             target.x = std::clamp(target.x, kHandLeft + 106.f, kHandRight - 106.f);
         }
-        const bool preview = card.hovered && card.card.uid == pressedCardId_;
-        const float scale = preview ? 1.32f : card.hovered ? 1.14f : 1.f;
+        const float scale = card.hovered ? 1.14f : 1.f;
         const float rotation = card.hovered ? 0.f : card.restRotation;
-        // Hold the entire face above the finger, not under it.
-        if (preview) target.y = battleui::kDropY + cardSize.height * scale * .5f;
-        else if (card.hovered) target.y += 32.f;
+        if (card.hovered) target.y += 32.f;
         card.node->setPosition(card.node->getPosition() + (target - card.node->getPosition()) * blend);
         card.node->setScale(card.node->getScale() + (scale - card.node->getScale()) * blend);
         card.node->setRotation(card.node->getRotation() + (rotation - card.node->getRotation()) * blend);
         card.node->setOpacity(255);
-        card.node->setLocalZOrder(card.hovered ? 1000 : static_cast<int>(i));
+        if (card.returning && card.node->getPosition().distanceSquared(target) < 4.f) card.returning = false;
+        card.node->setLocalZOrder(card.returning ? 1100 : card.hovered ? 1000 : static_cast<int>(i));
 
         const bool glowVisible = card.playable && card.hovered;
         card.glow->setVisible(glowVisible);
@@ -337,18 +387,41 @@ void HandView::updateTargetLine() {
     drawTargetPath(targetLine_, card->node->getPosition(), targetPosition_(selectedTargetId_));
 }
 
+void HandView::exhaustSelected(game::CardInstanceId uid, Vec2 center) {
+    if (battleui::reducedMotion()) return;
+    // The selection modal hides the old hand until its accepted update is rendered.
+    if (auto* slot = findCard(uid)) {
+        auto& node = *slot->node;
+        slot->glow->setVisible(false);
+        node.setPosition(center);
+        node.setScale(1.f);
+        node.setRotation(0.f);
+        node.setOpacity(255);
+        stage_.animateCard(node, BattleStage::Motion::Exhaust, center);
+    }
+}
+
 void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     cancelGesture();
     auto* node = card.node;
     card.glow->setVisible(false);
     if (!battleui::reducedMotion()) {
-        const Vec2 destination = targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
-        stage_.dissolve(*node, destination);
+        // The animation starts before submission, including when the play opens a selection.
+        static const auto registry = game::CardRegistry::createOfficialRegistry();
+        const auto* def = registry.find(card.card.definitionId);
+        using Motion = BattleStage::Motion;
+        const auto motion = card.card.type == game::CardType::Power ? Motion::Power
+                          : def && def->exhausts ? Motion::Exhaust : Motion::Discard;
+        const Vec2 destination = motion == Motion::Discard ? battleui::discardPileCenter
+                               : targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
+        stage_.animateCard(*node, motion, destination);
     }
     // A synchronous LAN reply can replace the hand before the effect finishes.
     auto view = std::move(card.card);
     node->removeFromParent();
     std::erase_if(cards_, [node](const CardSlot& slot) { return slot.node == node; });
+    knownCards_.erase(view.uid);
+    layoutHand();
     if (immediateSubmit_) {
         const auto play = playCard_;
         if (play) play(view, target);

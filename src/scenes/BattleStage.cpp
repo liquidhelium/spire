@@ -17,6 +17,8 @@ using namespace cocos2d;
 constexpr float duration = .38f;
 constexpr float settle = .08f;
 constexpr float faceZoom = 2.f;
+constexpr float discardDuration = .52f;
+constexpr float powerDuration = .32f;
 
 // The two render targets use the same UV orientation. u_frame.zw maps one
 // card-space point to a screen UV offset, including the backend's Y direction.
@@ -114,13 +116,14 @@ void main() {
 )GLSL";
 } // namespace
 
-void BattleStage::dissolve(Node& card, Vec2 target) {
+void BattleStage::animateCard(Node& card, Motion motion, Vec2 target) {
+    motion_ = motion;
     auto* hand = card.getParent();
     origin_ = hand->convertToWorldSpace(card.getPosition());
     const Vec2 delta = hand->convertToWorldSpace(target) - origin_;
-    const float unit = hand->convertToWorldSpace({1.f, 0.f}).distance(hand->convertToWorldSpace(Vec2::ZERO));
-    drift_ = delta * std::min(.28f, 58.f * unit / std::max(1.f, delta.length()));
-    scale_ = unit * card.getScale();
+    unit_ = hand->convertToWorldSpace({1.f, 0.f}).distance(hand->convertToWorldSpace(Vec2::ZERO));
+    drift_ = motion == Motion::Exhaust ? delta * std::min(.28f, 58.f * unit_ / std::max(1.f, delta.length())) : delta;
+    scale_ = unit_ * card.getScale();
     rotation_ = CC_DEGREES_TO_RADIANS(card.getRotation());
     opacity_ = card.getOpacity() / 255.f;
     if (!card_) scheduleUpdate();
@@ -129,7 +132,7 @@ void BattleStage::dissolve(Node& card, Vec2 target) {
     elapsed_ = 0.f;
 }
 
-void BattleStage::cancelDissolve() {
+void BattleStage::cancelCardMotion() {
     if (!card_) return;
     unscheduleUpdate();
     card_.reset();
@@ -138,7 +141,9 @@ void BattleStage::cancelDissolve() {
 
 void BattleStage::update(float dt) {
     elapsed_ += dt;
-    if (elapsed_ >= duration + settle) cancelDissolve();
+    const float end = motion_ == Motion::Discard ? discardDuration
+                    : motion_ == Motion::Power ? powerDuration : duration + settle;
+    if (elapsed_ >= end) cancelCardMotion();
 }
 
 void BattleStage::prepareTextures(Size size) {
@@ -179,7 +184,31 @@ void BattleStage::visit(Renderer* renderer, const Mat4& transform, std::uint32_t
         face_->beginWithClear(0.f, 0.f, 0.f, 0.f);
         card_->visit(renderer, Mat4::IDENTITY, FLAGS_TRANSFORM_DIRTY);
         face_->end();
+        if (motion_ == Motion::Discard) {
+            if (!stream_) stream_ = DiscardStream::create(*face_->getSprite());
+            stream_->start(origin_, unit_);
+        }
         capture_ = false;
+    }
+
+    if (card_ && motion_ != Motion::Exhaust) {
+        Node::visit(renderer, transform, flags);
+        if (motion_ == Motion::Discard) {
+            const float t = elapsed_ / discardDuration;
+            stream_->pose(t, drift_ / unit_, scale_ / (unit_ * faceZoom), rotation_, opacity_);
+            stream_->visit(renderer, Mat4::IDENTITY, FLAGS_TRANSFORM_DIRTY);
+        } else {
+            // Powers are installed on their owner, not moved to either pile.
+            auto* face = face_->getSprite();
+            const float t = elapsed_ / powerDuration;
+            const float pull = t * t * (3.f - 2.f * t);
+            face->setPosition(origin_ + drift_ * pull);
+            face->setScale(scale_ * (1.f - pull) / faceZoom);
+            face->setRotation(CC_RADIANS_TO_DEGREES(rotation_) * (1.f - pull));
+            face->setOpacity(static_cast<std::uint8_t>(255.f * opacity_ * (1.f - pull * pull)));
+            face->visit(renderer, Mat4::IDENTITY, FLAGS_TRANSFORM_DIRTY);
+        }
+        return;
     }
 
     // Render once, not a screenshot: the actors and hit FX keep moving under the card.

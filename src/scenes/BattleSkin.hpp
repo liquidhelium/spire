@@ -13,6 +13,8 @@ void playPose(cocos2d::Sprite&, Pose);
 inline constexpr float kGroundY = 336.f;
 inline constexpr float kHealthY = 690.f;
 inline constexpr float kDropY = 285.f;
+inline const cocos2d::Vec2 drawPileCenter{76, 105};
+inline const cocos2d::Vec2 discardPileCenter{1076, 105};
 
 cocos2d::Node* cardFace(const session::CardView&, cocos2d::Size, bool playable);
 void roundPlate(cocos2d::Node&, int round);
