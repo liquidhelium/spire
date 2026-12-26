@@ -202,7 +202,7 @@ std::string formatCardDescription(const CardDef& def,
     if (!first) {
         oss << "。";
     }
-    if (def.exhausts) {
+    if (def.disposition() == CardDisposition::Exhaust) {
         oss << "量化（消耗）。";
     }
     return oss.str();

@@ -22,32 +22,21 @@ struct ScopedResolutionGuard {
 BasicAttackEnemyAI::BasicAttackEnemyAI(int attackDamage, std::string attackLabel)
     : attackDamage_(attackDamage), attackLabel_(std::move(attackLabel)) {}
 
-EnemyIntent BasicAttackEnemyAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
-    for (const auto& player : engine.players()) {
-        if (player.isAlive()) {
-            return EnemyIntent{attackLabel_, attackDamage_, true, player.id};
-        }
+ActorId resolveLivingPlayerTarget(const BattleEngine& engine, ActorId preferredId) {
+    if (preferredId != kInvalidActorId) {
+        const auto* preferred = engine.findPlayer(preferredId);
+        if (preferred && preferred->isAlive()) return preferredId;
     }
-    return EnemyIntent{"待机", 0, false, kInvalidActorId};
+    for (const auto& player : engine.players()) {
+        if (player.isAlive()) return player.id;
+    }
+    return kInvalidActorId;
 }
 
-void BasicAttackEnemyAI::enqueueIntentActions(BattleEngine& engine,
-                                              EnemyState& self,
-                                              const EnemyIntent& intent) {
-    ActorId targetId = intent.preferredTargetId;
-    const auto* preferred = engine.findPlayer(targetId);
-    if (!preferred || !preferred->isAlive()) {
-        targetId = kInvalidActorId;
-        for (const auto& player : engine.players()) {
-            if (player.isAlive()) {
-                targetId = player.id;
-                break;
-            }
-        }
-    }
-    if (targetId != kInvalidActorId && intent.primaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<DamageAction>(self.id, targetId, intent.primaryValue, false));
-    }
+EnemyIntent BasicAttackEnemyAI::decideIntent(const BattleEngine& engine, const EnemyState&) {
+    const ActorId targetId = resolveLivingPlayerTarget(engine);
+    if (targetId == kInvalidActorId) return {"待机", IdleIntent{}};
+    return {attackLabel_, AttackIntent{targetId, attackDamage_}};
 }
 
 BattleEngine::BattleEngine(const CardRegistry& registry, std::uint64_t seed)
@@ -251,7 +240,7 @@ CommandResult BattleEngine::submitPlayCard(const PlayCardCommand& cmd) {
     playedEvent.value = cost;
     emitEvent(playedEvent);
 
-    EffectContext ctx{*this, cmd.playerId, cmd.targetId, &played, cost};
+    EffectContext ctx{*this, cmd.playerId, cmd.targetId, *played.def, cost};
     for (const auto& effect : played.def->effects) {
         if (effect) {
             effect->enqueue(ctx);
@@ -297,14 +286,18 @@ void BattleEngine::finishPlayedCard() {
     const auto played = *pendingPlayedCard_;
     pendingPlayedCard_.reset();
     auto& player = *findPlayer(played.ownerId);
-    if (played.def->type == CardType::Power) {
+    switch (played.def->disposition()) {
+    case CardDisposition::Power:
         emitCardEvent(BattleEventType::PowerRemoved, played, PileType::Hand, PileType::Hand);
-    } else if (played.def->exhausts) {
+        break;
+    case CardDisposition::Exhaust:
         exhaustCard(player, played);
         drainActionQueue();
-    } else {
+        break;
+    case CardDisposition::Discard:
         player.deck.addToDiscardPile(played);
         emitCardEvent(BattleEventType::CardMoved, played, PileType::Hand, PileType::Discard);
+        break;
     }
     if (!checkBattleEnd()) {
         refreshReactiveIntents();
@@ -312,22 +305,24 @@ void BattleEngine::finishPlayedCard() {
     }
 }
 
-void BattleEngine::requestCardSelection(ActorId owner, SelectionKind kind, bool upgradeAll) {
+bool BattleEngine::upgradeCard(Deck& deck, const CardInstance& card) {
+    if (!card.def || !deck.upgradeInHand(card.uid, registry_.findUpgraded(*card.def))) return false;
+    emitCardEvent(BattleEventType::CardUpgraded, card, PileType::Hand, PileType::Hand);
+    return true;
+}
+
+void BattleEngine::upgradeHand(ActorId owner) {
     auto* player = findPlayer(owner);
+    if (!player || !player->isAlive()) return;
+    for (const auto& card : player->deck.hand()) upgradeCard(player->deck, card);
+}
+
+void BattleEngine::requestCardSelection(ActorId owner, SelectionKind kind) {
+    const auto* player = findPlayer(owner);
     if (!pendingPlayedCard_ || pendingSelection_ || !player || !player->isAlive() || battleOutcome()) return;
-    const bool recover = kind == SelectionKind::RecoverDiscard;
-    PendingCardSelection selection{owner, kind, recover ? PileType::Discard : PileType::Hand, {}};
-    for (const auto& card : recover ? player->deck.discardPile() : player->deck.hand()) {
-        if (!card.def) continue;
-        if (kind == SelectionKind::UpgradeHand) {
-            const auto* upgrade = registry_.findUpgraded(*card.def);
-            if (!upgrade) continue;
-            if (upgradeAll) {
-                player->deck.upgradeInHand(card.uid, upgrade);
-                emitCardEvent(BattleEventType::CardUpgraded, card, PileType::Hand, PileType::Hand);
-                continue;
-            }
-        }
+    PendingCardSelection selection{owner, kind, {}};
+    for (const auto& card : selection.sourceCards(player->deck)) {
+        if (!card.def || (kind == SelectionKind::UpgradeHand && !registry_.findUpgraded(*card.def))) continue;
         selection.candidates.push_back(card.uid);
     }
     if (!selection.candidates.empty()) pendingSelection_ = std::move(selection);
@@ -355,8 +350,7 @@ CommandResult BattleEngine::submitCardSelection(const CardSelectionCommand& cmd)
     }
     case SelectionKind::UpgradeHand: {
         const auto* card = player.deck.findInHand(cmd.cardUid);
-        if (!card || !card->def || !player.deck.upgradeInHand(cmd.cardUid, registry_.findUpgraded(*card->def))) return invalid();
-        emitCardEvent(BattleEventType::CardUpgraded, *card, PileType::Hand, PileType::Hand);
+        if (!card || !upgradeCard(player.deck, *card)) return invalid();
         break;
     }
     case SelectionKind::RecoverDiscard: {
@@ -889,21 +883,10 @@ void BattleEngine::refreshReactiveIntents() {
         if (!enemy.isAlive() || !enemy.ai) {
             continue;
         }
-        EnemyIntent updated = enemy.intent;
-        if (enemy.ai->refreshIntentOnStateChange(*this, enemy, updated)) {
-            enemy.intent = std::move(updated);
+        if (auto updated = enemy.ai->refreshIntentOnStateChange(*this, enemy)) {
+            enemy.intent = std::move(*updated);
             enemy.phase = enemy.ai->currentPhase();
-            BattleEvent intentEvent;
-            intentEvent.type = BattleEventType::EnemyIntentUpdated;
-            intentEvent.round = round_;
-            intentEvent.sourceId = enemy.id;
-            intentEvent.targetId = enemy.intent.preferredTargetId;
-            intentEvent.cardDefId = enemy.intent.actionKey;
-            intentEvent.value = enemy.intent.primaryValue;
-            intentEvent.secondaryValue = enemy.intent.secondaryValue;
-            intentEvent.flag = enemy.intent.isAttack;
-            intentEvent.detail = enemy.intent.label;
-            emitEvent(std::move(intentEvent));
+            emitEvent(enemy.intent.event(BattleEventType::EnemyIntentUpdated, round_, enemy.id));
         }
     }
 }
@@ -916,17 +899,7 @@ void BattleEngine::decideAllEnemyIntents() {
         enemy.blockBrokenByPlayerThisTurn = false;
         enemy.intent = enemy.ai->decideIntent(*this, enemy);
         enemy.phase = enemy.ai->currentPhase();
-        BattleEvent intentEvent;
-        intentEvent.type = BattleEventType::EnemyIntentUpdated;
-        intentEvent.round = round_;
-        intentEvent.sourceId = enemy.id;
-        intentEvent.targetId = enemy.intent.preferredTargetId;
-        intentEvent.cardDefId = enemy.intent.actionKey;
-        intentEvent.value = enemy.intent.primaryValue;
-        intentEvent.secondaryValue = enemy.intent.secondaryValue;
-        intentEvent.flag = enemy.intent.isAttack;
-        intentEvent.detail = enemy.intent.label;
-        emitEvent(std::move(intentEvent));
+        emitEvent(enemy.intent.event(BattleEventType::EnemyIntentUpdated, round_, enemy.id));
     }
 }
 

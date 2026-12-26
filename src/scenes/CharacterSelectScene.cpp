@@ -60,7 +60,8 @@ MenuItem* heroCard(CharacterId id, const std::string& deck, bool selected, bool 
     skin::caption(*item, selected ? "已选" : "选择", {448, nameY}, 16, 62, selected ? skin::ink : skin::white);
     skin::body(*item, big ? "叠加算力，护盾反击" : "施加幻觉，引爆敌群", {x, roleY},
                compact ? 16.f : 21.f, {compact ? 150.f : 233.f, 36}, skin::white);
-    skin::code(*item, "HP " + std::to_string(characterMaxHp(id)) + "   EN 3",
+    const auto profile = characterProfile(id);
+    skin::code(*item, "HP " + std::to_string(profile.maxHp) + "   EN " + std::to_string(profile.maxEnergy),
                compact ? Vec2{352, roleY} : Vec2{x, 192}, compact ? 18.f : 22.f);
     if (!compact) skin::code(*item, "STARTER DECK", {x, 123}, 16);
     skin::body(*item, deck, {x, compact ? 42.f : 74.f}, compact ? 16.f : 17.f, {484 - x, 62});
@@ -84,16 +85,13 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
     auto session=sessions();
     if (!session) return nullptr;
     if(config.mode==BattleMode::Coop){
-        std::array<session::PlayerSetupView,2> players;
-        game::CardRegistry registry=game::CardRegistry::createOfficialRegistry();
-        for(std::size_t i=0;i<players.size();++i){
-            players[i].id=static_cast<game::ActorId>(i+1);
-            players[i].name="P"+std::to_string(i+1)+" "+std::string(game::toDisplayName(config.characters[i]));
-            players[i].character=config.characters[i];
-            players[i].maxHp=game::characterMaxHp(config.characters[i]);
-            players[i].deckIds=config.startingDeck(i,registry);
+        std::array<session::PlayerSetupView, 2> players;
+        const auto& registry = game::CardRegistry::official();
+        for (std::size_t i = 0; i < players.size(); ++i) {
+            players[i] = session::PlayerSetupView::forSeat(static_cast<game::ActorId>(i + 1),
+                config.characters[i], config.startingDeck(i, registry));
         }
-        session->submit(session->nextContext(1),session::StartCoopBattle{players,config.seed});
+        session->submit(session->nextContext(1), session::StartCoopBattle{std::move(players), config.seed});
     }else{
         std::optional<std::vector<std::string>> deck;
         if (config.hasCustomDeck(0)) deck = config.customDecks.front();
@@ -181,7 +179,7 @@ void CharacterSelectScene::refresh() {
     menu->setPosition(Vec2::ZERO);
     content_->addChild(menu);
 
-    static const auto registry = game::CardRegistry::createOfficialRegistry();
+    const auto& registry = game::CardRegistry::official();
     for (const auto id : {CharacterId::BigFatFish, CharacterId::SmallFatFish}) {
         const bool big = id == CharacterId::BigFatFish;
         const auto deck = game::formatDeckSummary(registry, game::starterDeck(id), 2);

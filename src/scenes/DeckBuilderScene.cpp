@@ -67,9 +67,8 @@ bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::Session
     config_ = std::move(config);
     sessions_ = std::move(sessions);
     config_.normalizePlayerSlots();
-    registry_ = CardRegistry::createOfficialRegistry();
     for (std::size_t i = 0; i < config_.characters.size(); ++i) {
-        drafts_.push_back({config_.startingDeck(i, registry_), config_.hasCustomDeck(i)});
+        drafts_.push_back({config_.startingDeck(i, CardRegistry::official()), config_.hasCustomDeck(i)});
     }
     background_ = skin::backdrop();
     root_ = Node::create();
@@ -172,7 +171,7 @@ void DeckBuilderScene::refresh() {
     button({565, 640}, {100, 42}, "基础卡", [this] { upgraded_ = false; page_ = 0; }, !upgraded_);
     button({683, 640}, {116, 42}, "升级卡 +", [this] { upgraded_ = true; page_ = 0; }, upgraded_);
 
-    auto cards = registry_.listCards(upgraded_);
+    auto cards = CardRegistry::official().listCards(upgraded_);
     if (pool_) std::erase_if(cards, [this](const CardDef* def) { return def->pool != *pool_; });
     const auto lastPage = cards.empty() ? 0 : (cards.size() - 1) / perPage;
     page_ = std::min(page_, lastPage);
@@ -189,7 +188,7 @@ void DeckBuilderScene::refresh() {
     button({1053, 640}, {94, 42}, "下一页", [this] { ++page_; }, false, page_ < lastPage);
 
     // Keep every selected ID inspectable even when all 56 definitions are used.
-    std::istringstream summary(formatDeckSummary(registry_, draft.cards, 4));
+    std::istringstream summary(formatDeckSummary(CardRegistry::official(), draft.cards, 4));
     std::vector<std::string> lines;
     for (std::string line; std::getline(summary, line);) lines.push_back(std::move(line));
     if (lines.empty()) lines.emplace_back("尚未选择卡牌");

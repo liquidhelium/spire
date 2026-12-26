@@ -2,6 +2,7 @@
 
 #include "spire/game/battle/BattleEvent.hpp"
 #include "spire/game/battle/Deck.hpp"
+#include "spire/game/battle/Intent.hpp"
 #include "spire/game/battle/Types.hpp"
 
 #include <memory>
@@ -87,15 +88,8 @@ public:
                            ActorId ownerId) = 0;
 };
 
-struct EnemyIntent {
-    std::string label;
-    int primaryValue = 0;
-    bool isAttack = false;
-    ActorId preferredTargetId = kInvalidActorId;
-    int secondaryValue = 0;
-    EnemyIntentKind kind = EnemyIntentKind::Attack;
-    std::string actionKey;
-};
+[[nodiscard]] ActorId resolveLivingPlayerTarget(const BattleEngine& engine,
+                                                ActorId preferredId = kInvalidActorId);
 
 class IEnemyAI {
 public:
@@ -104,11 +98,10 @@ public:
                                                    const EnemyState& self) = 0;
     virtual void enqueueIntentActions(BattleEngine& engine,
                                       EnemyState& self,
-                                      const EnemyIntent& intent) = 0;
-    virtual bool refreshIntentOnStateChange(const BattleEngine&,
-                                            const EnemyState&,
-                                            EnemyIntent&) {
-        return false;
+                                      const EnemyIntent& intent);
+    [[nodiscard]] virtual std::optional<EnemyIntent> refreshIntentOnStateChange(
+        const BattleEngine&, const EnemyState&) {
+        return std::nullopt;
     }
     [[nodiscard]] virtual int currentPhase() const { return 1; }
 };
@@ -118,9 +111,6 @@ public:
     explicit BasicAttackEnemyAI(int attackDamage, std::string attackLabel = "Attack");
     [[nodiscard]] EnemyIntent decideIntent(const BattleEngine& engine,
                                            const EnemyState& self) override;
-    void enqueueIntentActions(BattleEngine& engine,
-                              EnemyState& self,
-                              const EnemyIntent& intent) override;
 
 private:
     int attackDamage_;

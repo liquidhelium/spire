@@ -116,13 +116,14 @@ void main() {
 )GLSL";
 } // namespace
 
-void BattleStage::animateCard(Node& card, Motion motion, Vec2 target) {
-    motion_ = motion;
+void BattleStage::animateCard(Node& card, game::CardDisposition disposition, Vec2 target) {
+    disposition_ = disposition;
     auto* hand = card.getParent();
     origin_ = hand->convertToWorldSpace(card.getPosition());
     const Vec2 delta = hand->convertToWorldSpace(target) - origin_;
     unit_ = hand->convertToWorldSpace({1.f, 0.f}).distance(hand->convertToWorldSpace(Vec2::ZERO));
-    drift_ = motion == Motion::Exhaust ? delta * std::min(.28f, 58.f * unit_ / std::max(1.f, delta.length())) : delta;
+    drift_ = disposition == game::CardDisposition::Exhaust
+        ? delta * std::min(.28f, 58.f * unit_ / std::max(1.f, delta.length())) : delta;
     scale_ = unit_ * card.getScale();
     rotation_ = CC_DEGREES_TO_RADIANS(card.getRotation());
     opacity_ = card.getOpacity() / 255.f;
@@ -141,8 +142,8 @@ void BattleStage::cancelCardMotion() {
 
 void BattleStage::update(float dt) {
     elapsed_ += dt;
-    const float end = motion_ == Motion::Discard ? discardDuration
-                    : motion_ == Motion::Power ? powerDuration : duration + settle;
+    const float end = disposition_ == game::CardDisposition::Discard ? discardDuration
+                    : disposition_ == game::CardDisposition::Power ? powerDuration : duration + settle;
     if (elapsed_ >= end) cancelCardMotion();
 }
 
@@ -184,16 +185,16 @@ void BattleStage::visit(Renderer* renderer, const Mat4& transform, std::uint32_t
         face_->beginWithClear(0.f, 0.f, 0.f, 0.f);
         card_->visit(renderer, Mat4::IDENTITY, FLAGS_TRANSFORM_DIRTY);
         face_->end();
-        if (motion_ == Motion::Discard) {
+        if (disposition_ == game::CardDisposition::Discard) {
             if (!stream_) stream_ = DiscardStream::create(*face_->getSprite());
             stream_->start(origin_, unit_);
         }
         capture_ = false;
     }
 
-    if (card_ && motion_ != Motion::Exhaust) {
+    if (card_ && disposition_ != game::CardDisposition::Exhaust) {
         Node::visit(renderer, transform, flags);
-        if (motion_ == Motion::Discard) {
+        if (disposition_ == game::CardDisposition::Discard) {
             const float t = elapsed_ / discardDuration;
             stream_->pose(t, drift_ / unit_, scale_ / (unit_ * faceZoom), rotation_, opacity_);
             stream_->visit(renderer, Mat4::IDENTITY, FLAGS_TRANSFORM_DIRTY);

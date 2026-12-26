@@ -1,72 +1,128 @@
 #include "spire/game/battle/BattleEngine.hpp"
 
-namespace spire::game {
+#include <variant>
 
-enum class CardOperation { DoubleBlock, MultiplyPoison, Copy, ExhaustHand, UpgradeHand, RecoverDiscard };
+namespace spire::game {
 
 class CardOperationAction final : public IAction {
 public:
-    CardOperationAction(CardOperation op, int value, ActorId source, ActorId target, const CardDef* def)
-        : op_(op), value_(value), source_(source), target_(target), def_(def) {}
-    std::string debugName() const override { return "CardOperationAction"; }
+    enum class PoisonFactor { Double = 2, Triple = 3 };
+    enum class UpgradeHand { One, All };
+    struct DoubleBlock {};
+    struct CopyCard { const CardDef& def; };
+    struct ExhaustHand {};
+    struct RecoverDiscard {};
+
 private:
-    bool resolvesAfterLethal() const override { return op_ == CardOperation::Copy; }
-    void execute(BattleEngine& engine) override {
-        const auto* player = engine.findPlayer(source_);
-        if (!player || (!player->isAlive() && op_ != CardOperation::Copy)) return;
-        switch (op_) {
-        case CardOperation::DoubleBlock:
-            if (player->block > 0) engine.enqueueTop(std::make_unique<GainBlockAction>(source_, source_, player->block));
-            break;
-        case CardOperation::MultiplyPoison:
-            if (const auto* target = engine.findActor(target_); target && target->isAlive()) {
-                const int layers = clampAmount(static_cast<std::int64_t>(value_ - 1) * target->statusStacks(StatusType::Poison));
-                if (layers > 0) engine.enqueueTop(std::make_unique<ApplyStatusAction>(source_, target_, StatusType::Poison, layers, false));
-            }
-            break;
-        case CardOperation::Copy: if (def_) engine.copyToDiscard(source_, *def_); break;
-        case CardOperation::ExhaustHand: engine.requestCardSelection(source_, SelectionKind::ExhaustHand); break;
-        case CardOperation::UpgradeHand: engine.requestCardSelection(source_, SelectionKind::UpgradeHand, value_ != 0); break;
-        case CardOperation::RecoverDiscard: engine.requestCardSelection(source_, SelectionKind::RecoverDiscard); break;
-        }
+    struct MultiplyPoison { ActorId target; PoisonFactor factor; };
+    using Operation = std::variant<DoubleBlock, MultiplyPoison, CopyCard, ExhaustHand, UpgradeHand, RecoverDiscard>;
+
+public:
+    static void enqueue(EffectContext& ctx, const Operation& operation) {
+        ctx.engine.enqueueBottom(std::make_unique<CardOperationAction>(ctx.sourceId, operation));
     }
-    CardOperation op_;
-    int value_;
-    ActorId source_, target_;
-    const CardDef* def_;
+    static void multiplyPoison(EffectContext& ctx, PoisonFactor factor) {
+        if (ctx.targetId && *ctx.targetId != kInvalidActorId)
+            enqueue(ctx, MultiplyPoison{*ctx.targetId, factor});
+    }
+
+    CardOperationAction(ActorId source, const Operation& operation) : source_(source), operation_(operation) {}
+    std::string debugName() const override { return "CardOperationAction"; }
+
+private:
+    bool resolvesAfterLethal() const override { return std::holds_alternative<CopyCard>(operation_); }
+    void execute(BattleEngine& engine) override {
+        std::visit([&](const auto& op) { resolve(engine, op); }, operation_);
+    }
+
+    void resolve(BattleEngine& engine, DoubleBlock) const {
+        const auto* player = engine.findPlayer(source_);
+        if (player && player->isAlive() && player->block > 0)
+            engine.enqueueTop(std::make_unique<GainBlockAction>(source_, source_, player->block));
+    }
+    void resolve(BattleEngine& engine, MultiplyPoison op) const {
+        const auto* player = engine.findPlayer(source_);
+        if (!player || !player->isAlive()) return;
+        const auto* target = engine.findActor(op.target);
+        if (!target || !target->isAlive()) return;
+        const int layers = clampAmount((static_cast<std::int64_t>(op.factor) - 1) * target->statusStacks(StatusType::Poison));
+        if (layers > 0)
+            engine.enqueueTop(std::make_unique<ApplyStatusAction>(source_, op.target, StatusType::Poison, layers, false));
+    }
+    void resolve(BattleEngine& engine, CopyCard op) const { engine.copyToDiscard(source_, op.def); }
+    void resolve(BattleEngine& engine, ExhaustHand) const {
+        engine.requestCardSelection(source_, SelectionKind::ExhaustHand);
+    }
+    void resolve(BattleEngine& engine, UpgradeHand op) const {
+        if (op == UpgradeHand::All) engine.upgradeHand(source_);
+        else engine.requestCardSelection(source_, SelectionKind::UpgradeHand);
+    }
+    void resolve(BattleEngine& engine, RecoverDiscard) const {
+        engine.requestCardSelection(source_, SelectionKind::RecoverDiscard);
+    }
+
+    ActorId source_;
+    Operation operation_;
 };
 
 namespace {
 
-class OperationEffect final : public IEffect {
+using Action = CardOperationAction;
+using PoisonFactor = Action::PoisonFactor;
+using UpgradeHand = Action::UpgradeHand;
+
+struct DoubleBlockEffect final : IEffect {
+    void enqueue(EffectContext& ctx) const override { Action::enqueue(ctx, Action::DoubleBlock{}); }
+    std::string describe() const override { return "使当前护盾翻倍"; }
+    std::string describeDynamic(const BattleEngine& engine, ActorId source, std::optional<ActorId>) const override {
+        const auto* actor = engine.findActor(source);
+        if (!actor) return describe();
+        return describe() + "（至 " + std::to_string(clampAmount(2LL * actor->block)) + "）";
+    }
+};
+
+class MultiplyPoisonEffect final : public IEffect {
 public:
-    OperationEffect(CardOperation op, int value) : op_(op), value_(value) {}
-    void enqueue(EffectContext& ctx) const override {
-        ctx.engine.enqueueBottom(std::make_unique<CardOperationAction>(op_, value_, ctx.sourceId,
-            ctx.targetId.value_or(kInvalidActorId), ctx.sourceCard ? ctx.sourceCard->def : nullptr));
-    }
-    std::string describe() const override {
-        switch (op_) {
-        case CardOperation::DoubleBlock: return "使当前护盾翻倍";
-        case CardOperation::MultiplyPoison: return "使目标幻觉变为 " + std::to_string(value_) + " 倍";
-        case CardOperation::Copy: return "将本牌的复制加入弃牌堆";
-        case CardOperation::ExhaustHand: return "选择一张手牌量化（消耗）；若为攻击牌或状态牌，抽一张牌";
-        case CardOperation::UpgradeHand: return value_ ? "全部可升级手牌升级至战斗结束" : "选择一张手牌升级至战斗结束";
-        case CardOperation::RecoverDiscard: return "选择一张弃牌放到抽牌堆顶";
-        }
-        return {};
-    }
-    std::string describeDynamic(const BattleEngine& engine, ActorId source, std::optional<ActorId> target) const override {
-        if (op_ == CardOperation::DoubleBlock) {
-            if (const auto* actor = engine.findActor(source)) return describe() + "（至 " + std::to_string(clampAmount(2LL * actor->block)) + "）";
-        } else if (op_ == CardOperation::MultiplyPoison && target) {
-            if (const auto* actor = engine.findActor(*target)) return describe() + "（至 " + std::to_string(clampAmount(static_cast<std::int64_t>(value_) * actor->statusStacks(StatusType::Poison))) + " 层）";
-        }
-        return describe();
+    explicit MultiplyPoisonEffect(PoisonFactor factor) : factor_(factor) {}
+    void enqueue(EffectContext& ctx) const override { Action::multiplyPoison(ctx, factor_); }
+    std::string describe() const override { return "使目标幻觉变为 " + std::to_string(static_cast<int>(factor_)) + " 倍"; }
+    std::string describeDynamic(const BattleEngine& engine, ActorId, std::optional<ActorId> target) const override {
+        if (!target) return describe();
+        const auto* actor = engine.findActor(*target);
+        if (!actor) return describe();
+        const int layers = clampAmount(static_cast<std::int64_t>(factor_) * actor->statusStacks(StatusType::Poison));
+        return describe() + "（至 " + std::to_string(layers) + " 层）";
     }
 private:
-    CardOperation op_;
-    int value_;
+    PoisonFactor factor_;
+};
+
+struct CopyCardEffect final : IEffect {
+    void enqueue(EffectContext& ctx) const override {
+        Action::enqueue(ctx, Action::CopyCard{ctx.sourceDef});
+    }
+    std::string describe() const override { return "将本牌的复制加入弃牌堆"; }
+};
+
+struct ExhaustHandEffect final : IEffect {
+    void enqueue(EffectContext& ctx) const override { Action::enqueue(ctx, Action::ExhaustHand{}); }
+    std::string describe() const override { return "选择一张手牌量化（消耗）；若为攻击牌或状态牌，抽一张牌"; }
+};
+
+class UpgradeHandEffect final : public IEffect {
+public:
+    explicit UpgradeHandEffect(UpgradeHand scope) : scope_(scope) {}
+    void enqueue(EffectContext& ctx) const override { Action::enqueue(ctx, scope_); }
+    std::string describe() const override {
+        return scope_ == UpgradeHand::All ? "全部可升级手牌升级至战斗结束" : "选择一张手牌升级至战斗结束";
+    }
+private:
+    UpgradeHand scope_;
+};
+
+struct RecoverDiscardEffect final : IEffect {
+    void enqueue(EffectContext& ctx) const override { Action::enqueue(ctx, Action::RecoverDiscard{}); }
+    std::string describe() const override { return "选择一张弃牌放到抽牌堆顶"; }
 };
 
 using Effects = std::vector<std::shared_ptr<const IEffect>>;
@@ -80,15 +136,18 @@ auto energy(int n) { return std::make_shared<GainEnergyEffect>(n); }
 auto status(StatusType type, int n, EffectTarget scope = EffectTarget::CardTarget) {
     return std::make_shared<ApplyStatusEffect>(type, n, scope);
 }
-auto operation(CardOperation op, int value = 0) { return std::make_shared<OperationEffect>(op, value); }
 
 } // namespace
+
+const CardRegistry& CardRegistry::official() {
+    static const auto registry = createOfficialRegistry();
+    return registry;
+}
 
 CardRegistry CardRegistry::createOfficialRegistry() {
     CardRegistry registry;
     using enum StatusType;
     using enum EffectTarget;
-    using enum CardOperation;
     for (bool up : {false, true}) {
         auto add = [&](std::string id, std::string name, CardType type, TargetType target, CardPool pool, CardRarity rarity,
                        int cost, std::string description, Effects effects, bool exhausts = false, bool x = false) {
@@ -105,9 +164,11 @@ CardRegistry CardRegistry::createOfficialRegistry() {
         add("moe_sparse_activation", "MoE 稀疏激活", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
             1, up ? "连续攻击 3 次，每次造成 4 点伤害。" : "连续攻击 2 次，每次造成 5 点伤害。",
             {hit(up ? 4 : 5, 1, up ? 3 : 2)});
+        const auto distillationHit = hit(up ? 6 : 4);
+        const auto copy = std::make_shared<CopyCardEffect>();
         add("zero_cost_distillation", "零元蒸馏", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
-            0, up ? "造成 6 点伤害，将本牌的复制加入弃牌堆。" : "造成 4 点伤害，将本牌的复制加入弃牌堆。",
-            {hit(up ? 6 : 4), operation(Copy)});
+            0, distillationHit->describe() + "，" + copy->describe() + "。",
+            {distillationHit, copy});
         add("compute_recoil", "算力反冲", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Common,
             up ? 0 : 1, "造成等同于当前护盾值的伤害。",
             {hit(0, 1, 1, DamagePattern::CurrentBlock)});
@@ -122,7 +183,7 @@ CardRegistry CardRegistry::createOfficialRegistry() {
             {block(up ? 15 : 12), status(ThornsThisTurn, up ? 5 : 3, Self)});
         add("machine_redundancy", "多机冗余", CardType::Skill, TargetType::Self, CardPool::BigFatFish, CardRarity::Uncommon,
             up ? 1 : 2, "使你当前的护盾值翻倍。",
-            {operation(DoubleBlock)});
+            {std::make_shared<DoubleBlockEffect>()});
         add("physical_disconnect", "物理拔线", CardType::Attack, TargetType::SingleEnemy, CardPool::BigFatFish, CardRarity::Rare,
             3, up ? "造成 39 点伤害，施加 2 层虚弱，量化（消耗）。" : "造成 30 点伤害，施加 1 层虚弱，量化（消耗）。",
             {hit(up ? 39 : 30), status(Weak, up ? 2 : 1)}, true);
@@ -132,9 +193,10 @@ CardRegistry CardRegistry::createOfficialRegistry() {
         add("attention_retrieval", "注意力检索", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
             1, up ? "造成 9 点伤害，抽 1 张牌。" : "造成 7 点伤害，抽 1 张牌。",
             {hit(up ? 9 : 7), draw(1)});
+        const auto rollbackHit = hit(up ? 10 : 7);
         add("context_rollback", "上下文回溯", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
-            1, up ? "造成 10 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。" : "造成 7 点伤害，从弃牌堆选 1 张牌放到抽牌堆顶。",
-            {hit(up ? 10 : 7), operation(RecoverDiscard)});
+            1, rollbackHit->describe() + "，从弃牌堆选 1 张牌放到抽牌堆顶。",
+            {rollbackHit, std::make_shared<RecoverDiscardEffect>()});
         add("data_poisoning", "数据投毒", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Common,
             1, up ? "造成 6 点伤害，施加 4 层【幻觉】。" : "造成 5 点伤害，施加 3 层【幻觉】。",
             {hit(up ? 6 : 5), status(Poison, up ? 4 : 3)});
@@ -146,7 +208,7 @@ CardRegistry CardRegistry::createOfficialRegistry() {
             {status(Poison, up ? 5 : 3, AllEnemies)});
         add("open_source_fission", "开源裂变", CardType::Skill, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Rare,
             1, up ? "使目标【幻觉】层数变为 3 倍，量化（消耗）。" : "使目标【幻觉】层数翻倍，量化（消耗）。",
-            {operation(MultiplyPoison, up ? 3 : 2)}, true);
+            {std::make_shared<MultiplyPoisonEffect>(up ? PoisonFactor::Triple : PoisonFactor::Double)}, true);
         add("continuous_finetuning", "持续微调", CardType::Power, TargetType::Self, CardPool::SmallFatFish, CardRarity::Uncommon,
             up ? 1 : 2, "每回合开始时，对所有敌人施加 2 层【幻觉】。",
             {status(PoisonAllEnemiesPerTurn, 2, Self)});
@@ -168,12 +230,13 @@ CardRegistry CardRegistry::createOfficialRegistry() {
         add("elastic_scaling", "弹性扩容", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
             1, up ? "获得 8 点护盾，抽 1 张牌。" : "获得 5 点护盾，抽 1 张牌。",
             {block(up ? 8 : 5), draw(1)});
+        const auto compressionBlock = block(up ? 7 : 5);
         add("quantized_compression", "量化压缩", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
-            1, up ? "获得 7 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。" : "获得 5 点护盾，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。",
-            {block(up ? 7 : 5), operation(ExhaustHand)});
+            1, compressionBlock->describe() + "，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。",
+            {compressionBlock, std::make_shared<ExhaustHandEffect>()});
         add("hot_patch", "热补丁", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
             1, up ? "获得 4 点护盾，使全部手牌升级（持续至本场战斗结束）。" : "获得 4 点护盾，选 1 张手牌升级（持续至本场战斗结束）。",
-            {block(4), operation(UpgradeHand, up)});
+            {block(4), std::make_shared<UpgradeHandEffect>(up ? UpgradeHand::All : UpgradeHand::One)});
         add("concurrency_flood", "并发洪流", CardType::Attack, TargetType::AllEnemies, CardPool::Shared, CardRarity::Uncommon,
             0, up ? "消耗全部能量，对所有敌人造成 7×X 点伤害。" : "消耗全部能量，对所有敌人造成 5×X 点伤害。",
             {hit(up ? 7 : 5, 1, 1, DamagePattern::EnergyRounds, AllEnemies)}, false, true);

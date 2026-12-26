@@ -60,10 +60,13 @@ struct PlayerSetupView {
     ActorId id = 0;
     std::string name;
     game::CharacterId character = game::CharacterId::BigFatFish;
-    int maxHp = 80;
-    int maxEnergy = 3;
-    int drawPerTurn = 5;
+    int maxHp = game::characterProfile(character).maxHp;
+    int maxEnergy = game::characterProfile(character).maxEnergy;
+    int drawPerTurn = game::characterProfile(character).drawPerTurn;
     std::vector<std::string> deckIds;
+
+    [[nodiscard]] static PlayerSetupView forSeat(ActorId seat, game::CharacterId character,
+                                                std::vector<std::string> deck = {});
 };
 struct StartAdventure {
     game::CharacterId character = game::CharacterId::BigFatFish;
@@ -109,6 +112,7 @@ struct CardView {
     ActorId ownerId = 0;
     std::string definitionId, name, description;
     game::CardType type = game::CardType::Attack;
+    game::CardDisposition disposition = game::CardDisposition::Discard;
     game::TargetType target = game::TargetType::None;
     int cost = 0;
     bool isXCost = false;
@@ -127,11 +131,9 @@ struct RelicView {
 struct EnemyIntentView {
     std::string label;
     int damage = 0;
-    bool isAttack = false;
+    int block = 0;
     ActorId targetId = 0;
-    int secondaryValue = 0;
     game::EnemyIntentKind kind = game::EnemyIntentKind::Attack;
-    std::string actionKey;
 };
 struct EnemyView {
     ActorId id = 0;
@@ -146,7 +148,6 @@ struct EnemyView {
 struct SelectionView {
     ActorId playerId = 0;
     game::SelectionKind kind = game::SelectionKind::ExhaustHand;
-    game::PileType sourcePile = game::PileType::Hand;
     std::vector<CardView> candidates;
 };
 struct MapNodeView {

@@ -1,6 +1,5 @@
 #include "spire/game/run/Adventure.hpp"
 
-#include "spire/game/battle/Action.hpp"
 #include "spire/game/run/Act1Enemies.hpp"
 
 #include <algorithm>
@@ -13,15 +12,6 @@
 
 namespace spire::game {
 namespace {
-
-ActorId firstLivingPlayerId(const BattleEngine& engine) {
-    for (const auto& player : engine.players()) {
-        if (player.isAlive()) {
-            return player.id;
-        }
-    }
-    return kInvalidActorId;
-}
 
 std::string merchantSummaryText(MerchantId merchant) {
     switch (merchant) {
@@ -152,43 +142,27 @@ ReactiveBruteAI::ReactiveBruteAI(int normalDamage,
       enragedLabel_(std::move(enragedLabel)) {}
 
 EnemyIntent ReactiveBruteAI::decideIntent(const BattleEngine& engine, const EnemyState& self) {
-    const ActorId targetId = firstLivingPlayerId(engine);
-    if (static_cast<std::int64_t>(self.hp) * 2 <= static_cast<std::int64_t>(self.maxHp)) {
-        return EnemyIntent{enragedLabel_, enragedDamage_, true, targetId, 0, EnemyIntentKind::Rage, "ban_enforcer_heavy"};
+    const ActorId targetId = resolveLivingPlayerTarget(engine);
+    if (self.hp <= self.maxHp / 2) {
+        return {enragedLabel_, AttackIntent{targetId, enragedDamage_, 1, AttackIntent::Style::Rage}, "ban_enforcer_heavy"};
     }
-    return EnemyIntent{normalLabel_, normalDamage_, true, targetId, 0, EnemyIntentKind::Attack, "ban_enforcer_normal"};
+    return {normalLabel_, AttackIntent{targetId, normalDamage_}, "ban_enforcer_normal"};
 }
 
-void ReactiveBruteAI::enqueueIntentActions(BattleEngine& engine,
-                                           EnemyState& self,
-                                           const EnemyIntent& intent) {
-    ActorId targetId = intent.preferredTargetId;
-    const auto* preferred = engine.findPlayer(targetId);
-    if (!preferred || !preferred->isAlive()) {
-        targetId = firstLivingPlayerId(engine);
+std::optional<EnemyIntent> ReactiveBruteAI::refreshIntentOnStateChange(const BattleEngine&,
+                                                                     const EnemyState& self) {
+    const auto* attack = std::get_if<AttackIntent>(&self.intent.payload);
+    if (self.hp > self.maxHp / 2 || !attack || attack->style == AttackIntent::Style::Rage) {
+        return std::nullopt;
     }
-    if (targetId != kInvalidActorId && intent.primaryValue > 0) {
-        engine.enqueueBottom(std::make_unique<DamageAction>(self.id, targetId, intent.primaryValue, false));
-    }
-}
-
-bool ReactiveBruteAI::refreshIntentOnStateChange(const BattleEngine&,
-                                                 const EnemyState& self,
-                                                 EnemyIntent& intent) {
-    if (static_cast<std::int64_t>(self.hp) * 2 <= static_cast<std::int64_t>(self.maxHp) && intent.label != enragedLabel_) {
-        intent.label = enragedLabel_;
-        intent.primaryValue = enragedDamage_;
-        intent.kind = EnemyIntentKind::Rage;
-        intent.actionKey = "ban_enforcer_heavy";
-        return true;
-    }
-    return false;
+    return EnemyIntent{enragedLabel_, AttackIntent{attack->targetId, enragedDamage_, 1, AttackIntent::Style::Rage},
+                       "ban_enforcer_heavy"};
 }
 
 std::vector<std::string> starterDeck(CharacterId id) {
     return {"token_strike", "token_strike", "token_strike", "token_strike",
             "firewall", "firewall", "firewall", "firewall", "shallow_thinking",
-            id == CharacterId::BigFatFish ? "prompt_jailbreak" : "data_poisoning"};
+            characterProfile(id).signatureCard};
 }
 
 const std::vector<std::string>& rewardPool(CharacterId id) {
@@ -283,7 +257,7 @@ AdventureRun::AdventureRun(AdventureConfig config)
       rng_(config_.seed),
       nodes_(buildAct1Map()),
       completed_(nodes_.size(), false),
-      maxHp_(characterMaxHp(config_.character)) {
+      maxHp_(characterProfile(config_.character).maxHp) {
     hp_ = config_.startingHp.has_value()
         ? std::clamp(*config_.startingHp, 1, maxHp_)
         : maxHp_;
@@ -292,7 +266,7 @@ AdventureRun::AdventureRun(AdventureConfig config)
     if (config_.customStarterRelicIds) {
         relicIds_ = relicRegistry_.filterRelicIds(*config_.customStarterRelicIds);
     } else {
-        relicIds_ = {starterRelic(config_.character)};
+        relicIds_.emplace_back(characterProfile(config_.character).starterRelic);
     }
     assignMerchants();
 }
@@ -411,11 +385,12 @@ BattleEngine* AdventureRun::enterNode(int nodeId) {
             equippedRelics.push_back(std::move(relic));
         }
     }
+    const auto profile = characterProfile(config_.character);
     engine->addPlayer(PlayerSetup{
         .name = heroName(),
         .maxHp = maxHp_,
-        .maxEnergy = 3,
-        .drawPerTurn = 5,
+        .maxEnergy = profile.maxEnergy,
+        .drawPerTurn = profile.drawPerTurn,
         .starterDeckIds = masterDeck_,
         .passive = nullptr,
         .relics = std::move(equippedRelics),

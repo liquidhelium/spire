@@ -194,8 +194,8 @@ void setupLobbyAndReady(LanRoomController& host,
     }, {&host, &guest});
 }
 
-// 1. Protocol v4 round-trip, version peeking, old version rejection, and invalid enum/payload rejection.
-void lanProtocolV4RoomMessagesAndOldVersionRejection() {
+// 1. Protocol round-trip, version peeking, old version rejection, and invalid enum/payload rejection.
+void lanProtocolRoomMessagesAndOldVersionRejection() {
     // Round-trip RoomCommand
     {
         const LanRoomCommand msg{
@@ -204,8 +204,7 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
             .ready = true,
         };
         const auto encoded = MessageCodec::encode(msg);
-        checkStage(MessageCodec::peekVersion(encoded) == std::optional<std::uint32_t>{4},
-                   "v4 peekVersion RoomCommand");
+        checkStage(MessageCodec::peekVersion(encoded) == protocolVersion, "peekVersion RoomCommand");
         const auto decoded = MessageCodec::decode(encoded);
         checkStage(decoded && std::holds_alternative<LanRoomCommand>(*decoded), "decode RoomCommand");
         const auto& cmd = std::get<LanRoomCommand>(*decoded);
@@ -228,8 +227,7 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
         state.statusNotice = "准备中";
 
         const auto encoded = MessageCodec::encode(state);
-        checkStage(MessageCodec::peekVersion(encoded) == std::optional<std::uint32_t>{4},
-                   "v4 peekVersion RoomState");
+        checkStage(MessageCodec::peekVersion(encoded) == protocolVersion, "peekVersion RoomState");
         const auto decoded = MessageCodec::decode(encoded);
         checkStage(decoded && std::holds_alternative<LanRoomState>(*decoded), "decode RoomState");
         const auto& rs = std::get<LanRoomState>(*decoded);
@@ -307,26 +305,20 @@ void lanProtocolV4RoomMessagesAndOldVersionRejection() {
                    "drawPile round-trip");
     }
 
-    // Reject v2 and v3 packets while peekVersion extracts 2 and 3
     {
-        auto bytesV4 = MessageCodec::encode(Hello{"tester"});
-        checkStage(MessageCodec::peekVersion(bytesV4) == std::optional<std::uint32_t>{4}, "peek v4");
-
-        auto bytesV2 = bytesV4;
-        overwriteVersionU32(bytesV2, 0, 2);
-        checkStage(MessageCodec::peekVersion(bytesV2) == std::optional<std::uint32_t>{2}, "peek v2");
-        checkStage(!MessageCodec::decode(bytesV2).has_value(), "reject v2");
-
-        auto bytesV3 = bytesV4;
-        overwriteVersionU32(bytesV3, 0, 3);
-        checkStage(MessageCodec::peekVersion(bytesV3) == std::optional<std::uint32_t>{3}, "peek v3");
-        checkStage(!MessageCodec::decode(bytesV3).has_value(), "reject v3");
+        auto bytes = MessageCodec::encode(Hello{"tester"});
+        checkStage(MessageCodec::peekVersion(bytes) == protocolVersion, "peek current version");
+        for (std::uint32_t version = 2; version < protocolVersion; ++version) {
+            overwriteVersionU32(bytes, 0, version);
+            checkStage(MessageCodec::peekVersion(bytes) == version, "peek old version");
+            checkStage(!MessageCodec::decode(bytes), "accepted incompatible peer");
+        }
     }
 
     // Reject missing payloads and invalid enums for RoomCommand / RoomState / RoomError
     {
         const auto pingBytes = MessageCodec::encode(Ping{});
-        // v4 wire tags: RoomCommand, RoomState, RoomError.
+        // Wire tags: RoomCommand, RoomState, RoomError.
         for (const auto targetKind : {4, 5, 6}) {
             // Missing has_value / payload
             auto missing = pingBytes;
@@ -482,7 +474,7 @@ void lanRoomHandshakeCharacterReadyAndAuthority() {
 
 // 3. Version mismatch visible without hang (both Host vs v3 Guest and Guest vs v3 Server).
 void lanVersionMismatchVisibleWithoutHang() {
-    // Part A: Host vs raw v3 client, then Host recovers for valid v4 Guest
+    // Part A: Host vs raw v3 client, then Host recovers for a compatible guest
     {
         LanRoomController host;
         LanRoomController validGuest;
@@ -522,9 +514,9 @@ void lanVersionMismatchVisibleWithoutHang() {
         checkStage(receivedErrCode == std::optional<LanRoomErrorCode>{LanRoomErrorCode::VersionMismatch},
                    "badClient received VersionMismatch");
 
-        // Valid v4 Guest can subsequently join
+        // A compatible guest can subsequently join
         checkStage(validGuest.joinRoom("127.0.0.1", port, "新版访客"), "validGuest joinRoom");
-        pollUntil(5000ms, "valid v4 guest joins after mismatch recovery", [&] {
+        pollUntil(5000ms, "compatible guest joins after mismatch recovery", [&] {
             return host.phase() == LanRoomPhase::Lobby && validGuest.phase() == LanRoomPhase::Lobby;
         }, {&host, &validGuest});
     }
@@ -592,6 +584,7 @@ void lanFullBattlePrivacySimultaneousPlayAndSelection() {
                "identical enemies");
     checkStage(hSnap0.controlledPlayers == std::vector<ActorId>{1}, "P1 only controls {1}");
     checkStage(gSnap0.controlledPlayers == std::vector<ActorId>{2}, "P2 only controls {2}");
+    checkStage(hSnap0.hand.size() == 7 && gSnap0.hand.size() == 5, "character-specific opening draw over TCP");
 
     auto checkSeatPrivacy = [](const GameSnapshot& snap, ActorId seatId, std::string_view stage) {
         for (const auto& c : snap.hand) checkStage(c.ownerId == seatId, stage, "hand owner mismatch");
@@ -1497,7 +1490,7 @@ int runLanCoopTests(int& registered) {
         void (*run)();
     };
     const Test tests[]{
-        {"lanProtocolV4RoomMessagesAndOldVersionRejection", lanProtocolV4RoomMessagesAndOldVersionRejection},
+        {"lanProtocolRoomMessagesAndOldVersionRejection", lanProtocolRoomMessagesAndOldVersionRejection},
         {"lanRoomHandshakeCharacterReadyAndAuthority", lanRoomHandshakeCharacterReadyAndAuthority},
         {"lanVersionMismatchVisibleWithoutHang", lanVersionMismatchVisibleWithoutHang},
         {"lanFullBattlePrivacySimultaneousPlayAndSelection", lanFullBattlePrivacySimultaneousPlayAndSelection},

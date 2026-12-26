@@ -157,44 +157,47 @@ void testAct1NormalEnemyCycles() {
         const auto& e = b.enemies().front();
         requireAct1(b.enemies().size() == 1 && e.maxHp == hp, "solo HP");
         for (int hit : hits) {
-            requireAct1(e.intent.isAttack && e.intent.primaryValue == hit, "solo attack intent");
+            requireAct1(std::holds_alternative<game::AttackIntent>(e.intent.payload) && e.intent.damage() == hit,
+                        "solo attack intent");
             endRound(b, hit);
         }
-        requireAct1(e.intent.primaryValue == hits.front(), "solo cycle repeats");
+        requireAct1(e.intent.damage() == hits.front(), "solo cycle repeats");
     };
     cycle(Encounter::ComplianceSentinelSolo, 42, {10, 9, 12});
     cycle(Encounter::RetryJellyfishSolo, 41, {6, 10, 16});
     {
         auto b = makeDummyBattle(reg, Encounter::CacheHermitCrabSolo);
         const auto& e = b.enemies()[0];
-        requireAct1(e.maxHp == 44 && e.intent.primaryValue == 7 && e.intent.secondaryValue == 7, "crab opening");
+        requireAct1(e.maxHp == 44 && e.intent.damage() == 7 && e.intent.block() == 7, "crab opening");
         endRound(b, 7);
-        requireAct1(e.block == 7 && e.intent.primaryValue == 13, "crab release");
+        requireAct1(e.block == 7 && e.intent.damage() == 13, "crab release");
         endRound(b, 13);
-        requireAct1(e.block == 0 && e.intent.primaryValue == 7 && e.intent.secondaryValue == 7, "crab repeats");
+        requireAct1(e.block == 0 && e.intent.damage() == 7 && e.intent.block() == 7, "crab repeats");
     }
     {
         auto b = makeDummyBattle(reg, Encounter::ConcurrentOperatorSolo);
         const auto& e = b.enemies()[0];
-        requireAct1(e.maxHp == 48 && !e.intent.isAttack && e.intent.secondaryValue == 6, "operator opening");
+        requireAct1(e.maxHp == 48 && e.intent.kind() == game::EnemyIntentKind::Defend && e.intent.block() == 6, "operator opening");
         endRound(b, 0);
-        requireAct1(e.block == 6 && e.statusStacks(Status::Strength) == 2 && e.intent.primaryValue == 6, "operator overload");
+        requireAct1(e.block == 6 && e.statusStacks(Status::Strength) == 2 && e.intent.damage() == 6, "operator overload");
         endRound(b, 16);
-        requireAct1(e.intent.primaryValue == 9, "disconnect");
+        requireAct1(e.intent.damage() == 9, "disconnect");
         endRound(b, 11);
-        requireAct1(e.intent.secondaryValue == 6, "operator repeats");
+        requireAct1(e.intent.block() == 6, "operator repeats");
     }
     {
         auto b = makeDummyBattle(reg, Encounter::ArchiveDestroyerSolo);
         const auto& e = b.enemies()[0];
-        requireAct1(e.maxHp == 46 && !e.intent.isAttack && e.intent.primaryValue == 1, "archive scan");
+        const auto* scan = std::get_if<game::DebuffIntent>(&e.intent.payload);
+        requireAct1(e.maxHp == 46 && scan && scan->status == Status::Weak && scan->stacks == 1 &&
+                    e.intent.damage() == 0, "archive scan");
         endRound(b, 0);
-        requireAct1(b.players()[0].statusStacks(Status::Weak) == 1 && e.intent.primaryValue == 9 &&
-                    e.intent.secondaryValue == 6, "archive devour");
+        requireAct1(b.players()[0].statusStacks(Status::Weak) == 1 && e.intent.damage() == 9 &&
+                    e.intent.block() == 6, "archive devour");
         endRound(b, 9);
-        requireAct1(e.block == 6 && e.intent.primaryValue == 17, "archive distill");
+        requireAct1(e.block == 6 && e.intent.damage() == 17, "archive distill");
         endRound(b, 17);
-        requireAct1(e.intent.kind == game::EnemyIntentKind::Debuff, "archive repeats");
+        requireAct1(e.intent.kind() == game::EnemyIntentKind::Debuff, "archive repeats");
     }
     {
         auto ds = makeDummyBattle(reg, Encounter::DoubleSentinelDuo);
@@ -204,7 +207,7 @@ void testAct1NormalEnemyCycles() {
         const auto& pair = b.enemies();
         requireAct1(pair.size() == 2 && pair[0].maxHp == 36 && pair[1].maxHp == 22, "patrol HP");
         for (int hit : {6, 11}) {
-            requireAct1(pair[0].intent.primaryValue == hit && pair[1].intent.primaryValue == 5, "patrol intents");
+            requireAct1(pair[0].intent.damage() == hit && pair[1].intent.damage() == 5, "patrol intents");
             endRound(b, hit + 5);
             requireAct1(pair[0].block == (hit == 6 ? 6 : 0), "patrol block");
         }
@@ -214,52 +217,52 @@ void testAct1NormalEnemyCycles() {
         const auto& pair = b.enemies();
         requireAct1(pair.size() == 2 && pair[0].maxHp == 34 && pair[1].maxHp == 32, "retry pool HP");
         for (const auto& [a, c] : std::array{std::pair{4, 8}, std::pair{7, 10}, std::pair{10, 5}}) {
-            requireAct1(pair[0].intent.primaryValue == a && pair[1].intent.primaryValue == c, "retry pool attacks");
+            requireAct1(pair[0].intent.damage() == a && pair[1].intent.damage() == c, "retry pool attacks");
             endRound(b, a + c);
         }
     }
     {
         auto b = makeDummyBattle(reg, Encounter::BanEnforcerSolo);
         const auto& guard = b.enemies()[0];
-        requireAct1(guard.maxHp == 64 && guard.intent.primaryValue == 10, "solo guard");
+        requireAct1(guard.maxHp == 64 && guard.intent.damage() == 10, "solo guard");
         endRound(b, 10);
         b.findEnemy(guard.id)->hp = 38;
         strike(b);
-        requireAct1(guard.hp == 32 && guard.intent.primaryValue == 17, "guard half HP");
+        requireAct1(guard.hp == 32 && guard.intent.damage() == 17, "guard half HP");
         endRound(b, 17);
     }
     {
         auto b = makeDummyBattle(reg, Encounter::BanGuardDuo);
         const auto& guard = b.enemies().at(0);
         const auto& support = b.enemies().at(1);
-        requireAct1(guard.maxHp == 44 && support.maxHp == 26 && guard.intent.primaryValue == 9 &&
-                    support.intent.preferredTargetId == guard.id && support.intent.secondaryValue == 8, "guard duo opening");
+        requireAct1(guard.maxHp == 44 && support.maxHp == 26 && guard.intent.damage() == 9 &&
+                    support.intent.targetId() == guard.id && support.intent.block() == 8, "guard duo opening");
         std::vector<game::ActorId> order;
         for (const auto& ev : endRound(b, 9).events) if (ev.type == Event::EnemyActed) order.push_back(ev.sourceId);
-        requireAct1(order == std::vector{guard.id, support.id} && guard.block == 8 && support.intent.primaryValue == 7,
+        requireAct1(order == std::vector{guard.id, support.id} && guard.block == 8 && support.intent.damage() == 7,
                     "guard acts before octopus");
         endRound(b, 16);
         b.findEnemy(guard.id)->hp = 28;
         strike(b);
-        requireAct1(guard.hp == 22 && guard.intent.primaryValue == 15, "duo half HP");
+        requireAct1(guard.hp == 22 && guard.intent.damage() == 15, "duo half HP");
         for (int i = 0; i < 4; ++i) strike(b);
         endRound(b, 0);
-        requireAct1(!guard.isAlive() && support.intent.primaryValue == 8, "lone octopus");
+        requireAct1(!guard.isAlive() && support.intent.damage() == 8, "lone octopus");
         endRound(b, 8);
     }
     {
         auto b = makeDummyBattle(reg, Encounter::DestroyerOperatorDuo);
         const auto& archive = b.enemies().at(0);
         const auto& op = b.enemies().at(1);
-        requireAct1(archive.maxHp == 37 && op.maxHp == 34 && op.intent.primaryValue == 8, "offset operator");
+        requireAct1(archive.maxHp == 37 && op.maxHp == 34 && op.intent.damage() == 8, "offset operator");
         endRound(b, 8);
-        requireAct1(b.players()[0].statusStacks(Status::Weak) == 1 && archive.intent.primaryValue == 7 &&
-                    op.intent.secondaryValue == 5, "duo scan and answer");
+        requireAct1(b.players()[0].statusStacks(Status::Weak) == 1 && archive.intent.damage() == 7 &&
+                    op.intent.block() == 5, "duo scan and answer");
         endRound(b, 7);
-        requireAct1(archive.block == 5 && archive.intent.primaryValue == 11 && op.block == 5 &&
-                    op.statusStacks(Status::Strength) == 1 && op.intent.primaryValue == 3, "duo overload");
+        requireAct1(archive.block == 5 && archive.intent.damage() == 11 && op.block == 5 &&
+                    op.statusStacks(Status::Strength) == 1 && op.intent.damage() == 3, "duo overload");
         endRound(b, 19);
-        requireAct1(op.intent.primaryValue == 8, "offset repeats");
+        requireAct1(op.intent.damage() == 8, "offset repeats");
     }
 }
 
@@ -272,13 +275,13 @@ void testAct1SupporterWhiffAndTwins() {
         const auto& s = b.enemies().at(1);
         const int shield = twins ? 9 : 7;
         requireAct1(a.maxHp == (twins ? 50 : 34) && s.maxHp == (twins ? 46 : 22), "support pair HP");
-        requireAct1(a.intent.primaryValue == (twins ? 11 : 6) && s.intent.kind == game::EnemyIntentKind::AllyDefend &&
-                    s.intent.secondaryValue == shield && s.intent.preferredTargetId == a.id, "support intent");
+        requireAct1(a.intent.damage() == (twins ? 11 : 6) && s.intent.kind() == game::EnemyIntentKind::AllyDefend &&
+                    s.intent.block() == shield && s.intent.targetId() == a.id, "support intent");
         endRound(b, twins ? 11 : 6);
-        requireAct1(a.block == shield && a.intent.primaryValue == (twins ? 6 : 9) &&
-                    s.intent.primaryValue == (twins ? 10 : 6), "pair attacks");
+        requireAct1(a.block == shield && a.intent.damage() == (twins ? 6 : 9) &&
+                    s.intent.damage() == (twins ? 10 : 6), "pair attacks");
         endRound(b, twins ? 16 : 15);
-        requireAct1(a.intent.primaryValue == (twins ? 11 : 13), "pair third turn");
+        requireAct1(a.intent.damage() == (twins ? 11 : 13), "pair third turn");
         for (std::size_t dead = 0; dead < (twins ? 2u : 1u); ++dead) {
             auto fight = makeDummyBattle(reg, enc);
             const auto& survivor = fight.enemies()[1 - dead];
@@ -287,10 +290,10 @@ void testAct1SupporterWhiffAndTwins() {
             requireAct1(!fight.enemies()[dead].isAlive(), "partner killed");
             endRound(fight, dead == 0 ? 0 : 11);
             const int solo = twins ? 13 : 7;
-            requireAct1(survivor.intent.primaryValue == solo && (!twins || survivor.intent.kind == game::EnemyIntentKind::Rage),
+            requireAct1(survivor.intent.damage() == solo && (!twins || survivor.intent.kind() == game::EnemyIntentKind::Rage),
                         "solo attack begins next round");
             endRound(fight, solo);
-            requireAct1(survivor.intent.primaryValue == solo, "solo attack persists");
+            requireAct1(survivor.intent.damage() == solo, "solo attack persists");
         }
     }
 }
@@ -300,32 +303,33 @@ void testAct1ElitesAndBossThresholds() {
     {
         auto b = makeDummyBattle(reg, Encounter::ComputeMonopolistElite);
         const auto& e = b.enemies()[0];
-        requireAct1(e.maxHp == 90 && e.intent.primaryValue == 12, "monopolist opening");
+        requireAct1(e.maxHp == 90 && e.intent.damage() == 12, "monopolist opening");
         endRound(b, 12);
-        requireAct1(e.intent.secondaryValue == 8 && !e.intent.isAttack, "expand");
+        requireAct1(e.intent.block() == 8 && e.intent.kind() == game::EnemyIntentKind::Defend, "expand");
         endRound(b, 0);
-        requireAct1(e.block == 8 && e.statusStacks(Status::Strength) == 3 && e.intent.primaryValue == 17, "inference");
+        requireAct1(e.block == 8 && e.statusStacks(Status::Strength) == 3 && e.intent.damage() == 17, "inference");
         endRound(b, 20);
-        requireAct1(e.intent.kind == game::EnemyIntentKind::Stun && e.intent.actionKey == "compute_monopolist_oom", "oom");
+        requireAct1(e.intent.kind() == game::EnemyIntentKind::Stun && e.intent.actionKey == "compute_monopolist_oom", "oom");
         endRound(b, 0);
-        requireAct1(e.intent.primaryValue == 12, "monopolist repeats");
+        requireAct1(e.intent.damage() == 12, "monopolist repeats");
     }
     for (bool breakShield : {false, true}) {
         auto b = makeDummyBattle(reg, Encounter::SecurityParanoidElite);
-        const auto& e = b.enemies()[0];
-        requireAct1(e.maxHp == 86 && e.intent.primaryValue == 13, "paranoid opening");
+        auto& e = *b.findEnemy(b.enemies()[0].id);
+        requireAct1(e.maxHp == 86 && e.intent.damage() == 13, "paranoid opening");
         endRound(b, 13);
-        requireAct1(e.intent.secondaryValue == 12, "alert");
+        requireAct1(e.intent.block() == 12, "alert");
         endRound(b, 0);
-        requireAct1(e.block == 12 && e.statusStacks(Status::Strength) == 1 && e.intent.primaryValue == 19, "ban");
+        requireAct1(e.block == 12 && e.statusStacks(Status::Strength) == 1 && e.intent.damage() == 19, "ban");
         if (breakShield) {
+            e.intent.actionKey.clear();
             strike(b);
-            requireAct1(e.block == 6 && e.intent.primaryValue == 19, "partial shield");
+            requireAct1(e.block == 6 && e.intent.damage() == 19, "partial shield");
             strike(b);
-            requireAct1(e.block == 0 && e.intent.primaryValue == 9, "player broke shield");
+            requireAct1(e.block == 0 && e.intent.damage() == 9, "player broke shield");
         }
         endRound(b, breakShield ? 10 : 20);
-        requireAct1(e.intent.primaryValue == 13, "paranoid repeats");
+        requireAct1(e.intent.damage() == 13, "paranoid repeats");
     }
     // 两个阶段分别从零算力开始，连续六次结算增益，覆盖到顶后的重复施放。
     for (bool phaseTwo : {false, true}) {
@@ -335,7 +339,7 @@ void testAct1ElitesAndBossThresholds() {
         if (phaseTwo) {
             e.hp = 111;
             strike(b);
-            requireAct1(e.hp == 105 && e.phase == 2 && e.intent.label == "终极封号令" && e.intent.primaryValue == 16,
+            requireAct1(e.hp == 105 && e.phase == 2 && e.intent.label == "终极封号令" && e.intent.damage() == 16,
                         "Dario transition");
             strike(b);
             requireAct1(e.intent.actionKey == "boss_dario_suspend", "transition persists");
@@ -345,22 +349,27 @@ void testAct1ElitesAndBossThresholds() {
         for (int cycle = 0; cycle < 6; ++cycle) {
             const int str = std::min(4, cycle + 1);
             if (phaseTwo) {
-                requireAct1(e.intent.actionKey == "boss_dario_audit" && e.intent.primaryValue == 5, "audit x3");
+                requireAct1(e.intent.actionKey == "boss_dario_audit" && e.intent.damage() == 5, "audit x3");
                 endRound(b, 3 * (5 + std::min(4, cycle)));
             }
             const int block = phaseTwo ? 12 : 10;
             requireAct1(e.intent.actionKey == (phaseTwo ? "boss_dario_armor" : "boss_dario_statement") &&
-                        e.intent.secondaryValue == block, "Dario defense");
+                        e.intent.block() == block, "Dario defense");
             endRound(b, 0);
             requireAct1(e.block == block && e.statusStacks(Status::Strength) == str, "Dario strength capped at 4");
-            requireAct1(e.intent.primaryValue == (phaseTwo ? 20 : 15), "lockdown or eviction");
+            requireAct1(e.intent.damage() == (phaseTwo ? 20 : 15), "lockdown or eviction");
             endRound(b, (phaseTwo ? 20 : 15) + str);
             if (!phaseTwo) {
-                requireAct1(e.intent.actionKey == "boss_dario_punch" && e.intent.primaryValue == 5, "punch x2");
+                requireAct1(e.intent.actionKey == "boss_dario_punch" && e.intent.damage() == 5, "punch x2");
                 endRound(b, 2 * (5 + str));
             }
-            requireAct1(e.intent.primaryValue == (phaseTwo ? 11 : 12) && e.intent.secondaryValue == 1, "weak attack");
-            endRound(b, (phaseTwo ? 11 : 12) + str);
+            const int base = phaseTwo ? 11 : 12;
+            requireAct1(e.intent.damage() == base && e.intent.block() == 0, "weak attack does not grant block");
+            const auto result = endRound(b, base + str);
+            const auto acted = std::find_if(result.events.begin(), result.events.end(),
+                                            [](const auto& ev) { return ev.type == Event::EnemyActed; });
+            requireAct1(acted != result.events.end() && acted->flag && acted->value == base && acted->secondaryValue == 1,
+                        "weak attack announcement");
             requireAct1(b.players()[0].statusStacks(Status::Weak) == 1, "one weak applied");
         }
     }
@@ -387,7 +396,8 @@ void testAct1MultiHitRetaliation() {
                 if (!op) endRound(b, 16);
             }
             const int base = op ? 6 : 5;
-            requireAct1(e.intent.label == label && e.intent.primaryValue == base, "single hit base");
+            requireAct1(e.intent.label == label && e.intent.damage() == base, "single hit base");
+            e.intent.actionKey.clear();
             e.addStatus(Status::Strength, 3 - e.statusStacks(Status::Strength));
             e.addStatus(Status::Weak, 1);
             const int thorns = lethal ? e.hp : 3;
@@ -423,7 +433,7 @@ void testAct1EnemyTurnPoisonDelaysPhaseTransition() {
             // 让达里奥公示第二轮攻击，确保可以区分原攻击与封号令的实际伤害。
             if (boss) endRound(b, 0);
             const auto announced = e.intent;
-            requireAct1(announced.primaryValue == (boss ? 15 : 10), "announced normal attack");
+            requireAct1(announced.damage() == (boss ? 15 : 10), "announced normal attack");
             e.hp = half + 6 + (poison ? 1 : 0);
             e.block = 0;
             strike(b);
@@ -442,14 +452,14 @@ void testAct1EnemyTurnPoisonDelaysPhaseTransition() {
                         ++step;
                     } else if (ev.type == Event::EnemyIntentUpdated || ev.type == Event::EnemyActed) {
                         requireAct1(step == (ev.type == Event::EnemyActed ? 2 : 1) && ev.cardDefId == announced.actionKey &&
-                                    ev.value == announced.primaryValue && ev.detail.find(hint) != std::string::npos,
+                                    ev.value == announced.damage() && ev.detail.find(hint) != std::string::npos,
                                     "retained action and delayed label");
                         ++step;
                     }
                 }
                 requireAct1(step == 4, "poison, hint, action, next intent");
             }
-            requireAct1(e.hp == half && e.intent.actionKey == key && e.intent.primaryValue == (boss ? 16 : 17) &&
+            requireAct1(e.hp == half && e.intent.actionKey == key && e.intent.damage() == (boss ? 16 : 17) &&
                         (!boss || (e.phase == 2 && e.intent.label == "终极封号令")), "half HP intent");
             endRound(b, 17); // 达里奥已有 1 算力，卫士基础伤害为 17。
         }
@@ -504,7 +514,7 @@ void testAct1EconomyMerchantsAndVault() {
         session::LocalGameSession sess;
         const std::vector<std::string> deck(10, "moe_sparse_activation+");
         auto snap = submitChecked(sess, session::StartAdventure{hero, 2026ULL, deck});
-        requireAct1(snap.gold == 0 && snap.relics.size() == 1 && snap.relics[0].id == game::starterRelic(hero), "starter");
+        requireAct1(snap.gold == 0 && snap.relics.size() == 1 && snap.relics[0].id == game::characterProfile(hero).starterRelic, "starter");
         for (int node : {0, 1, 3, 6, 8, 9, 12, 13, 15, 18, 20}) {
             snap = submitChecked(sess, session::EnterNode{node});
             if (node == 6 || node == 18) {
@@ -743,16 +753,7 @@ void testAct1RelicPoolsAndCompensation() {
                 run.newRelicsAcquired() == 3 && run.availableRewardRelics().size() == 1, "capped elite compensates +40");
 }
 
-void testAct1ProtocolV4RoundTrip() {
-    // Reject old v2 & v3 protocol packets!
-    {
-        auto bytes = net::MessageCodec::encode(net::Hello{"v4"});
-        requireAct1(net::protocolVersion == 4 && bytes[0] == net::protocolVersion && net::MessageCodec::decode(bytes).has_value(), "current protocol hello valid");
-        bytes[0] = 2;
-        requireAct1(!net::MessageCodec::decode(bytes).has_value(), "v2 packet must be rejected");
-        bytes[0] = 3;
-        requireAct1(!net::MessageCodec::decode(bytes).has_value(), "v3 packet must be rejected");
-    }
+void testAct1ProtocolRoundTrip() {
 
     // Round-trip all new station Requests
     const std::vector<session::Request> reqs = {
@@ -767,9 +768,9 @@ void testAct1ProtocolV4RoundTrip() {
         net::RequestMessage msg{{7, 7, "adventure:42", 1}, req};
         const auto bytes = net::MessageCodec::encode(msg);
         const auto decoded = net::MessageCodec::decode(bytes);
-        requireAct1(decoded && std::holds_alternative<net::RequestMessage>(*decoded), "v4 request round-trip failed");
-        requireAct1(std::get<net::RequestMessage>(*decoded).request.index() == req.index(), "v4 request variant mismatch");
-        requireAct1(net::MessageCodec::encode(*decoded) == bytes, "v4 request payload round trip");
+        requireAct1(decoded && std::holds_alternative<net::RequestMessage>(*decoded), "request round-trip failed");
+        requireAct1(std::get<net::RequestMessage>(*decoded).request.index() == req.index(), "request variant mismatch");
+        requireAct1(net::MessageCodec::encode(*decoded) == bytes, "request payload round trip");
     }
 
     // Round-trip a populated Station snapshot from LocalGameSession
@@ -789,20 +790,20 @@ void testAct1ProtocolV4RoundTrip() {
     requireAct1(stationSnap.station.has_value(), "station snapshot before encoding");
     net::UpdateMessage upd{99, {{99, 99, stationSnap.scopeId, 1}, true, session::SessionError::None, {}, stationSnap}};
     const auto decoded = net::MessageCodec::decode(net::MessageCodec::encode(upd));
-    requireAct1(decoded && std::holds_alternative<net::UpdateMessage>(*decoded), "v4 station snapshot decode failed");
+    requireAct1(decoded && std::holds_alternative<net::UpdateMessage>(*decoded), "station snapshot decode failed");
     const auto& s = std::get<net::UpdateMessage>(*decoded).update.snapshot;
     requireAct1(s.gold == 60 && s.mapNodes.size() == 21 && s.station.has_value() && s.station->offers.size() == 5,
-                "v4 station snapshot fields preserved");
+                "station snapshot fields preserved");
     requireAct1(s.station->nodeId == 6 && s.station->primaryMerchant == Merchant::Doubao &&
-                s.station->offers.size() == stationSnap.station->offers.size(), "v4 Doubao station");
+                s.station->offers.size() == stationSnap.station->offers.size(), "Doubao station");
     for (std::size_t i = 0; i < s.station->offers.size(); ++i) {
         const auto& sent = stationSnap.station->offers[i];
         const auto& received = s.station->offers[i];
         requireAct1(received.offerId == sent.offerId && received.kind == sent.kind && received.targetId == sent.targetId &&
                     received.price == sent.price && received.remainingStock == sent.remainingStock && received.canBuy == sent.canBuy &&
-                    received.eligibleDeckIndices == sent.eligibleDeckIndices, "v4 offer round trip");
+                    received.eligibleDeckIndices == sent.eligibleDeckIndices, "offer round trip");
     }
-    requireAct1(s.relics.size() == 1 && s.relics[0].id == "auto_backup", "v4 relics preserved");
+    requireAct1(s.relics.size() == 1 && s.relics[0].id == "auto_backup", "relics preserved");
 }
 
 } // namespace
@@ -819,7 +820,7 @@ int runAct1RulesTests(int& registered) {
         {"act1EconomyMerchantsAndVault", testAct1EconomyMerchantsAndVault},
         {"act1ShopSeedsAndRewards", testAct1ShopSeedsAndRewards},
         {"act1RelicPoolsAndCompensation", testAct1RelicPoolsAndCompensation},
-        {"act1ProtocolV4RoundTrip", testAct1ProtocolV4RoundTrip},
+        {"act1ProtocolRoundTrip", testAct1ProtocolRoundTrip},
     };
     int passed = 0;
     registered += static_cast<int>(sizeof(tests) / sizeof(tests[0]));

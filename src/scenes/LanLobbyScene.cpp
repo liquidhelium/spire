@@ -934,7 +934,8 @@ void LanLobbyScene::refresh() {
                           {colX, card.getMaxY() - 114.0f}, isHostView ? 32.0f : 38.0f,
                           rightW, skin::white)
                 ->setAnchorPoint({0.0f, 0.5f});
-            skin::code(*content_, "HP " + std::to_string(game::characterMaxHp(*seat.character)) + "   EN 3",
+            const auto profile = game::characterProfile(*seat.character);
+            skin::code(*content_, "HP " + std::to_string(profile.maxHp) + "   EN " + std::to_string(profile.maxEnergy),
                        {colX, card.getMaxY() - 152.0f}, 17.0f, skin::cyan);
             skin::body(*content_, big ? "叠加算力，护盾反击" : "施加幻觉，引爆敌群",
                        {colX, card.getMaxY() - 186.0f}, 16.5f, {rightW, 34.0f}, skin::muted);

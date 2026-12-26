@@ -13,7 +13,7 @@
 
 namespace spire::net {
 
-inline constexpr std::uint32_t protocolVersion = 4;
+inline constexpr std::uint32_t protocolVersion = 5;
 inline constexpr std::uint32_t maxMessageBytes = 1u << 20;
 
 enum class LanRoomPhase : std::uint8_t {

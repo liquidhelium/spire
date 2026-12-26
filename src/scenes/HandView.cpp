@@ -2,7 +2,6 @@
 
 #include "scenes/BattleSkin.hpp"
 #include "scenes/BattleStage.hpp"
-#include "spire/game/battle/Card.hpp"
 
 #include "2d/CCAction.h"
 #include "2d/CCActionInstant.h"
@@ -397,7 +396,7 @@ void HandView::exhaustSelected(game::CardInstanceId uid, Vec2 center) {
         node.setScale(1.f);
         node.setRotation(0.f);
         node.setOpacity(255);
-        stage_.animateCard(node, BattleStage::Motion::Exhaust, center);
+        stage_.animateCard(node, game::CardDisposition::Exhaust, center);
     }
 }
 
@@ -406,15 +405,9 @@ void HandView::beginPlay(CardSlot& card, std::optional<game::ActorId> target) {
     auto* node = card.node;
     card.glow->setVisible(false);
     if (!battleui::reducedMotion()) {
-        // The animation starts before submission, including when the play opens a selection.
-        static const auto registry = game::CardRegistry::createOfficialRegistry();
-        const auto* def = registry.find(card.card.definitionId);
-        using Motion = BattleStage::Motion;
-        const auto motion = card.card.type == game::CardType::Power ? Motion::Power
-                          : def && def->exhausts ? Motion::Exhaust : Motion::Discard;
-        const Vec2 destination = motion == Motion::Discard ? battleui::discardPileCenter
+        const Vec2 destination = card.card.disposition == game::CardDisposition::Discard ? battleui::discardPileCenter
                                : targetPosition_ ? targetPosition_(target) : card.restPosition + Vec2{0, 110};
-        stage_.animateCard(*node, motion, destination);
+        stage_.animateCard(*node, card.card.disposition, destination);
     }
     // A synchronous LAN reply can replace the hand before the effect finishes.
     auto view = std::move(card.card);

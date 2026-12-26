@@ -352,10 +352,6 @@ RelicRegistry RelicRegistry::createOfficialRegistry() {
     return registry;
 }
 
-std::string starterRelic(CharacterId id) {
-    return id == CharacterId::BigFatFish ? "auto_backup" : "preload_cache";
-}
-
 const std::vector<std::string>& relicRewardPool() {
     static const std::vector<std::string> pool = {
         "bastion_host",

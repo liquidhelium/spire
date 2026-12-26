@@ -72,7 +72,6 @@ private:
     std::unordered_map<std::string, Entry> entries_;
 };
 
-[[nodiscard]] std::string starterRelic(CharacterId id);
 [[nodiscard]] const std::vector<std::string>& relicRewardPool();
 
 } // namespace spire::game

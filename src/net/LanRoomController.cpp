@@ -1,8 +1,6 @@
 #include "spire/net/LanRoomController.hpp"
 #include "spire/net/RemoteGameSession.hpp"
 
-#include "spire/game/run/Adventure.hpp"
-
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -26,18 +24,6 @@ LanControllerFactory& defaultFactoryStorage() {
         return std::make_shared<LanRoomController>(createTcpTransport);
     };
     return factory;
-}
-
-session::PlayerSetupView buildOfficialSeatSetup(session::ActorId seatId, game::CharacterId character) {
-    session::PlayerSetupView setup;
-    setup.id = seatId;
-    setup.name = "P" + std::to_string(seatId) + " " + std::string(game::toDisplayName(character));
-    setup.character = character;
-    setup.maxHp = game::characterMaxHp(character);
-    setup.maxEnergy = 3;
-    setup.drawPerTurn = 5;
-    setup.deckIds = game::starterDeck(character);
-    return setup;
 }
 
 } // namespace
@@ -774,8 +760,8 @@ void LanRoomController::handleHostStartBattle(session::ActorId senderSeat, std::
     const std::uint64_t seed = seedOverride.value_or(baseSeed_ + nextMatch);
 
     session::StartCoopBattle start;
-    start.players[0] = buildOfficialSeatSetup(kHostSeatId, *p1.character);
-    start.players[1] = buildOfficialSeatSetup(kGuestSeatId, *p2.character);
+    start.players[0] = session::PlayerSetupView::forSeat(kHostSeatId, *p1.character);
+    start.players[1] = session::PlayerSetupView::forSeat(kGuestSeatId, *p2.character);
     start.seed = seed;
 
     const auto snap = hostSession_->startAuthoritativeBattle(start);

@@ -26,7 +26,6 @@ private:
 
     DebugBattleConfig config_;
     session::SessionFactory sessions_;
-    game::CardRegistry registry_;
     struct Draft {
         std::vector<std::string> cards;
         bool custom = false;

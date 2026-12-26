@@ -8,7 +8,7 @@
 namespace spire::net {
 namespace {
 
-// Protocol v4 tags are independent of the order of the C++ variant alternatives.
+// Wire tags are independent of the order of the C++ variant alternatives.
 enum class MessageKind : std::uint8_t {
     Request = 1, Update = 2, Hello = 3, RoomCommand = 4, RoomState = 5, RoomError = 6, Ping = 7, Pong = 8,
 };
@@ -47,7 +47,7 @@ struct Writer {
     template<typename T> void write(const T& v);
 };
 
-// All wire enums in v4 are contiguous. Require explicit endpoints at every call site.
+// Wire enums are contiguous. Require explicit endpoints at every call site.
 struct Reader {
     std::span<const std::uint8_t> data;
     std::size_t pos = 0;
@@ -173,6 +173,7 @@ template<> void Writer::write(const CardView& v) {
     text(v.name);
     text(v.description);
     enumeration(v.type);
+    enumeration(v.disposition);
     enumeration(v.target);
     integer(v.cost);
     boolean(v.isXCost);
@@ -191,11 +192,9 @@ template<> void Writer::write(const RelicView& v) {
 template<> void Writer::write(const session::EnemyIntentView& v) {
     text(v.label);
     integer(v.damage);
-    boolean(v.isAttack);
+    integer(v.block);
     integer(v.targetId);
-    integer(v.secondaryValue);
     enumeration(v.kind);
-    text(v.actionKey);
 }
 template<> void Writer::write(const EnemyView& v) {
     integer(v.id);
@@ -211,7 +210,6 @@ template<> void Writer::write(const EnemyView& v) {
 template<> void Writer::write(const session::SelectionView& v) {
     integer(v.playerId);
     enumeration(v.kind);
-    enumeration(v.sourcePile);
     list(v.candidates);
 }
 template<> void Writer::write(const session::MapNodeView& v) {
@@ -461,6 +459,8 @@ template<> CardView Reader::read<CardView>() {
     v.name = text();
     v.description = text();
     v.type = enumeration(game::CardType::Attack, game::CardType::Curse);
+    v.disposition = enumeration(game::CardDisposition::Discard, game::CardDisposition::Power);
+    if ((v.type == game::CardType::Power) != (v.disposition == game::CardDisposition::Power)) ok = false;
     v.target = enumeration(game::TargetType::None, game::TargetType::AllAllies);
     v.cost = integer<int>();
     v.isXCost = boolean();
@@ -483,11 +483,9 @@ template<> session::EnemyIntentView Reader::read<session::EnemyIntentView>() {
     session::EnemyIntentView v;
     v.label = text();
     v.damage = integer<int>();
-    v.isAttack = boolean();
+    v.block = integer<int>();
     v.targetId = integer<ActorId>();
-    v.secondaryValue = integer<int>();
     v.kind = enumeration(game::EnemyIntentKind::Attack, game::EnemyIntentKind::Rage);
-    v.actionKey = text();
     return v;
 }
 template<> EnemyView Reader::read<EnemyView>() {
@@ -507,7 +505,6 @@ template<> session::SelectionView Reader::read<session::SelectionView>() {
     session::SelectionView v;
     v.playerId = integer<ActorId>();
     v.kind = enumeration(game::SelectionKind::ExhaustHand, game::SelectionKind::RecoverDiscard);
-    v.sourcePile = enumeration(game::PileType::Draw, game::PileType::Exhaust);
     v.candidates = list<CardView>();
     return v;
 }
@@ -704,7 +701,7 @@ Request readRequest(Reader& r) {
     return {};
 }
 
-// The redundant context and presence flags exist only in the v4 byte layout.
+// The redundant context and presence flags exist only in the wire layout.
 struct MessageWriter {
     Writer& w;
 

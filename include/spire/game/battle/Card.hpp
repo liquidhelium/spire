@@ -12,14 +12,14 @@
 namespace spire::game {
 
 class BattleEngine;
-struct CardInstance;
+struct CardDef;
 
 struct EffectContext {
     BattleEngine& engine;
-    ActorId sourceId = kInvalidActorId;
+    ActorId sourceId;
     std::optional<ActorId> targetId;
-    const CardInstance* sourceCard = nullptr;
-    int energySpent = 0;
+    const CardDef& sourceDef;
+    int energySpent;
 };
 
 class IEffect {
@@ -118,6 +118,11 @@ struct CardDef {
     bool isXCost = false;
     std::string artPath;
     std::vector<std::shared_ptr<const IEffect>> effects;
+
+    [[nodiscard]] CardDisposition disposition() const {
+        if (type == CardType::Power) return CardDisposition::Power;
+        return exhausts ? CardDisposition::Exhaust : CardDisposition::Discard;
+    }
 };
 
 struct CardInstance {
@@ -145,6 +150,7 @@ public:
 
     [[nodiscard]] static CardRegistry createCoreRegistry();
     [[nodiscard]] static CardRegistry createOfficialRegistry();
+    [[nodiscard]] static const CardRegistry& official();
     [[nodiscard]] const CardDef* findUpgraded(const CardDef& def) const;
 
 private:

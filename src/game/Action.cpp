@@ -291,6 +291,86 @@ std::string DiscardHandAction::debugName() const {
     return "DiscardHandAction";
 }
 
+BattleEvent EnemyIntent::event(BattleEventType type, int round, ActorId sourceId) const {
+    BattleEvent result;
+    result.type = type;
+    result.round = round;
+    result.sourceId = sourceId;
+    result.targetId = targetId();
+    result.cardDefId = actionKey;
+    result.detail = label;
+    // Only the event stream packs debuff stacks and attack follow-ups into numeric fields.
+    result.secondaryValue = block();
+    if (const auto* attack = std::get_if<AttackIntent>(&payload)) {
+        result.flag = true;
+        result.value = attack->damage;
+        if (const auto* weak = std::get_if<AttackIntent::Weaken>(&attack->followUp)) {
+            result.secondaryValue = weak->stacks;
+        }
+    } else if (const auto* debuff = std::get_if<DebuffIntent>(&payload)) {
+        result.value = debuff->stacks;
+    }
+    return result;
+}
+
+namespace {
+
+struct IntentExecutor {
+    BattleEngine& engine;
+    const EnemyState& self;
+
+    void gainBlock(ActorId target, int amount) const {
+        if (amount > 0) engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, target, amount));
+    }
+
+    void applyStatus(ActorId target, StatusType status, int stacks) const {
+        if (target != kInvalidActorId && stacks > 0) {
+            engine.enqueueBottom(std::make_unique<ApplyStatusAction>(self.id, target, status, stacks));
+        }
+    }
+
+    void afterAttack(ActorId, std::monostate) const {}
+    void afterAttack(ActorId, AttackIntent::Guard guard) const { gainBlock(self.id, guard.block); }
+    void afterAttack(ActorId target, AttackIntent::Weaken weak) const {
+        applyStatus(target, StatusType::Weak, weak.stacks);
+    }
+
+    void operator()(const AttackIntent& attack) const {
+        const ActorId target = resolveLivingPlayerTarget(engine, attack.targetId);
+        if (target != kInvalidActorId && attack.damage > 0) {
+            engine.enqueueBottom(std::make_unique<DamageAction>(
+                self.id, std::vector<ActorId>{target}, attack.damage, DamageKind::Attack, 1, attack.hits, DamagePattern::Fixed));
+        }
+        std::visit([&](auto effect) { afterAttack(target, effect); }, attack.followUp);
+    }
+
+    void operator()(const DefendIntent& defense) const {
+        gainBlock(self.id, defense.block);
+        int strength = defense.strength;
+        if (defense.strengthCap) {
+            strength = std::min(strength, *defense.strengthCap - self.statusStacks(StatusType::Strength));
+        }
+        applyStatus(self.id, StatusType::Strength, strength);
+    }
+
+    void operator()(const AllyDefendIntent& defense) const {
+        const auto* ally = engine.findEnemy(defense.targetId);
+        if (ally && ally->isAlive()) gainBlock(ally->id, defense.block);
+    }
+
+    void operator()(const DebuffIntent& debuff) const {
+        applyStatus(resolveLivingPlayerTarget(engine, debuff.targetId), debuff.status, debuff.stacks);
+    }
+
+    void operator()(IdleIntent) const {}
+};
+
+} // namespace
+
+void IEnemyAI::enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) {
+    std::visit(IntentExecutor{engine, self}, intent.payload);
+}
+
 EnemyActAction::EnemyActAction(ActorId enemyId) : enemyId_(enemyId) {}
 
 void EnemyActAction::execute(BattleEngine& engine) {
@@ -302,20 +382,8 @@ void EnemyActAction::execute(BattleEngine& engine) {
         return;
     }
 
-    const EnemyIntent intent = enemy->intent;
-    BattleEvent acted;
-    acted.type = BattleEventType::EnemyActed;
-    acted.round = engine.round();
-    acted.sourceId = enemyId_;
-    acted.targetId = intent.preferredTargetId;
-    acted.cardDefId = intent.actionKey;
-    acted.value = intent.primaryValue;
-    acted.secondaryValue = intent.secondaryValue;
-    acted.flag = intent.isAttack;
-    acted.detail = intent.label;
-    engine.emitEvent(std::move(acted));
-
-    enemy->ai->enqueueIntentActions(engine, *enemy, intent);
+    engine.emitEvent(enemy->intent.event(BattleEventType::EnemyActed, engine.round(), enemyId_));
+    enemy->ai->enqueueIntentActions(engine, *enemy, enemy->intent);
 }
 
 std::string EnemyActAction::debugName() const {

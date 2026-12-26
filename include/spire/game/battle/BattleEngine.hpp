@@ -44,8 +44,11 @@ struct PlayCardCommand {
 struct PendingCardSelection {
     ActorId playerId;
     SelectionKind kind;
-    PileType sourcePile;
     std::vector<CardInstanceId> candidates;
+
+    [[nodiscard]] const std::vector<CardInstance>& sourceCards(const Deck& deck) const {
+        return kind == SelectionKind::RecoverDiscard ? deck.discardPile() : deck.hand();
+    }
     [[nodiscard]] const char* prompt() const {
         switch (kind) {
         case SelectionKind::ExhaustHand: return "选择一张手牌量化（消耗）";
@@ -136,7 +139,9 @@ private:
     void emitStatusTrigger(ActorId owner, StatusType status, int stacks);
     void exhaustCard(PlayerState& player, CardInstance card);
     void finishPlayedCard();
-    void requestCardSelection(ActorId owner, SelectionKind kind, bool upgradeAll = false);
+    void requestCardSelection(ActorId owner, SelectionKind kind);
+    void upgradeHand(ActorId owner);
+    bool upgradeCard(Deck& deck, const CardInstance& card);
     void copyToDiscard(ActorId owner, const CardDef& def);
     void emitCardEvent(BattleEventType type, const CardInstance& card, PileType from, PileType to);
     void beginPlayerTurn();

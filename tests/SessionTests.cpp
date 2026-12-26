@@ -56,28 +56,31 @@ void localAdventureUsesSessionCommands(){
 
 void coopSnapshotContainsBothHands(){
     session::LocalGameSession session;
-    std::array<session::PlayerSetupView,2> players;
-    players[0].id=1;players[0].deckIds=game::starterDeck(game::CharacterId::BigFatFish);
-    players[1].id=2;players[1].character=game::CharacterId::SmallFatFish;players[1].deckIds=game::starterDeck(game::CharacterId::SmallFatFish);
+    const std::array players{session::PlayerSetupView::forSeat(1, game::CharacterId::BigFatFish),
+                             session::PlayerSetupView::forSeat(2, game::CharacterId::SmallFatFish)};
     session.submit({1,1,"",1},session::StartCoopBattle{players,7});
     const auto snapshot=session.snapshot();
     requireSession(std::count_if(snapshot.hand.begin(),snapshot.hand.end(),[](const auto& c){return c.ownerId==1;})==5,"P1 hand missing");
-    requireSession(std::count_if(snapshot.hand.begin(),snapshot.hand.end(),[](const auto& c){return c.ownerId==2;})==5,"P2 hand missing");
+    requireSession(std::count_if(snapshot.hand.begin(),snapshot.hand.end(),[](const auto& c){return c.ownerId==2;})==7,
+                   "preload cache did not grant P2 two extra cards");
+    requireSession(snapshot.maxHp == std::vector<int>{80, 70}, "coop ignored character starting HP");
+    for (const auto& p : players) session.submit(session.nextContext(p.id), session::EndTurn{});
+    requireSession(session.snapshot().hand.size() == 10, "starter draw bonus repeated on turn two");
 }
 
 void coopSnapshotAllowsSameCharacter(){
     session::LocalGameSession session;
-    std::array<session::PlayerSetupView,2> players;
-    for(std::size_t i=0;i<players.size();++i){
-        players[i].id=static_cast<game::ActorId>(i+1);
-        players[i].character=game::CharacterId::SmallFatFish;
-        players[i].deckIds=game::starterDeck(players[i].character);
-    }
+    const std::array players{session::PlayerSetupView::forSeat(1, game::CharacterId::SmallFatFish),
+                             session::PlayerSetupView::forSeat(2, game::CharacterId::SmallFatFish)};
     session.submit({1,1,"",1},session::StartCoopBattle{players,8});
     const auto snapshot=session.snapshot();
     requireSession(snapshot.battlePlayers.size()==2
         &&snapshot.battlePlayers[0].character==game::CharacterId::SmallFatFish
         &&snapshot.battlePlayers[1].character==game::CharacterId::SmallFatFish,"duplicate coop character missing");
+    for (const auto& p : players) {
+        requireSession(std::ranges::count(snapshot.hand, p.id, &session::CardView::ownerId) == 7,
+                       "same-character teammates must each receive their own relic bonus");
+    }
 }
 
 bool nearMotionDelay(float actual,float expected){
@@ -217,7 +220,8 @@ void checkCodec(const session::GameSnapshot& state) {
         }), "status mismatch");
     }
     for (std::size_t i = 0; i < state.hand.size(); ++i) {
-        requireSession(copy.hand[i].description == state.hand[i].description && std::ranges::equal(
+        requireSession(copy.hand[i].disposition == state.hand[i].disposition
+            && copy.hand[i].description == state.hand[i].description && std::ranges::equal(
             copy.hand[i].targetPreviews, state.hand[i].targetPreviews, [](const auto& a, const auto& b) {
                 return a.targetId == b.targetId && a.description == b.description;
             }), "card preview mismatch");
@@ -270,11 +274,17 @@ void weakAndLivingTargets() {
     engine.findPlayer(owner)->addStatus(game::StatusType::Weak, 1);
     auto support = *registry.find("firewall");
     support.target = game::TargetType::SingleAlly;
-    const std::vector<game::CardInstance> cards{{1, owner, registry.find("token_strike"), {}}, {2, owner, &support, {}}};
+    const std::vector<game::CardInstance> cards{{1, owner, registry.find("token_strike"), {}}, {2, owner, &support, {}},
+        {3, owner, registry.find("deep_thinking+"), {}}, {4, owner, registry.find("physical_disconnect"), {}},
+        {5, owner, registry.find("quantized_compression"), {}}};
     session::GameSnapshot state;
     state.hand = session::battleCardViews(cards, engine);
     requireSession(state.hand.at(0).targetPreviews.at(0).description.find("造成 4(") != std::string::npos, "weak preview");
     requireSession(state.hand.at(1).targetPreviews.at(1).targetId == ally, "ally omitted");
+    requireSession(state.hand.at(2).disposition == game::CardDisposition::Power
+        && state.hand.at(3).disposition == game::CardDisposition::Exhaust
+        && state.hand.at(4).disposition == game::CardDisposition::Discard,
+        "a selectable exhaust effect must not exhaust the played card");
     checkCodec(state);
     engine.findPlayer(ally)->hp = 0;
     engine.findEnemy(enemy)->hp = 0;
@@ -618,7 +628,7 @@ void protocolEnvelope() {
     const net::Hello hello{"你好"};
     auto bytes = net::MessageCodec::encode(hello);
     requireSession(bytes.at(0) == net::protocolVersion && decodeMessage<net::Hello>(bytes).playerName == "你好",
-                   "valid v4 hello rejected");
+                   "valid hello rejected");
     bytes[0] = 2;
     requireSession(!net::MessageCodec::decode(bytes), "old version accepted");
     bytes[0] = static_cast<std::uint8_t>(net::protocolVersion); bytes[4] = 255;
@@ -627,15 +637,15 @@ void protocolEnvelope() {
     bytes.back() = 2;
     requireSession(!net::MessageCodec::decode(bytes), "invalid boolean");
 
-    // Independent v4 fixture: version, kind, id, sequence, name, context, flags and EndTurn tag.
+    // Independent fixture: version, kind, id, sequence, name, context, flags and EndTurn tag.
     const Bytes endTurn{
-        4,0,0,0, 1, 7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0,
+        static_cast<std::uint8_t>(net::protocolVersion),0,0,0, 1, 7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0,
         7,0,0,0,0,0,0,0, 9,0,0,0,0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0,
         1,4,0
     };
     requireSession(requestBytes({7,9,"",1}, session::EndTurn{}) == endTurn
         && std::holds_alternative<session::EndTurn>(decodeMessage<net::RequestMessage>(endTurn).request),
-        "v4 EndTurn layout changed");
+        "EndTurn layout changed");
     auto bad = endTurn;
     bad[4] = 3;
     requireSession(!net::MessageCodec::decode(bad), "hello with request");
@@ -710,6 +720,9 @@ void protocolSnapshotChecks() {
     invalid([](auto& s) { s.eventBegin = 2; });
     invalid([](auto& s) { s.eventEnd = 1; });
     invalid([](auto& s) { s.hand.emplace_back().target = static_cast<game::TargetType>(99); });
+    invalid([](auto& s) { s.hand.emplace_back().disposition = static_cast<game::CardDisposition>(99); });
+    invalid([](auto& s) { s.hand.emplace_back().disposition = game::CardDisposition::Power; });
+    invalid([](auto& s) { s.hand.emplace_back().type = game::CardType::Power; });
     invalid([](auto& s) { s.selection.emplace().kind = static_cast<game::SelectionKind>(-1); });
     state.eventBegin = 4; state.eventEnd = 5; state.events.emplace_back();
     requireSession(net::MessageCodec::decode(net::MessageCodec::encode(message)).has_value(), "valid event slice rejected");

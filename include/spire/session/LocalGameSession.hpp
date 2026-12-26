@@ -25,8 +25,6 @@ private:
         StandaloneBattle(std::uint64_t seed, std::span<PlayerSetupView> players);
 
         std::uint64_t seed;
-        // The engine borrows card definitions for the lifetime of this battle.
-        game::CardRegistry registry = game::CardRegistry::createOfficialRegistry();
         game::BattleEngine engine;
         std::vector<PlayerSetupView> openingPlayers;
     };

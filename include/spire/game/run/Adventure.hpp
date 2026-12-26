@@ -25,12 +25,8 @@ public:
 
     [[nodiscard]] EnemyIntent decideIntent(const BattleEngine& engine,
                                            const EnemyState& self) override;
-    void enqueueIntentActions(BattleEngine& engine,
-                              EnemyState& self,
-                              const EnemyIntent& intent) override;
-    bool refreshIntentOnStateChange(const BattleEngine& engine,
-                                    const EnemyState& self,
-                                    EnemyIntent& intent) override;
+    [[nodiscard]] std::optional<EnemyIntent> refreshIntentOnStateChange(
+        const BattleEngine& engine, const EnemyState& self) override;
 
 private:
     int normalDamage_;
@@ -92,8 +88,7 @@ struct AdventureConfig {
     MerchantPreset merchantPreset = MerchantPreset::DefaultDoubaoCenter;
 };
 
-[[nodiscard]] constexpr int characterMaxHp(CharacterId id) { return id == CharacterId::BigFatFish ? 80 : 70; }
-[[nodiscard]] constexpr int characterCampfireHeal(CharacterId id) { return id == CharacterId::BigFatFish ? 24 : 21; }
+[[nodiscard]] constexpr int characterCampfireHeal(CharacterId id) { return characterProfile(id).maxHp * 3 / 10; }
 [[nodiscard]] std::vector<std::string> starterDeck(CharacterId id);
 [[nodiscard]] const std::vector<std::string>& rewardPool(CharacterId id);
 [[nodiscard]] std::vector<std::string> drawRewards(CharacterId id, const CardRegistry& registry,

@@ -88,7 +88,7 @@ std::string formatBattleEvent(const game::BattleEvent& event, const GameSnapshot
         if (const auto* e = findEnemy(snapshot,id)) return e->name;
         return "未知角色";
     };
-    static const game::CardRegistry registry = game::CardRegistry::createOfficialRegistry();
+    const auto& registry = game::CardRegistry::official();
     const auto card = [&]() -> std::string_view {
         if (const auto* def = registry.find(event.cardDefId)) return def->name;
         return event.cardDefId;
@@ -130,21 +130,13 @@ std::string formatBattleEvent(const game::BattleEvent& event, const GameSnapshot
     return out.str();
 }
 
-std::vector<CardView> deckCards(const GameSnapshot& snapshot) {
-    const auto registry = game::CardRegistry::createOfficialRegistry();
-    std::vector<CardView> cards;
-    for (const auto& id : snapshot.players.empty()?std::vector<std::string>{}:snapshot.players.front().deckIds) {
-        if (const auto* def=registry.find(id)) cards.push_back({.definitionId=def->id,.name=def->name,.description=def->description,.type=def->type,.target=def->target,.cost=def->cost,.isXCost=def->isXCost,.rarity=def->rarity,.pool=def->pool,.artPath=def->artPath});
-    }
-    return cards;
-}
-
 std::string formatDeck(const GameSnapshot& snapshot) {
+    if (snapshot.players.empty()) return {};
     std::vector<std::pair<std::string,int>> counts;
-    for (const auto& id : snapshot.players.empty()?std::vector<std::string>{}:snapshot.players.front().deckIds) {
+    for (const auto& id : snapshot.players.front().deckIds) {
         if (auto it=std::ranges::find(counts,id,&std::pair<std::string,int>::first);it!=counts.end()) ++it->second; else counts.emplace_back(id,1);
     }
-    const auto registry = game::CardRegistry::createOfficialRegistry();
+    const auto& registry = game::CardRegistry::official();
     std::ostringstream out;
     for (std::size_t i=0;i<counts.size();++i) { if(i)out<<"、"; if(const auto* def=registry.find(counts[i].first))out<<def->name;else out<<counts[i].first; out<<" ×"<<counts[i].second; }
     return out.str();

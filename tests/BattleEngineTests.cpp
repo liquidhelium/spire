@@ -88,7 +88,7 @@ void testStarterStrikeAndDefendFlow() {
     TEST_CHECK(player->deck.hand().size() == 5);
     TEST_CHECK(player->deck.drawPile().size() == 5);
     TEST_CHECK(enemy->intent.label == "Attack");
-    TEST_CHECK(enemy->intent.primaryValue == 7);
+    TEST_CHECK(enemy->intent.damage() == 7);
 
     const auto* strike = findFirstCardInHand(*player, "strike");
     const auto* defend = findFirstCardInHand(*player, "defend");
@@ -419,11 +419,11 @@ void testPoisonAndRetainBlockRules() {
     public:
         EnemyIntent decideIntent(const BattleEngine& engine, const EnemyState&) override {
             const ActorId target = engine.players().front().id;
-            return {"GuardAndStrike", 3, true, target};
+            return {"GuardAndStrike", AttackIntent{target, 3}};
         }
         void enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) override {
             engine.enqueueBottom(std::make_unique<GainBlockAction>(self.id, self.id, 10));
-            engine.enqueueBottom(std::make_unique<DamageAction>(self.id, intent.preferredTargetId, intent.primaryValue, false));
+            IEnemyAI::enqueueIntentActions(engine, self, intent);
         }
     };
 
@@ -610,30 +610,6 @@ void testActionQueueTopVsBottomAndTriggerOrder() {
 }
 
 void testReactiveEnemyIntentUpdate() {
-    class EnrageOnHalfHpAI final : public IEnemyAI {
-    public:
-        EnemyIntent decideIntent(const BattleEngine& engine, const EnemyState& self) override {
-            const ActorId target = engine.players().front().id;
-            if (self.hp * 2 <= self.maxHp) {
-                return {"EnragedSmash", 14, true, target};
-            }
-            return {"LightPoke", 4, true, target};
-        }
-        void enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) override {
-            engine.enqueueBottom(std::make_unique<DamageAction>(self.id, intent.preferredTargetId, intent.primaryValue, false));
-        }
-        bool refreshIntentOnStateChange(const BattleEngine&,
-                                        const EnemyState& self,
-                                        EnemyIntent& intent) override {
-            if (self.hp * 2 <= self.maxHp && intent.label != "EnragedSmash") {
-                intent.label = "EnragedSmash";
-                intent.primaryValue = 14;
-                return true;
-            }
-            return false;
-        }
-    };
-
     const auto registry = CardRegistry::createCoreRegistry();
     BattleEngine engine(registry, 3ULL);
     const ActorId p1 = engine.addPlayer(PlayerSetup{
@@ -648,13 +624,13 @@ void testReactiveEnemyIntentUpdate() {
     const ActorId e1 = engine.addEnemy(EnemySetup{
         .name = "GremlinNob",
         .maxHp = 20,
-        .ai = std::make_unique<EnrageOnHalfHpAI>(),
+        .ai = std::make_unique<ReactiveBruteAI>(4, 14, "LightPoke", "EnragedSmash"),
     });
 
     TEST_CHECK(engine.startBattle().ok);
     const auto* enemy = engine.findEnemy(e1);
     TEST_CHECK(enemy->intent.label == "LightPoke");
-    TEST_CHECK(enemy->intent.primaryValue == 4);
+    TEST_CHECK(enemy->intent.damage() == 4);
 
     // First Strike: 20 -> 14 (> 50%), intent stays LightPoke.
     const auto* s1 = findFirstCardInHand(*engine.findPlayer(p1), "strike");
@@ -668,7 +644,7 @@ void testReactiveEnemyIntentUpdate() {
     auto res2 = engine.submitPlayCard({p1, s2->uid, e1});
     TEST_CHECK(res2.ok);
     TEST_CHECK(enemy->intent.label == "EnragedSmash");
-    TEST_CHECK(enemy->intent.primaryValue == 14);
+    TEST_CHECK(enemy->intent.damage() == 14);
     TEST_CHECK(countEventType(res2.events, BattleEventType::EnemyIntentUpdated) == 1);
 
     // Ending turn executes the updated 14-damage EnragedSmash.
@@ -1115,11 +1091,7 @@ void testDefeatOnLastPlayerSelfDamageAndTurnStartPoison() {
         class VenomSpitterAI final : public IEnemyAI {
         public:
             EnemyIntent decideIntent(const BattleEngine& engine, const EnemyState&) override {
-                return {"SpitVenom", 3, false, engine.players().front().id};
-            }
-            void enqueueIntentActions(BattleEngine& engine, EnemyState& self, const EnemyIntent& intent) override {
-                engine.enqueueBottom(std::make_unique<ApplyStatusAction>(
-                    self.id, intent.preferredTargetId, StatusType::Poison, intent.primaryValue));
+                return {"SpitVenom", DebuffIntent{engine.players().front().id, StatusType::Poison, 3}};
             }
         };
 
@@ -1477,12 +1449,12 @@ void testAdventureRunBranchingRewardAndVictory() {
     }
 
     // Two unblocked hits leave room for the full heal even if the rest is flawless.
-    TEST_CHECK(b0->enemies().front().intent.primaryValue == 10);
+    TEST_CHECK(b0->enemies().front().intent.damage() == 10);
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
-    TEST_CHECK(b0->enemies().front().intent.primaryValue == 9);
+    TEST_CHECK(b0->enemies().front().intent.damage() == 9);
     TEST_CHECK(b0->submitEndTurn({b0->players().front().id}).ok);
     TEST_CHECK(b0->players().front().hp == 61);
-    TEST_CHECK(b0->enemies().front().maxHp == 42 && b0->enemies().front().intent.primaryValue == 12);
+    TEST_CHECK(b0->enemies().front().maxHp == 42 && b0->enemies().front().intent.damage() == 12);
     autoWinBattle(*b0);
     const int hpAfterNode0 = b0->players().front().hp;
     int damageTaken = 0;
@@ -1836,19 +1808,23 @@ void testLocalizedBattleEvents() {
 void testLargeBruteHalfHpBoundary() {
     const auto registry = CardRegistry::createCoreRegistry();
     const BattleEngine battle(registry, 1);
-    ReactiveBruteAI ai;
+    // Identical localized labels must not suppress the half-HP transition.
+    ReactiveBruteAI ai(5, 12, "Smash", "Smash");
     EnemyState foe;
     for (int maxHp : {std::numeric_limits<int>::max(), std::numeric_limits<int>::max() - 1}) {
         foe.maxHp = maxHp;
         foe.hp = maxHp;
-        auto intent = ai.decideIntent(battle, foe);
-        TEST_CHECK(intent.primaryValue == 5 && !ai.refreshIntentOnStateChange(battle, foe, intent));
+        foe.intent = ai.decideIntent(battle, foe);
+        TEST_CHECK(foe.intent.damage() == 5 && !ai.refreshIntentOnStateChange(battle, foe));
         foe.hp = maxHp / 2 + 1;
-        TEST_CHECK(ai.decideIntent(battle, foe).primaryValue == 5);
-        TEST_CHECK(!ai.refreshIntentOnStateChange(battle, foe, intent));
+        TEST_CHECK(ai.decideIntent(battle, foe).damage() == 5);
+        TEST_CHECK(!ai.refreshIntentOnStateChange(battle, foe));
         foe.hp = maxHp / 2;
-        TEST_CHECK(ai.decideIntent(battle, foe).primaryValue == 12);
-        TEST_CHECK(ai.refreshIntentOnStateChange(battle, foe, intent) && intent.primaryValue == 12);
+        TEST_CHECK(ai.decideIntent(battle, foe).damage() == 12);
+        auto updated = ai.refreshIntentOnStateChange(battle, foe);
+        TEST_CHECK(updated && updated->damage() == 12);
+        foe.intent = std::move(*updated);
+        TEST_CHECK(!ai.refreshIntentOnStateChange(battle, foe));
     }
 }
 
@@ -2204,7 +2180,7 @@ void testCompressionAndPendingValidation() {
         TEST_CHECK(f.engine.submitCardSelection({f.owner, 81}).error == CommandError::NoPendingSelection);
         const auto before = f.play("quantized_compression+");
         const auto& pending = f.engine.pendingSelection();
-        TEST_CHECK(pending && pending->kind == SelectionKind::ExhaustHand && pending->sourcePile == PileType::Hand);
+        TEST_CHECK(pending && pending->kind == SelectionKind::ExhaustHand);
         TEST_CHECK(pending->candidates == std::vector<CardInstanceId>{81});
         TEST_CHECK(f.hero().block == 7 && deck.discardPile().empty() && countEventType(before.events, BattleEventType::CardMoved) == 0);
         const auto logSize = f.engine.eventLog().size();
@@ -2264,7 +2240,7 @@ void testRollbackDrawTopAndLethal() {
         f.hero().deck.addToDrawPileTop({99, f.owner, f.registry.find("token_strike"), {}});
         f.play(rollback);
         const auto& selection = f.engine.pendingSelection();
-        TEST_CHECK(selection && selection->sourcePile == PileType::Discard && selection->candidates == std::vector<CardInstanceId>{wall});
+        TEST_CHECK(selection && selection->kind == SelectionKind::RecoverDiscard && selection->candidates == std::vector<CardInstanceId>{wall});
         TEST_CHECK(f.foe().hp == 100 - (up ? 10 : 7));
         const auto result = f.select(wall);
         TEST_CHECK(result.events.front().type == BattleEventType::CardMoved && result.events.front().fromPile == PileType::Discard && result.events.front().toPile == PileType::Draw);
@@ -2420,8 +2396,8 @@ void testOfficialRelicCatalog() {
         TEST_CHECK(relic->counter() == (want.counter ? std::optional<int>{0} : std::nullopt));
     }
     TEST_CHECK(!registry.find("missing") && !registry.create("missing"));
-    TEST_CHECK(starterRelic(CharacterId::BigFatFish) == "auto_backup");
-    TEST_CHECK(starterRelic(CharacterId::SmallFatFish) == "preload_cache");
+    TEST_CHECK(std::string_view(characterProfile(CharacterId::BigFatFish).starterRelic) == "auto_backup");
+    TEST_CHECK(std::string_view(characterProfile(CharacterId::SmallFatFish).starterRelic) == "preload_cache");
     const std::vector<std::string> pool{"bastion_host", "turbo_fan", "malicious_payload_chip", "ups_backup_power"};
     TEST_CHECK(relicRewardPool() == pool);
     const std::vector<std::string> filtered{"turbo_fan", "auto_backup"};

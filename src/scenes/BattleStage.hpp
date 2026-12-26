@@ -1,6 +1,7 @@
 #pragma once
 
 #include "scenes/DiscardStream.hpp"
+#include "spire/game/battle/Types.hpp"
 #include "2d/CCRenderTexture.h"
 #include "base/CCRefPtr.h"
 
@@ -11,8 +12,7 @@ class BattleStage final : public cocos2d::Node {
 public:
     CREATE_FUNC(BattleStage);
     void prepare(cocos2d::Size cardSize) { cardSize_ = cardSize; }
-    enum class Motion { Discard, Exhaust, Power };
-    void animateCard(cocos2d::Node& card, Motion motion, cocos2d::Vec2 target);
+    void animateCard(cocos2d::Node& card, game::CardDisposition disposition, cocos2d::Vec2 target);
     void cancelCardMotion();
 
 private:
@@ -23,7 +23,7 @@ private:
     cocos2d::RefPtr<cocos2d::RenderTexture> frame_, face_;
     cocos2d::RefPtr<cocos2d::Node> card_;
     cocos2d::RefPtr<DiscardStream> stream_;
-    Motion motion_ = Motion::Exhaust;
+    game::CardDisposition disposition_ = game::CardDisposition::Exhaust;
     cocos2d::Size cardSize_;
     cocos2d::Vec2 origin_, drift_;
     float rotation_ = 0.f, scale_ = 1.f, unit_ = 1.f, opacity_ = 1.f;

@@ -53,7 +53,6 @@ std::size_t playerIndex(const session::GameSnapshot& state, game::ActorId id) {
 bool sameSelection(const session::GameSnapshot& a, const session::GameSnapshot& b) {
     if (!a.selection || !b.selection || a.battleId != b.battleId) return false;
     return a.selection->playerId == b.selection->playerId && a.selection->kind == b.selection->kind
-        && a.selection->sourcePile == b.selection->sourcePile
         && std::ranges::equal(a.selection->candidates, b.selection->candidates, {}, &CardView::uid, &CardView::uid);
 }
 

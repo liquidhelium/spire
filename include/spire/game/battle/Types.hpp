@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 
 namespace spire::game {
 
@@ -23,6 +24,8 @@ enum class CardType {
     Status,
     Curse,
 };
+
+enum class CardDisposition : std::uint8_t { Discard, Exhaust, Power };
 
 enum class TargetType {
     None,
@@ -421,6 +424,22 @@ enum class CardPool { BigFatFish, SmallFatFish, Shared };
 }
 
 enum class CharacterId { BigFatFish, SmallFatFish };
+
+struct CharacterProfile {
+    int maxHp;
+    const char* signatureCard;
+    const char* starterRelic;
+    int maxEnergy = 3;
+    int drawPerTurn = 5;
+};
+
+[[nodiscard]] constexpr CharacterProfile characterProfile(CharacterId id) {
+    switch (id) {
+    case CharacterId::BigFatFish: return {80, "prompt_jailbreak", "auto_backup"};
+    case CharacterId::SmallFatFish: return {70, "data_poisoning", "preload_cache"};
+    }
+    throw std::invalid_argument("Unknown character");
+}
 
 [[nodiscard]] constexpr const char* toString(CharacterId value) {
     switch (value) {

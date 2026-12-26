@@ -263,7 +263,7 @@ bool StationView::initWithSnapshot(const session::GameSnapshot& snapshot,
     auto* shelf = StationShelf::create();
     if (!shelf) return false;
     if (deckCount > 0) {
-        const auto registry = game::CardRegistry::createOfficialRegistry();
+        const auto& registry = game::CardRegistry::official();
         shelf->cardNames.reserve(deckCount);
         for (const auto& id : snapshot.players.front().deckIds) {
             const auto* def = registry.find(id);

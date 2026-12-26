@@ -61,11 +61,11 @@ std::string formatIntentText(const session::EnemyIntentView& intent) {
     case game::EnemyIntentKind::Rage:
         return intent.label + " " + std::to_string(intent.damage);
     case game::EnemyIntentKind::AttackDefend:
-        return intent.label + " " + std::to_string(intent.damage) + " / 盾 " + std::to_string(intent.secondaryValue);
+        return intent.label + " " + std::to_string(intent.damage) + " / 盾 " + std::to_string(intent.block);
     case game::EnemyIntentKind::Defend:
-        return intent.label + " 盾 " + std::to_string(intent.secondaryValue);
+        return intent.label + " 盾 " + std::to_string(intent.block);
     case game::EnemyIntentKind::AllyDefend:
-        return intent.label + " 护友 " + std::to_string(intent.secondaryValue);
+        return intent.label + " 护友 " + std::to_string(intent.block);
     case game::EnemyIntentKind::Charge:
     case game::EnemyIntentKind::Stun:
     case game::EnemyIntentKind::Buff:

@@ -7,19 +7,33 @@
 
 namespace spire::session {
 
-std::vector<CardView> battleCardViews(const std::vector<game::CardInstance>& cards, const game::BattleEngine& engine) {
-    std::vector<CardView> result;
-    result.reserve(cards.size());
+PlayerSetupView PlayerSetupView::forSeat(ActorId seat, game::CharacterId character, std::vector<std::string> deck) {
+    if (deck.empty()) deck = game::starterDeck(character);
+    return {.id = seat, .name = "P" + std::to_string(seat) + " " + game::toDisplayName(character),
+            .character = character, .deckIds = std::move(deck)};
+}
+
+namespace {
+CardView cardView(const game::CardDef& def, std::string description) {
+    return {.definitionId = def.id, .name = def.name, .description = std::move(description),
+            .type = def.type, .disposition = def.disposition(), .target = def.target, .cost = def.cost,
+            .isXCost = def.isXCost, .rarity = def.rarity, .pool = def.pool, .artPath = def.artPath};
+}
+
+void appendBattleCards(std::vector<CardView>& result, const std::vector<game::CardInstance>& cards,
+                       const game::BattleEngine& engine) {
+    result.reserve(result.size() + cards.size());
     for (const auto& card : cards) {
         if (!card.def) continue;
         const auto* player = engine.findPlayer(card.ownerId);
-        result.push_back({.uid=card.uid,.ownerId=card.ownerId,.definitionId=card.def->id,.name=card.def->name,
-            .description=game::formatCardDescription(*card.def,engine,card.ownerId,std::nullopt),.type=card.def->type,
-            .target=card.def->target,.cost=card.effectiveCost(),.isXCost=card.def->isXCost,
-            .affordable=player&&(card.def->isXCost||player->energy>=card.effectiveCost()),.rarity=card.def->rarity,
-            .pool=card.def->pool,.artPath=card.def->artPath});
+        auto& view = result.emplace_back(cardView(*card.def,
+            game::formatCardDescription(*card.def, engine, card.ownerId, std::nullopt)));
+        view.uid = card.uid;
+        view.ownerId = card.ownerId;
+        view.cost = card.effectiveCost();
+        view.affordable = player && (view.isXCost || player->energy >= view.cost);
         const auto preview = [&](ActorId id) {
-            result.back().targetPreviews.push_back({id, game::formatCardDescription(*card.def, engine, card.ownerId, id)});
+            view.targetPreviews.push_back({id, game::formatCardDescription(*card.def, engine, card.ownerId, id)});
         };
         if (card.def->target == game::TargetType::SingleEnemy) {
             for (const auto& enemy : engine.enemies()) if (enemy.isAlive()) preview(enemy.id);
@@ -29,16 +43,11 @@ std::vector<CardView> battleCardViews(const std::vector<game::CardInstance>& car
             preview(card.ownerId);
         }
     }
-    return result;
 }
 
-namespace {
 CardView rewardView(const std::string& id, const game::CardRegistry& registry) {
     const auto* def = registry.find(id);
-    return def ? CardView{.definitionId=def->id,.name=def->name,.description=def->description,.type=def->type,
-                          .target=def->target,.cost=def->cost,.isXCost=def->isXCost,.rarity=def->rarity,
-                          .pool=def->pool,.artPath=def->artPath}
-               : CardView{.definitionId=id,.name=id};
+    return def ? cardView(*def, def->description) : CardView{.definitionId=id,.name=id};
 }
 
 RelicView relicView(const std::string& id, const game::RelicRegistry& registry) {
@@ -48,7 +57,11 @@ RelicView relicView(const std::string& id, const game::RelicRegistry& registry) 
 }
 
 game::PlayerSetup makePlayer(const PlayerSetupView& view) {
-    return {.name=view.name,.maxHp=view.maxHp,.maxEnergy=view.maxEnergy,.drawPerTurn=view.drawPerTurn,.starterDeckIds=view.deckIds};
+    static const auto relics = game::RelicRegistry::createOfficialRegistry();
+    game::PlayerSetup setup{.name = view.name, .maxHp = view.maxHp, .maxEnergy = view.maxEnergy,
+                            .drawPerTurn = view.drawPerTurn, .starterDeckIds = view.deckIds};
+    setup.relics.push_back(relics.create(game::characterProfile(view.character).starterRelic));
+    return setup;
 }
 
 std::string battleId(std::uint64_t number) {
@@ -56,8 +69,26 @@ std::string battleId(std::uint64_t number) {
 }
 } // namespace
 
+std::vector<CardView> battleCardViews(const std::vector<game::CardInstance>& cards, const game::BattleEngine& engine) {
+    std::vector<CardView> result;
+    appendBattleCards(result, cards, engine);
+    return result;
+}
+
+std::vector<CardView> deckCards(const GameSnapshot& snapshot) {
+    if (snapshot.players.empty()) return {};
+    const auto& registry = game::CardRegistry::official();
+    const auto& ids = snapshot.players.front().deckIds;
+    std::vector<CardView> cards;
+    cards.reserve(ids.size());
+    for (const auto& id : ids) {
+        if (const auto* def = registry.find(id)) cards.push_back(cardView(*def, def->description));
+    }
+    return cards;
+}
+
 LocalGameSession::StandaloneBattle::StandaloneBattle(std::uint64_t initialSeed, std::span<PlayerSetupView> players)
-    : seed(initialSeed), engine(registry, seed),
+    : seed(initialSeed), engine(game::CardRegistry::official(), seed),
       openingPlayers(std::make_move_iterator(players.begin()), std::make_move_iterator(players.end())) {
     for (auto& player : openingPlayers) player.id = engine.addPlayer(makePlayer(player));
     if (openingPlayers.size() == 2) {
@@ -254,7 +285,8 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
         r.goldSpentTotal = run->goldSpentTotal();
         r.merchantPreset = run->config().merchantPreset;
 
-        r.players.push_back({1, r.heroName, run->config().character, run->maxHp(), 3, 5, run->masterDeck()});
+        r.players.push_back({.id = 1, .name = r.heroName, .character = run->config().character,
+                             .maxHp = run->maxHp(), .deckIds = run->masterDeck()});
         for (const auto& n : run->nodes()) {
             const bool activeHere = (run->phase() == game::RunPhase::InBattle
                 || run->phase() == game::RunPhase::AtCampfire
@@ -343,9 +375,9 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
             r.drawCounts.push_back(p.deck.drawPile().size()); r.exhaustCounts.push_back(p.deck.exhaustPile().size());
         }
         for (const auto& en : e->enemies()) {
-            const int previewDmg = en.intent.isAttack
-                ? e->previewDamage(en.id, en.intent.preferredTargetId, en.intent.primaryValue, false)
-                : en.intent.primaryValue;
+            const auto& intent = en.intent;
+            const auto target = intent.targetId();
+            const int damage = intent.damage();
             r.enemies.push_back(EnemyView{
                 .id = en.id,
                 .name = en.name,
@@ -354,37 +386,30 @@ GameSnapshot LocalGameSession::makeSnapshot(std::size_t start) const {
                 .block = en.block,
                 .statuses = en.statuses,
                 .intent = EnemyIntentView{
-                    .label = en.intent.label,
-                    .damage = previewDmg,
-                    .isAttack = en.intent.isAttack,
-                    .targetId = en.intent.preferredTargetId,
-                    .secondaryValue = en.intent.secondaryValue,
-                    .kind = en.intent.kind,
-                    .actionKey = en.intent.actionKey,
+                    .label = intent.label,
+                    .damage = damage > 0 ? e->previewDamage(en.id, target, damage, false) : 0,
+                    .block = intent.block(),
+                    .targetId = target,
+                    .kind = intent.kind(),
                 },
                 .archetypeId = en.archetypeId,
                 .phase = en.phase,
             });
         }
         if (const auto& s = e->pendingSelection()) {
-            SelectionView v{s->playerId, s->kind, s->sourcePile, {}};
+            SelectionView v{s->playerId, s->kind, {}};
             if (const auto* p = e->findPlayer(s->playerId)) {
-                const auto& pile = s->sourcePile == game::PileType::Hand ? p->deck.hand() : p->deck.discardPile();
-                v.candidates = battleCardViews(pile, *e);
+                v.candidates = battleCardViews(s->sourceCards(p->deck), *e);
                 std::erase_if(v.candidates, [&s](const auto& c) {
                     return std::find(s->candidates.begin(), s->candidates.end(), c.uid) == s->candidates.end();
                 });
             }
             r.selection = std::move(v);
         }
-        const auto appendCards = [e](auto& out, const auto& pile) {
-            auto cards = battleCardViews(pile, *e);
-            out.insert(out.end(), std::make_move_iterator(cards.begin()), std::make_move_iterator(cards.end()));
-        };
         for (const auto& player : e->players()) {
-            appendCards(r.hand, player.deck.hand());
-            appendCards(r.discard, player.deck.discardPile());
-            appendCards(r.drawPile, player.deck.drawPile());
+            appendBattleCards(r.hand, player.deck.hand(), *e);
+            appendBattleCards(r.discard, player.deck.discardPile(), *e);
+            appendBattleCards(r.drawPile, player.deck.drawPile(), *e);
         }
         std::ranges::sort(r.drawPile, [](const CardView& a, const CardView& b) {
             return std::tie(a.ownerId, a.definitionId, a.name, a.cost, a.uid)
