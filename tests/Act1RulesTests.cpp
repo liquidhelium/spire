@@ -761,7 +761,7 @@ void testAct1EconomyMerchantsAndVault() {
                                 run.activeStation()->campfireState == state, "purchase preserves camp choice");
                     if (kind == Offer::RemoveCard) {
                         requireAct1(run.cardRemovedCount() == 1 && run.masterDeck().size() == size - 1 &&
-                                    run.masterDeck().back() == "shallow_thinking", "remove class card");
+                                    run.masterDeck().back() == "data_poisoning", "remove class card");
                     } else if (kind == Offer::Relic) {
                         requireAct1(run.hasRelic(it->targetId) && run.paidRelicsPurchased() == 1, "paid relic");
                         for (const auto& other : offers) if (other.kind == Offer::Relic) requireAct1(!run.canBuyOffer(other), "paid cap");
@@ -797,7 +797,7 @@ void testAct1EconomyMerchantsAndVault() {
     const auto gift = services.activeStation()->freeRelicChoices.at(0);
     const int gold = services.gold();
     requireAct1(services.claimFreeRelic(gift).ok && services.buyOffer(recycleId, 9).ok && services.gold() == gold - 75 &&
-                services.masterDeck().back() == "shallow_thinking", "recycle upgraded card at vault");
+                services.masterDeck().back() == "data_poisoning", "recycle upgraded card at vault");
     requireAct1(services.leaveStation().ok, "leave vault");
     reachStation(services, cat);
     requireAct1(services.gold() >= 75 && services.cardRemovedCount() == 1 &&
@@ -821,34 +821,48 @@ void testAct1ShopSeedsAndRewards() {
     }
     std::set<std::vector<std::string>> shelves;
     std::uint64_t nextSeed = 1;
-    for (int sample = 0; sample < 12; ++sample) {
-        const auto route = findRoute({{Kind::Campfire, Merchant::CatGirl}}, nextSeed);
-        nextSeed = route.seed + 1;
-        std::vector<std::string> previous;
-        for (int repeat = 0; repeat < 2; ++repeat) {
-            Run run({.seed = route.seed});
-            reachStation(run, route);
-            const auto& station = *run.activeStation();
-            requireAct1(station.primaryMerchant == Merchant::CatGirl && station.offers.size() == 7 &&
-                        offerById(run, recycleId).price == 75 && offerById(run, "service:banana_box").price == 35,
-                        "CatGirl services");
-            std::vector<std::string> cards;
-            for (const auto& o : station.offers) {
-                if (o.kind != Offer::Card) continue;
-                requireAct1(o.targetId != "api_limit_break", "no fixed rare card");
-                cards.push_back(o.targetId);
+    for (auto hero : {Hero::BigFatFish, Hero::SmallFatFish}) {
+        for (int sample = 0; sample < 12; ++sample) {
+            const auto route = findRoute({{Kind::Campfire, Merchant::CatGirl}}, nextSeed);
+            nextSeed = route.seed + 1;
+            std::vector<std::string> previous;
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                Run run({.character = hero, .seed = route.seed});
+                reachStation(run, route);
+                const auto& station = *run.activeStation();
+                requireAct1(station.primaryMerchant == Merchant::CatGirl && station.offers.size() == 7 &&
+                            offerById(run, recycleId).price == 75 && offerById(run, "service:banana_box").price == 35,
+                            "CatGirl services");
+                const auto* box = &offerById(run, "service:banana_box");
+                requireAct1(box->description == (hero == Hero::BigFatFish
+                    ? "等概率获得热补丁、量化压缩或 KV 缓存复用 1 张"
+                    : "等概率获得热补丁、幻觉诱导或注意力检索 1 张"), "role-specific banana description");
+                std::vector<std::string> cards;
+                for (const auto& o : station.offers) {
+                    if (o.kind != Offer::Card) continue;
+                    requireAct1(o.targetId != "api_limit_break", "no fixed rare card");
+                    if (cards.size() >= 2) {
+                        const auto* def = reg.find(o.targetId);
+                        requireAct1(def && def->pool == (hero == Hero::BigFatFish
+                            ? game::CardPool::BigFatFish : game::CardPool::SmallFatFish), "role-specific random shop card");
+                    }
+                    cards.push_back(o.targetId);
+                }
+                requireAct1(cards.size() == 4 && cards[0] == "elastic_scaling" && cards[1] == "concurrency_flood" &&
+                            reg.find(cards[2])->rarity == game::CardRarity::Common && reg.find(cards[3])->rarity == game::CardRarity::Uncommon &&
+                            std::set<std::string>(cards.begin(), cards.end()).size() == 4, "CatGirl card slots");
+                shelves.insert(cards);
+                const int gold = run.gold();
+                requireAct1(run.buyOffer("service:banana_box").ok && run.gold() == gold - 35, "banana box");
+                const auto& drawn = run.masterDeck().back();
+                requireAct1(hero == Hero::BigFatFish
+                    ? (drawn == "hot_patch" || drawn == "quantized_compression" || drawn == "kv_cache_reuse")
+                    : (drawn == "hot_patch" || drawn == "hallucination_induction" || drawn == "attention_retrieval"),
+                    "role-specific banana pool");
+                cards.push_back(drawn);
+                if (repeat) requireAct1(cards == previous, "same seed reproduces offers and box");
+                previous = cards;
             }
-            requireAct1(cards.size() == 4 && cards[0] == "elastic_scaling" && cards[1] == "concurrency_flood" &&
-                        reg.find(cards[2])->rarity == game::CardRarity::Common && reg.find(cards[3])->rarity == game::CardRarity::Uncommon &&
-                        std::set<std::string>(cards.begin(), cards.end()).size() == 4, "CatGirl card slots");
-            shelves.insert(cards);
-            const int gold = run.gold();
-            requireAct1(run.buyOffer("service:banana_box").ok && run.gold() == gold - 35, "banana box");
-            const auto& drawn = run.masterDeck().back();
-            requireAct1(drawn == "hallucination_induction" || drawn == "hot_patch" || drawn == "kv_cache_reuse", "banana pool");
-            cards.push_back(drawn);
-            if (repeat) requireAct1(cards == previous, "same seed reproduces offers and box");
-            previous = cards;
         }
     }
     requireAct1(shelves.size() > 1, "seed variation in shop stock");

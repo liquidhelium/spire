@@ -224,14 +224,14 @@ CardRegistry CardRegistry::createOfficialRegistry() {
         add("shallow_thinking", "浅层思考", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Starter,
             0, up ? "获得 4 点护盾，抽 1 张牌。" : "获得 2 点护盾，抽 1 张牌。",
             {block(up ? 4 : 2), draw(1)});
-        add("hallucination_induction", "幻觉诱导", CardType::Attack, TargetType::SingleEnemy, CardPool::Shared, CardRarity::Uncommon,
+        add("hallucination_induction", "幻觉诱导", CardType::Attack, TargetType::SingleEnemy, CardPool::SmallFatFish, CardRarity::Uncommon,
             0, up ? "造成 4 点伤害，施加 2 层虚弱。" : "造成 3 点伤害，施加 1 层虚弱。",
             {hit(up ? 4 : 3), status(Weak, up ? 2 : 1)});
         add("elastic_scaling", "弹性扩容", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
             1, up ? "获得 8 点护盾，抽 1 张牌。" : "获得 5 点护盾，抽 1 张牌。",
             {block(up ? 8 : 5), draw(1)});
         const auto compressionBlock = block(up ? 7 : 5);
-        add("quantized_compression", "量化压缩", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
+        add("quantized_compression", "量化压缩", CardType::Skill, TargetType::Self, CardPool::BigFatFish, CardRarity::Common,
             1, compressionBlock->describe() + "，自选量化（消耗）1 张手牌；若量化的是状态牌或攻击牌，抽 1 张牌。",
             {compressionBlock, std::make_shared<ExhaustHandEffect>()});
         add("hot_patch", "热补丁", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Common,
@@ -240,7 +240,7 @@ CardRegistry CardRegistry::createOfficialRegistry() {
         add("concurrency_flood", "并发洪流", CardType::Attack, TargetType::AllEnemies, CardPool::Shared, CardRarity::Uncommon,
             0, up ? "消耗全部能量，对所有敌人造成 7×X 点伤害。" : "消耗全部能量，对所有敌人造成 5×X 点伤害。",
             {hit(up ? 7 : 5, 1, 1, DamagePattern::EnergyRounds, AllEnemies)}, false, true);
-        add("kv_cache_reuse", "KV 缓存复用", CardType::Power, TargetType::Self, CardPool::Shared, CardRarity::Uncommon,
+        add("kv_cache_reuse", "KV 缓存复用", CardType::Power, TargetType::Self, CardPool::BigFatFish, CardRarity::Uncommon,
             0, up ? "每当你量化 1 张牌时，获得 5 点护盾。" : "每当你量化 1 张牌时，获得 3 点护盾。",
             {status(BlockOnExhaust, up ? 5 : 3, Self)});
         add("api_limit_break", "API 破限", CardType::Skill, TargetType::Self, CardPool::Shared, CardRarity::Rare,

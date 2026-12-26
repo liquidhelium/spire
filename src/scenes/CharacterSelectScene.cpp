@@ -70,7 +70,7 @@ MenuItem* heroCard(CharacterId id, const std::string& deck, bool selected, bool 
     skin::code(*item, "HP " + std::to_string(profile.maxHp) + "   EN " + std::to_string(profile.maxEnergy),
                compact ? Vec2{352, roleY} : Vec2{x, 192}, compact ? 18.f : 22.f);
     if (!compact) skin::code(*item, "STARTER DECK", {x, 123}, 16);
-    skin::body(*item, deck, {x, compact ? 42.f : 74.f}, compact ? 16.f : 17.f, {484 - x, 62});
+    skin::body(*item, deck, {x, compact ? 42.f : 74.f}, compact ? 16.f : 17.f, {484 - x, 76});
 
     // Crop the transparent staging area so both silhouettes share a baseline.
     const auto path = big ? "characters/big_fat_fish/idle.png" : "characters/small_fat_fish/skill.png";

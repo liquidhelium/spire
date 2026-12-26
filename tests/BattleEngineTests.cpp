@@ -1874,12 +1874,12 @@ void testOfficialCatalogAndCharacters() {
         {"token_strike", "Token 冲击", Starter, Shared, Attack, 1, 1},
         {"firewall", "防火墙", Starter, Shared, Skill, 1, 1},
         {"shallow_thinking", "浅层思考", Starter, Shared, Skill, 0, 0},
-        {"hallucination_induction", "幻觉诱导", Uncommon, Shared, Attack, 0, 0},
+        {"hallucination_induction", "幻觉诱导", Uncommon, SmallFatFish, Attack, 0, 0},
         {"elastic_scaling", "弹性扩容", Common, Shared, Skill, 1, 1},
-        {"quantized_compression", "量化压缩", Common, Shared, Skill, 1, 1},
+        {"quantized_compression", "量化压缩", Common, BigFatFish, Skill, 1, 1},
         {"hot_patch", "热补丁", Common, Shared, Skill, 1, 1},
         {"concurrency_flood", "并发洪流", Uncommon, Shared, Attack, -1, -1},
-        {"kv_cache_reuse", "KV 缓存复用", Uncommon, Shared, Power, 0, 0},
+        {"kv_cache_reuse", "KV 缓存复用", Uncommon, BigFatFish, Power, 0, 0},
         {"api_limit_break", "API 破限", Rare, Shared, Skill, 0, 0},
     };
     Fight sample({"firewall"});
@@ -1905,24 +1905,32 @@ void testOfficialCatalogAndCharacters() {
     for (auto id : {CharacterId::BigFatFish, CharacterId::SmallFatFish}) {
         const bool big = id == CharacterId::BigFatFish;
         AdventureRun run({.character = id});
-        std::vector<std::string> deck(4, "token_strike");
-        deck.insert(deck.end(), 4, "firewall");
-        deck.push_back("shallow_thinking");
-        deck.push_back(big ? "prompt_jailbreak" : "data_poisoning");
+        const std::vector<std::string> deck = big
+            ? std::vector<std::string>{"token_strike", "token_strike", "token_strike",
+                "firewall", "firewall", "firewall", "firewall",
+                "prompt_jailbreak", "compute_recoil", "moe_sparse_activation"}
+            : std::vector<std::string>{"token_strike", "token_strike", "token_strike", "token_strike",
+                "firewall", "firewall", "firewall", "shallow_thinking",
+                "data_poisoning", "closed_source_collapse"};
         TEST_CHECK(run.masterDeck() == deck && run.maxHp() == (big ? 80 : 70));
         auto* battle = run.enterNode(run.availableNextNodes().at(0));
         TEST_CHECK(battle && battle->players().front().energy == 3 && battle->players().front().name == (big ? "大肥鱼" : "小肥鱼"));
         const auto& pool = rewardPool(id);
         std::set<std::string> unique(pool.begin(), pool.end());
-        TEST_CHECK(unique.size() == pool.size() && pool.size() == (big ? 16u : 15u));
+        TEST_CHECK(unique.size() == pool.size() && pool.size() == (big ? 15u : 13u));
         for (const auto& e : expected) {
-            const bool eligible = e.rarity != Starter && (e.pool == Shared || e.pool == (big ? BigFatFish : SmallFatFish));
+            const std::string_view cardId{e.id};
+            const bool eligible = e.rarity != Starter &&
+                (e.pool == (big ? BigFatFish : SmallFatFish) ||
+                 (e.pool == Shared &&
+                  (cardId == "elastic_scaling" || cardId == "hot_patch" ||
+                   cardId == "concurrency_flood" || cardId == "api_limit_break")));
             TEST_CHECK(unique.contains(e.id) == eligible);
         }
         TEST_CHECK(unique.contains("data_poisoning") == !big);
         std::array<int, 3> counts{};
         for (const auto& key : pool) ++counts[static_cast<std::size_t>(registry.find(key)->rarity) - 1];
-        TEST_CHECK(counts == (big ? std::array{6, 6, 4} : std::array{7, 5, 3}));
+        TEST_CHECK(counts == (big ? std::array{6, 5, 4} : std::array{6, 4, 3}));
         std::mt19937_64 rng(2718);
         std::array<int, 3> first{};
         std::set<std::string> seen;

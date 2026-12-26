@@ -55,9 +55,14 @@ std::optional<EnemyIntent> ReactiveBruteAI::refreshIntentOnStateChange(const Bat
 }
 
 std::vector<std::string> starterDeck(CharacterId id) {
+    if (id == CharacterId::BigFatFish) {
+        return {"token_strike", "token_strike", "token_strike",
+                "firewall", "firewall", "firewall", "firewall",
+                "prompt_jailbreak", "compute_recoil", "moe_sparse_activation"};
+    }
     return {"token_strike", "token_strike", "token_strike", "token_strike",
-            "firewall", "firewall", "firewall", "firewall", "shallow_thinking",
-            characterProfile(id).signatureCard};
+            "firewall", "firewall", "firewall", "shallow_thinking",
+            "data_poisoning", "closed_source_collapse"};
 }
 
 const std::vector<std::string>& rewardPool(CharacterId id) {
@@ -65,7 +70,7 @@ const std::vector<std::string>& rewardPool(CharacterId id) {
         "moe_sparse_activation", "zero_cost_distillation", "compute_recoil",
         "deep_thinking", "reasoning_burst", "reverse_proxy",
         "machine_redundancy", "physical_disconnect", "on_premise",
-        "hallucination_induction", "elastic_scaling", "quantized_compression",
+        "quantized_compression", "elastic_scaling",
         "hot_patch", "concurrency_flood", "kv_cache_reuse",
         "api_limit_break",
     };
@@ -73,8 +78,8 @@ const std::vector<std::string>& rewardPool(CharacterId id) {
         "attention_retrieval", "context_rollback", "data_poisoning",
         "closed_source_collapse", "open_source_prosperity", "open_source_fission",
         "continuous_finetuning", "weight_leak", "hallucination_induction",
-        "elastic_scaling", "quantized_compression", "hot_patch",
-        "concurrency_flood", "kv_cache_reuse", "api_limit_break",
+        "elastic_scaling", "hot_patch", "concurrency_flood",
+        "api_limit_break",
     };
     return id == CharacterId::BigFatFish ? big : small;
 }
@@ -361,9 +366,11 @@ void AdventureRun::populateStationOffers(StationState& station, const MapNode& n
     };
     const auto addRandomCard = [&](MerchantId merchant, CardRarity rarity, int slot, int price) {
         std::vector<std::string> candidates;
-        for (const auto& id : rewardPool(config_.character)) {
-            const auto* def = registry_.find(id);
-            if (!def || def->rarity != rarity) continue;
+        const auto heroPool = config_.character == CharacterId::BigFatFish
+            ? CardPool::BigFatFish : CardPool::SmallFatFish;
+        for (const auto* def : registry_.listCards(false)) {
+            if (!def || def->upgraded || def->pool != heroPool || def->rarity != rarity) continue;
+            const auto& id = def->id;
             const bool listed = std::any_of(station.offers.begin(), station.offers.end(), [&](const StationOffer& offer) {
                 return offer.merchant == merchant && offer.kind == OfferKind::Card && offer.targetId == id;
             });
@@ -406,7 +413,9 @@ void AdventureRun::populateStationOffers(StationState& station, const MapNode& n
             .merchant = MerchantId::CatGirl,
             .targetId = "banana_box",
             .title = "香蕉盲盒",
-            .description = "等概率获得幻觉诱导、热补丁或 KV 缓存复用 1 张",
+            .description = config_.character == CharacterId::BigFatFish
+                ? "等概率获得热补丁、量化压缩或 KV 缓存复用 1 张"
+                : "等概率获得热补丁、幻觉诱导或注意力检索 1 张",
             .price = 35,
             .remainingStock = 1,
         });
@@ -600,14 +609,17 @@ StationCommandResult AdventureRun::buyOffer(std::string_view offerId, std::optio
         break;
     }
     case OfferKind::BananaBox: {
-        static constexpr std::array<const char*, 3> kMysteryPool = {
-            "hallucination_induction",
-            "hot_patch",
-            "kv_cache_reuse",
+        static constexpr std::array<const char*, 3> kBigMysteryPool = {
+            "hot_patch", "quantized_compression", "kv_cache_reuse",
         };
+        static constexpr std::array<const char*, 3> kSmallMysteryPool = {
+            "hot_patch", "hallucination_induction", "attention_retrieval",
+        };
+        const auto& mysteryPool = config_.character == CharacterId::BigFatFish
+            ? kBigMysteryPool : kSmallMysteryPool;
         auto rng = shopRng(config_, activeStation_->nodeId, targetOffer->merchant, 2);
-        const auto pick = std::uniform_int_distribution<std::size_t>(0, kMysteryPool.size() - 1)(rng);
-        const std::string drawnId = kMysteryPool[pick];
+        const auto pick = std::uniform_int_distribution<std::size_t>(0, mysteryPool.size() - 1)(rng);
+        const std::string drawnId = mysteryPool[pick];
         masterDeck_.push_back(drawnId);
         const auto* def = registry_.find(drawnId);
         const std::string drawnName = def ? def->name : drawnId;
