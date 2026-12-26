@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage and verify runtime-only assets for spire-project.
 
-Follows GEMINI.md Section 6 & Section 7:
+Act 1 runtime staging pipeline:
 - Stages clean runtime assets into assets/runtime/ without modifying source assets.
 - Generates assets/runtime/vfx/v2_lookup.json with stable ASCII keys.
 - Verifies all staged files, PNG dimensions, timeline durations, icon atlas bounds,
