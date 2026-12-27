@@ -34,7 +34,7 @@ from pygments.token import Number as dNu
 from pygments.token import Operator as dOp
 from pygments.token import String as dSt
 
-from report_content import COVER_MEMBERS, OUTPUT_DIR
+from report_content import CONTRIBUTIONS, COVER_MEMBERS, OUTPUT_DIR, SCORE_SHARE
 
 try:
     import win32com.client as wc
@@ -251,6 +251,28 @@ def dtitle():
  dtx(s,50,463,651,33,'选题三     /     C++20     /     Cocos2d-x 4.0',16,Dgray)
  dfig(s,charP[5],550,83,287,319,'大肥鱼');dfig(s,charP[6],709,230,222,204,'小肥鱼')
  dnotes(s, 15)
+
+
+def dteam():
+    s = dhead('项目概况    /    团队协作', '成员分工与分数分配')
+    highlights = {
+        'liquidhelium': ('工程架构与交互', '会话与界面分离、手牌动画、随机地图、Android 适配与跨端联机'),
+        'box-66': ('战斗引擎与冒险规则', '卡牌与遗物效果、关卡难度、角色卡池、规则测试与联机同步'),
+        'bobzrzr-gif': ('美术制作与联机玩法', '角色与敌人动作、特效与音效、场景整合、联机大厅与 iOS 移植'),
+    }
+    dcap(s, 58, 112, 170, '成员')
+    dcap(s, 260, 112, 488, '主要贡献')
+    dtx(s, 803, 112, 110, 28, '分数占比', 17.5, Dblue, True, 'c')
+    dline(s, 40, 151, 920, 151)
+    for i, (label, (account, _, _)) in enumerate(zip(COVER_MEMBERS, CONTRIBUTIONS)):
+        y = 152 + 112 * i
+        title, detail = highlights[account]
+        dtx(s, 58, y, 192, 110, label, 20, Dink, True)
+        dtx(s, 260, y + 16, 524, 36, title, 21, Dink, True)
+        dtx(s, 260, y + 55, 535, 34, detail, 16.5, Dgray)
+        dbox(s, 803, y + 23, 110, 64, SCORE_SHARE, z=29)
+        dline(s, 40, y + 111, 920, y + 111)
+    dnotes(s, 15)
 
 
 def droles():
@@ -522,7 +544,7 @@ def dplatform():
     dnotes(s, 25, '这两次跨端验证是在平衡调整前完成的，不代表新版协议已做同样的设备实测。鼠标和触摸的区别由界面处理。选择本地还是远端会话取决于房间身份，不取决于手机或电脑。|现场演示使用相同版本的两端，接入互通的局域网或 Tailscale 网络。房主创建房间，访客填房主的可达 IPv4 地址和同一端口。双方选角、准备后由房主开始战斗。')
 
 
-dsequence = [dtitle, droles, dneeds, darch, deffects, denemies, dlife, dturn, dsessions, dnetwork, dclose]
+dsequence = [dtitle, dteam, droles, dneeds, darch, deffects, denemies, dlife, dturn, dsessions, dnetwork, dclose]
 dappendix = [dmap, dplatform]
 
 

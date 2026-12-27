@@ -22,7 +22,7 @@ CHAPTERS = [
     '附录 D　联机操作与双机实测',
     '附录 E　构建环境与复现方法',
     '附录 F　工程记录与资料来源',
-    '附录 G　成员分工与 AI 辅助开发说明',
+    '附录 G　成员分工、分数分配与 AI 辅助开发说明',
 ]
 
 ABSTRACT = (
@@ -40,6 +40,7 @@ CONTRIBUTIONS = [
     ['bobzrzr-gif', '制作角色、敌人和特效，整理音效与配乐，集成第一章玩法和资源，实现局域网大厅、双人联机及 iOS 移植。', '6a59730\ndfde69b\n6e7d365'],
 ]
 
+SCORE_SHARE = f'1/{len(CONTRIBUTIONS)}'
 _members = json.loads(Path(ROSTER).read_text(encoding='utf-8-sig')) if ROSTER else {}
 COVER_MEMBERS = [_members[account] if ROSTER else account for account, _, _ in CONTRIBUTIONS]
 
@@ -343,10 +344,11 @@ REPORT = [
   'MiSans 按小米官方条款使用（https://hyperos.mi.com/font/zh/download/）。得意黑（Smiley Sans）和 Chakra Petch 采用 SIL Open Font License 1.1。',
   'Cocos2d-x 4.0（MIT）、libuv（主体为 MIT）等开源依赖各按其许可使用。引擎来源见 packages/cocos2d-x/xmake.lua，资源清单见 docs/asset_manifest.json。'],
  [14,
-  '##G.1　成员分工',
-  ('t', '表 G.1　按 Git 提交记录整理的成员贡献', [24, 61, 15],
-   [['成员与账号' if ROSTER else 'GitHub 账号', '主要工作', '代表提交'],
-    *[[f'{label}\n{account}' if ROSTER else account, work, commits]
+  '##G.1　成员分工与分数分配',
+  '小组三人平均分配项目分数，每人占 1/3。表 G.1 按 Git 提交记录列出各成员的主要工作。',
+  ('t', '表 G.1　成员贡献与分数占比', [22, 51, 14, 13],
+   [['成员与账号' if ROSTER else 'GitHub 账号', '主要工作', '代表提交', '分数占比'],
+    *[[f'{label}\n{account}' if ROSTER else account, work, commits, SCORE_SHARE]
       for label, (account, work, commits) in zip(COVER_MEMBERS, CONTRIBUTIONS)]]),
   '##G.2　小组 AI 辅助开发说明',
   '本组使用 omp、Antigravity 和 Codex 辅助编写和审查代码，涉及战斗结算与冒险地图（src/game）、会话与联机同步（src/session、src/net）、界面交互与音频（src/scenes、src/platform），以及构建和移动端适配（xmake.lua、android、ios）。',
