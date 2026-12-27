@@ -36,11 +36,10 @@ private:
     MainMenuDecorations* decor_ = nullptr;
     cocos2d::Sprite* title_ = nullptr;
     cocos2d::Vec2 entranceMargin_;
-    std::array<cocos2d::Sprite*, 4> items_{};
+    std::array<cocos2d::Sprite*, 3> items_{};
     float entranceTime_ = 0.0f;
     int hovered_ = -1;
     int pressed_ = -1;
-    int clicked_ = -1;
 };
 
 } // namespace spire

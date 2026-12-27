@@ -13,6 +13,7 @@ namespace spire {
 enum class BattleMode {
     Solo,
     Coop,
+     DebugSolo,
 };
 
 using game::CharacterId;
@@ -23,17 +24,19 @@ struct DebugBattleConfig {
     bool useTrialDeck = false;
     std::uint64_t seed = 2026ULL;
     std::vector<std::vector<std::string>> customDecks;
+ 
+     [[nodiscard]] bool isDebug() const { return mode != BattleMode::Solo; }
 
     // Canonical slot layout shared by the picker and editor; custom decks belong
     // to a player slot, not to a character's reward pool.
     void normalizePlayerSlots() {
         if (characters.empty()) characters.push_back(CharacterId::BigFatFish);
-        characters.resize(mode == BattleMode::Solo ? 1u : 2u, CharacterId::SmallFatFish);
+         characters.resize(mode == BattleMode::Coop ? 2u : 1u, CharacterId::SmallFatFish);
         customDecks.resize(characters.size());
     }
 
     [[nodiscard]] bool hasCustomDeck(std::size_t player) const {
-        return player < customDecks.size() && !customDecks[player].empty();
+         return isDebug() && player < customDecks.size() && !customDecks[player].empty();
     }
 
     [[nodiscard]] std::vector<std::string> startingDeck(std::size_t player, const game::CardRegistry& registry) const {

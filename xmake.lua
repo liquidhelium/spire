@@ -78,6 +78,7 @@ target("spire_assets")
         for _, dir in ipairs({"main-menu", "cards", "characters", "enemies", "backgrounds", "relics", "bgm", "fonts"}) do
             sync_dir(path.join(assets, dir), path.join(resources, dir))
         end
+        sync_dir(path.join(assets, "licenses"), path.join(resources, "licenses", "spire"))
         for _, dir in ipairs({"actors", "vfx", "icons", "sfx"}) do
             sync_dir(path.join(assets, "runtime", dir), path.join(resources, dir))
         end
@@ -99,6 +100,8 @@ target("spire")
     after_build(function(target)
         local engine = target:pkg("cocos2d-x")
         os.cp(path.join(engine:installdir(), "bin", "*.dll"), target:targetdir())
+        os.cp(path.join(engine:installdir(), "share", "cocos2d-x", "licenses", "*.txt"),
+              path.join(target:targetdir(), "Resources", "licenses"))
     end)
 
 target("spire_tests")

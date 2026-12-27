@@ -63,7 +63,7 @@ DeckBuilderScene* DeckBuilderScene::create(DebugBattleConfig config, session::Se
 }
 
 bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::SessionFactory sessions) {
-    if (!Scene::init() || !sessions) return false;
+     if (!config.isDebug() || !Scene::init() || !sessions) return false;
     config_ = std::move(config);
     sessions_ = std::move(sessions);
     config_.normalizePlayerSlots();
@@ -79,7 +79,7 @@ bool DeckBuilderScene::initWithConfig(DebugBattleConfig config, session::Session
     addChild(background_);
     addChild(root_);
     skin::traces(*root_);
-    skin::heading(*root_, "03 // DECK BUILDER", "自选开局卡牌");
+     skin::heading(*root_, "03 // DECK BUILDER", "调试模式 · 自选开局卡牌");
     root_->addChild(content_);
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
         EventListenerCustom::create(platform::viewportChanged, [this](EventCustom*) { layout(); }), this);

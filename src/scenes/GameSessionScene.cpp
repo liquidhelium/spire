@@ -5,6 +5,7 @@
 #include "scenes/Act1AssetCatalog.hpp"
 #include "scenes/Act1MapView.hpp"
 #include "scenes/AudioManager.hpp"
+#include "scenes/AudioSettings.hpp"
 #include "scenes/BattleSkin.hpp"
 #include "scenes/BattleStage.hpp"
 #include "scenes/CombatHud.hpp"
@@ -33,7 +34,6 @@
 #include "base/CCEventListenerKeyboard.h"
 
 #include <algorithm>
-#include <cmath>
 #include <iterator>
 #include <sstream>
 #include <utility>
@@ -394,12 +394,16 @@ void GameSessionScene::update(float dt) {
 
         if (snapshot_.round != update.snapshot.round || snapshot_.battleId != update.snapshot.battleId)
             hand_->reset();
-        if (snapshot_.phase != update.snapshot.phase && update.snapshot.phase == game::RunPhase::ChoosingNode) {
-            if (update.snapshot.completedNodes == 0) {
-                mapScrollY_ = -1.0f;
-                mapSelectedNodeId_.reset();
-                lastStationNodeId_ = -1;
-            }
+        if (update.accepted && update.snapshot.phase == game::RunPhase::ChoosingNode
+            && update.snapshot.completedNodes == 0) {
+            // Keep the previous encounter readable on the map, but never across runs.
+            logBattleId_.clear();
+            logLines_.clear();
+            nextEventIndex_ = 0;
+            logPage_ = 0;
+            mapScrollY_ = -1.0f;
+            mapSelectedNodeId_.reset();
+            lastStationNodeId_ = -1;
         }
         if (update.snapshot.phase == game::RunPhase::ChoosingReward && snapshot_.phase != game::RunPhase::ChoosingReward) {
             audio::AudioManager::instance().playSfx("reward_open");
@@ -699,47 +703,7 @@ void GameSessionScene::renderModal() {
         });
     }
     if (modal_ == ModalKind::Audio) {
-        skin::heading(pageRoot, "AUDIO  //  MIXER", "音量控制");
-        auto& mixer = audio::AudioManager::instance();
-        const auto channel = [&](bool music, float y) {
-            const bool muted = music ? mixer.isMusicMuted() : mixer.isSfxMuted();
-            const float gain = music ? mixer.musicVolume() : mixer.sfxVolume();
-            const auto accent = muted ? skin::muted : music ? skin::lime : skin::cyan;
-            skin::code(pageRoot, music ? "01   BGM" : "02   SFX", {52,y+56}, 17, accent);
-            skin::caption(pageRoot, music ? "音乐与环境声" : "战斗与界面音效", {52,y}, 27, 214)->setAnchorPoint({0,.5f});
-            const auto level = std::to_string(std::lround(gain*100)) + "%";
-            skin::caption(pageRoot, muted ? "已静音" : level, {1098,y+54}, 36, 140, accent)->setAnchorPoint({1,.5f});
-            auto* meter = skin::layer(pageRoot);
-            for (int i = 0; i < 20; ++i) {
-                const float x = 351.f + 26*i;
-                const float filled = muted ? 0 : std::clamp(20*gain-i, 0.f, 1.f);
-                meter->drawSolidRect({x,y-15}, {x+21,y+15}, skin::line);
-                if (filled > 0) meter->drawSolidRect({x,y-15}, {x+21*filled,y+15}, Color4F(accent));
-            }
-            for (int direction : {-1, 1}) {
-                addKey(*menu, direction < 0 ? "−10%" : "+10%", {direction < 0 ? 298.f : 919.f, y},
-                       {80,50}, [this, music, direction](Ref*) {
-                    auto& manager = audio::AudioManager::instance();
-                    if (music) manager.setMusicVolume(manager.musicVolume() + .1f*direction);
-                    else {
-                        manager.setSfxVolume(manager.sfxVolume() + .1f*direction);
-                        manager.playSfx("click");
-                    }
-                    refresh();
-                }, false, direction < 0 ? gain > 0 : gain < 1);
-            }
-            addKey(*menu, muted ? "取消静音" : "静音", {1037,y}, {126,50}, [this,music](Ref*) {
-                auto& manager = audio::AudioManager::instance();
-                if (music) manager.setMusicMuted(!manager.isMusicMuted());
-                else manager.setSfxMuted(!manager.isSfxMuted());
-                refresh();
-            }, muted);
-        };
-        channel(true, 526);
-        channel(false, 316);
-        const auto& track = audio::AudioManager::bgmSpec(mixer.currentBgmScene());
-        skin::code(pageRoot, "TRACK  //", {52,115}, 17);
-        skin::body(pageRoot, std::string(track.sceneName) + "   /   " + track.targetTitle, {176,115}, 19, {916,54});
+        addAudioSettings(pageRoot);
         return;
     }
 

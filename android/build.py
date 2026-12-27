@@ -118,13 +118,13 @@ def dex():
 
 def write_assets(apk):
     assets = ROOT / 'assets'
-    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics', 'bgm', 'fonts')]
+    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics', 'bgm', 'fonts', 'licenses')]
     dirs.extend(assets / 'runtime' / name for name in ('actors', 'vfx', 'icons', 'sfx'))
     cache = OUT / 'cards'
     cache.mkdir(exist_ok=True)
     for folder in dirs:
         for src in sorted(folder.rglob('*')):
-            if not src.is_file() or src.suffix not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp', '.ttf'}:
+            if not src.is_file() or src.suffix not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp', '.ttf', '.txt', '.csv'}:
                 continue
             name = 'assets/' + src.relative_to(folder.parent).as_posix()
             # Card crops are proportional. Frame atlases and character hit boxes use absolute pixels.

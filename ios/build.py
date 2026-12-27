@@ -276,7 +276,7 @@ def _optimize_png(src: Path, dst: Path, max_size: tuple[int, int] | None, quanti
 def stage_assets(app_dir: Path, cocos_dir: Path | None, keep_mp3: bool = False, quantize_png: bool = True):
     """Copy and size-optimize runtime assets into Spire.app for smooth SideStore sideloading."""
     assets = ROOT / 'assets'
-    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics', 'bgm', 'fonts')]
+    dirs = [assets / name for name in ('main-menu', 'cards', 'backgrounds', 'characters', 'enemies', 'relics', 'bgm', 'fonts', 'licenses')]
     dirs.extend(assets / 'runtime' / name for name in ('actors', 'vfx', 'icons', 'sfx'))
 
     png_cache = OUT / ('cache-png-q256' if quantize_png else 'cache-png-raw')
@@ -293,7 +293,7 @@ def stage_assets(app_dir: Path, cocos_dir: Path | None, keep_mp3: bool = False, 
         if not folder.is_dir():
             continue
         for src in sorted(folder.rglob('*')):
-            if not src.is_file() or src.suffix.lower() not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp', '.ttf'}:
+            if not src.is_file() or src.suffix.lower() not in {'.png', '.jpg', '.wav', '.json', '.mp3', '.webp', '.ttf', '.txt', '.csv'}:
                 continue
             rel = src.relative_to(folder.parent)
             if src.suffix.lower() == '.png' and (folder.name == 'cards' or (quantize_png and folder.name in quantize_folders)):

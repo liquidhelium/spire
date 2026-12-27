@@ -110,7 +110,7 @@ Scene* createOpeningScene(const DebugBattleConfig& config, const session::Sessio
 CharacterSelectScene* CharacterSelectScene::create(BattleMode mode, session::SessionFactory sessions) {
     DebugBattleConfig config;
     config.mode = mode;
-    if (mode == BattleMode::Solo) config.seed = newMapSeed();
+     if (mode != BattleMode::Coop) config.seed = newMapSeed();
     return create(std::move(config), std::move(sessions));
 }
 
@@ -144,8 +144,10 @@ bool CharacterSelectScene::initWithConfig(DebugBattleConfig config, session::Ses
     addChild(root_);
     skin::traces(*root_);
     skin::heading(*root_, "02 // CHARACTER", "角色选择");
-    skin::caption(*root_, config_.mode == BattleMode::Solo ? "1P   /   单人冒险" : "2P   /   本地双人调试",
-                  {1100, 726}, 22, 340, skin::cyan)->setAnchorPoint({1, .5f});
+     const char* mode = config_.mode == BattleMode::Solo ? "1P   /   单人冒险"
+                      : config_.mode == BattleMode::DebugSolo ? "调试模式   /   单人自由构筑"
+                                                             : "调试模式   /   同机双人";
+     skin::caption(*root_, mode, {1100, 726}, 22, 340, skin::cyan)->setAnchorPoint({1, .5f});
     root_->addChild(content_);
 
     _eventDispatcher->addEventListenerWithSceneGraphPriority(
@@ -213,15 +215,25 @@ void CharacterSelectScene::refresh() {
         status += config_.hasCustomDeck(i) ? " · 自选 " + std::to_string(config_.customDecks[i].size()) + " 张"
                                           : config_.useTrialDeck ? " · 试玩 16 张" : " · 标准 10 张";
     }
-    skin::caption(*content_, status, {52, 220}, 19, 1048, skin::cyan)->setAnchorPoint({0, .5f});
+     const bool debug = config_.isDebug();
+     skin::caption(*content_, status, {52, debug ? 220.f : 183.f}, 19, debug ? 1048.f : 640.f, skin::cyan)
+         ->setAnchorPoint({0, .5f});
     auto control = [&](const std::string& title, Vec2 center, Size size, const ccMenuCallback& cb, bool primary = false) {
         auto* item = skin::key(title, size, cb, primary);
         item->setPosition(center);
         menu->addChild(item);
     };
-    control("自选开局卡牌", {206, 161}, {308, 48}, [this](Ref*) {
-        scheduleRefresh([this] { return DeckBuilderScene::create(config_, sessions_); });
-    });
+     if (debug) {
+         control("自选开局卡牌", {206, 161}, {308, 48}, [this](Ref*) {
+             scheduleRefresh([this] { return DeckBuilderScene::create(config_, sessions_); });
+         });
+         control("重置为标准 10 张", {946, 161}, {308, 48}, [this](Ref*) {
+             if (refreshPending_) return;
+             for (auto& deck : config_.customDecks) deck.clear();
+             config_.useTrialDeck = false;
+             scheduleRefresh();
+         });
+     }
     if (coop) {
         control(config_.useTrialDeck ? "默认：随机试玩 16 张" : "默认：标准初始 10 张", {576, 161}, {372, 48}, [this](Ref*) {
             if (refreshPending_) return;
@@ -230,23 +242,18 @@ void CharacterSelectScene::refresh() {
             scheduleRefresh();
         });
     } else {
-        control("换一张地图  /  " + std::to_string(config_.seed), {576, 161}, {372, 48}, [this](Ref*) {
+         const Vec2 mapPosition = debug ? Vec2{576, 161} : Vec2{914, 183};
+         control("换一张地图  /  " + std::to_string(config_.seed), mapPosition, {372, 48}, [this](Ref*) {
             if (refreshPending_) return;
             audio::AudioManager::instance().playSfx("click");
             config_.seed = newMapSeed();
             scheduleRefresh();
         });
     }
-    control("重置为标准 10 张", {946, 161}, {308, 48}, [this](Ref*) {
-        if (refreshPending_) return;
-        for (auto& deck : config_.customDecks) deck.clear();
-        config_.useTrialDeck = false;
-        scheduleRefresh();
-    });
-    control("返回", {146, 66}, {188, 54}, [this](Ref*) {
-        scheduleRefresh([this] { return ModeSelectScene::create(sessions_); });
-    });
-    control(coop ? "进入双人调试" : "开始冒险", {958, 66}, {284, 54}, [this](Ref*) {
+     control(debug ? "返回调试菜单" : "返回模式选择", {146, 66}, {188, 54}, [this](Ref*) {
+         scheduleRefresh([this] { return ModeSelectScene::create(sessions_, config_.isDebug()); });
+     });
+     control(coop ? "开始双人战斗" : "开始冒险", {958, 66}, {284, 54}, [this](Ref*) {
         scheduleRefresh([this] { return createOpeningScene(config_, sessions_); });
     }, true);
 }

@@ -2,7 +2,13 @@
 
 单人冒险从本机出发，沿网络拓扑向上选择关卡。拖动或滚动地图查看路线，点选节点查看详情，确认后进入可达节点。
 
-基于 Cocos2d-x 4.0、C++20 和 xmake 的《Slay the Spire》式课程设计工程。当前包含双角色正式卡池、确定性战斗、第一章分支地图、奖励与结算，以及本地双人调试。
+基于 Cocos2d-x 4.0、C++20 和 xmake 的回合制卡组构筑课程项目。单人可以完成一章冒险，双人可以通过局域网合作完成一场战斗。
+
+## 直接运行
+
+- Windows：完整解压运行包，将 `spire.exe`、随附 DLL 和 `Resources/` 保持在同一目录，双击 `spire.exe`。缺少运行库时见下方「构建与运行」。
+- Android：在支持 arm64-v8a 的 Android 7.0 及以上设备上安装同版本的 `spire.apk`，横屏操作。
+- 主菜单选 `START` 进入单人冒险或局域网合作。`SETTINGS` 与局内「音量」共用音乐、环境声和音效设置。`ABOUT` 显示成员分工及素材来源。
 
 ## 架构
 
@@ -44,7 +50,7 @@ flowchart TD
 
 ## 冒险与卡牌操作
 
-从 `START` 选择单人冒险或本地双人调试，再选择角色。可以直接使用标准牌组，也可以按玩家自选开局卡牌。
+从 `START` 选择「单人冒险」或「局域网合作」。两者均按所选角色使用标准开局牌组。需要单人自由构筑或同机双人试玩时，使用模式页右下角的「调试模式」。调试用的自选牌组允许跨卡池和选择升级牌，不代表标准开局。
 
 单人冒险每局随机生成 16 层路线。选角时可点「换一张地图」，结算时可用同种子重开。第一层任选起点，之后沿连线前进。点击节点预览敌人和收益，再确认进入；问号可能是普通战或带商店的营火，进入后才揭晓。战后可选一张卡或跳过。精英可以绕开，第 9 层是遗物补给仓，第 15 层必有营火，下一层迎战首领。
 
@@ -89,17 +95,14 @@ Windows 上使用 `xmake apk`，不需要切换桌面的 `xmake f` 配置。该�
 - 点击开始、选角和确认；地图上下滑动、点选节点。将手牌拖到目标松开出牌；拖回手牌区或移出战场取消，卡牌回到原位。点按状态徽记查看说明，弹窗点「关闭」返回。手机系统手势区和刘海不参与画布布局，切后台会取消拖动并暂停声音。
 - 资源根目录直接映射到 APK 的 `assets/`，卡图缩到 512×768，角色、图集和特效保留原始像素坐标，音频保持未压缩以供 Android 按文件描述符读取。没有独立乐曲文件的场景沿用桌面的环境音。
 
-### iOS 侧载版（SideStore）
+### iOS 侧载版（历史版本）
 
-- **最新 IPA 直接下载（`5e1138e`，93.27 MB，arm64 未签名）**：[Spire.ipa](https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa)
-- **GitHub Release 页面**：[v0.1.0-ios](https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios)
-- 由 GitHub Actions `macos-latest`（`.github/workflows/ios-ipa.yml`）云端构建，无需本地 Mac 或付费开发者账号，可通过 SideStore 使用免费 Apple ID 侧载安装，并支持与 Windows / Android 进行局域网或 Tailscale 双人联机。
-- 完整安装与云端重编步骤见 [docs/IOS_SIDESTORE.md](docs/IOS_SIDESTORE.md)。
+本次手机端使用 Android。iOS 侧载包 `5e1138e` 使用旧版 v4 协议，不能与当前 v6 联机。保留 [SideStore 构建说明](docs/IOS_SIDESTORE.md)，不作为此次联机演示包。
 
 ## 当前规则内容
 
 - `CardRegistry::createOfficialRegistry()` 注册双角色 56 张基础/升级卡，含稀有度、卡池、X 费和插画路径元数据。
-- `RelicRegistry::createOfficialRegistry()` 注册 6 个正式遗物（大肥鱼初始 `自动备份`、小肥鱼初始 `预加载缓存`，以及 `前置堡垒机`、`涡轮散热扇`、`恶意载荷芯片`、`UPS备用电源`），覆盖战斗开始/回合开始/出牌/施加幻觉/回合结束/战斗结束 6 个触发时机；`AdventureRun` 默认装配角色初始遗物、跨战按装备顺序注入，并预留 `addRelic()` / `rollRelicRewards()` 供后续地图节点挂载（当前 `spire_tests` 共 94 项回归测试全通过）。
+- `RelicRegistry::createOfficialRegistry()` 注册 6 个正式遗物（大肥鱼初始 `自动备份`、小肥鱼初始 `预加载缓存`，以及 `前置堡垒机`、`涡轮散热扇`、`恶意载荷芯片`、`UPS备用电源`），覆盖战斗开始、回合开始、出牌、施加幻觉、回合结束和战斗结束。冒险中可通过精英战、补给仓或商店获得遗物，进入下一战时按装备顺序生效。
 - 显式 `uint64_t` 种子驱动洗牌、遭遇和奖励；支持抽牌堆、手牌、弃牌堆和量化堆。
 - 攻击、效果、穿透三类伤害；算力、幻觉、虚弱、易伤、留盾、反伤等状态。
 - 原子动作队列、触发顺序、战内选牌挂起、动态伤害预览和中文事件日志。
@@ -118,7 +121,7 @@ Windows 和 Android 可以互相建房、加入，进行双人单场合作战斗
 
 ### 操作路径与流程
 
-1. **进入联机大厅**：启动游戏 → `START` → 右下角 `局域网合作 (2P) · TCP 联机`。
+1. **进入联机大厅**：启动游戏 → `START` → `局域网合作`。
 2. **房主（P1）**在左侧确认监听端口（默认 `24680`），点击「创建房间」，再将 `IP:端口` 发给队友。
    - Windows 列出 1～4 个地址时，可点对应网卡旁的「复制」，也可点「复制当前地址」。
    - Android 端和列出超过 4 个地址的 Windows 端，先点「切换地址」选中目标，再点「复制当前地址」。只有一个地址时可直接复制。
@@ -134,3 +137,20 @@ Windows 和 Android 可以互相建房、加入，进行双人单场合作战斗
 - **协议版本不兼容 / 房间已满**：请使用相同版本；房间固定为 2 人，第三位访客会被拒绝并提示「房间已满」，不会挤掉已入房的 P2。
 
 新增卡牌从 `src/game/content/OfficialCards.cpp` 与规则效果接口入手，新增遗物从 `include/spire/game/battle/Relic.hpp` 与 `src/game/content/OfficialRelics.cpp` 入手；新增界面只消费快照，不应重新引入场景到可变规则对象的依赖。
+
+## 制作与素材说明
+
+项目组自行完成游戏美术、艺术设计与游戏代码，开发中使用了 AI 辅助。成员分工、代表提交、AI 涉及模块见[报告附录 G](docs/report/Spire-程序设计范式期末项目报告.pdf)。玩法参考 Mega Crit 的《Slay the Spire》。下列第三方内容的权利归各自权利人所有。
+
+- 引擎与网络：[Cocos2d-x 4.0](https://github.com/cocos2d/cocos2d-x) 及 [libuv](https://github.com/libuv/libuv) 主体采用 MIT 许可；附带组件分别遵循各自许可。引擎许可随构建包提供。
+- 界面字体：本软件使用小米 [MiSans](https://hyperos.mi.com/font/zh/download/)，按小米字体许可原样嵌入；[得意黑](https://github.com/atelier-anchor/smiley-sans) 与 [Chakra Petch](https://github.com/google/fonts/tree/main/ofl/chakrapetch) 采用 SIL OFL 1.1。字体声明和 libuv 许可见 [assets/licenses](assets/licenses/)。
+- 音效：团队合成及加工，并使用 [CC0 Sounds](https://cc0-sounds.exi.software/) 标注为 CC0 1.0 的素材，详见[音效来源与用途](assets/runtime/sfx/来源与用途.csv)。
+- 配乐仅供课程作业与课堂展示，不作为本项目的开放授权内容。下表按本地音频的专辑和演出者标签列出来源；公开分发前应移除未获分发授权的录音，游戏可使用环境声替代。
+
+| 原声专辑 | 署名 | 游戏内用途 |
+| --- | --- | --- |
+| Battlefield 1 | Johan Söderqvist、Patrik Andrén | 精英战、首领战、通关 |
+| War Thunder: Air Forces, Vol. 1 | Gaijin Entertainment | 算力垄断者战斗 |
+| FTL: Faster Than Light | Ben Prunty | 选角、地图、普通战与营火 |
+| Subnautica | Simon Chylinski | 主菜单、营火 |
+| Hades | Darren Korb、Ashley Barrett | 营火 |
