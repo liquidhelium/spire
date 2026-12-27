@@ -56,7 +56,7 @@ flowchart TD
 
 点击地图上的「牌组」「遗物」查看收藏。战斗日志按最新记录在前的顺序显示；「音量」可以分别调节或静音音乐和音效。按 `Esc` 返回，若有战斗选牌请求，仍需选牌才能继续。
 
-手牌在底部呈扇形展开，数量较多时自动收紧间距。悬停可抬起、转正并放大卡牌；按住可用牌拖入战场，松开打出。拖回手牌区或按右键取消。需要指定目标时会显示连线和目标标记。双人模式下可点击角色名牌或切换按钮，结束个人回合后会自动切换至仍可行动的队友。
+手牌在底部呈扇形展开，数量较多时自动收紧间距。悬停可抬起、转正并放大卡牌；按住可用牌拖入战场，松开打出。拖回手牌区或按右键取消。需要指定目标时会显示连线和目标标记。仅同机双人调试时可点击角色名牌或切换按钮，结束个人回合后会自动切换至仍可行动的队友。局域网合作时各自操作自己的角色。
 
 `BattleMotionPlan` 根据本次操作新增的战斗事件安排攻击、防御、技能、受击和倒地动作。`BattleSkin` 使用角色和敌人的原有透明动作图，以固定地面线对齐。动作播放结束后更新手牌、血量和能量，窗口按原比例缩放。
 
@@ -66,7 +66,7 @@ flowchart TD
 
 要求：Windows、xmake 3.0.8+、Visual Studio「使用 C++ 的桌面开发」工作负载（含 Windows SDK、CMake 3.18+ 和 Ninja）。官方 Cocos2d-x 4.0 Windows 预编译依赖为 32 位，因此工程默认使用 Windows x86。
 
-运行游戏还需要 [Visual C++ 2012 Update 4 x86 运行库](https://www.microsoft.com/zh-cn/download/details.aspx?id=30679)。如果测试通过但游戏启动报 `0xC0000135`，请检查 32 位 `MSVCR110.dll` 是否可用：`OpenAL32.dll` 和 `libmpg123.dll` 都依赖它。
+Windows 版静态链接 libuv 1.52.1，不使用引擎附带的调试版 `uv.dll`。若自行构建后缺少 `MSVCR110.dll`，请安装 [Visual C++ 2012 Update 4 x86 运行库](https://www.microsoft.com/zh-cn/download/details.aspx?id=30679)；缺少 `MSVCP140.dll` 或 `VCRUNTIME140.dll` 时安装 [Visual C++ v14 x86 运行库](https://aka.ms/vs/17/release/vc_redist.x86.exe)。64 位系统也需使用 x86 版本。
 
 ```powershell
 xmake -y
@@ -76,7 +76,7 @@ xmake build -y spire_tests
 xmake run spire_tests
 ```
 
-首次构建会从 GitHub 下载、校验并编译 Cocos2d-x，依赖存入 xmake 用户缓存；无需手工安装引擎或复制 DLL。`packages/cocos2d-x/` 仅包含包定义与构建适配。运行时美术按 `assets/cards/`、`characters/`、`enemies/`、`backgrounds/`、`relics/` 分类，并复制到可执行文件旁的 `Resources/`；原始参考、生成规范和旧版本保留在[素材库](assets/素材参考/README.md)，不会复制进游戏包。
+首次构建会从 GitHub 下载、校验并编译 Cocos2d-x 和 libuv，依赖存入 xmake 用户缓存；无需手工安装引擎。运行时美术按 `assets/cards/`、`characters/`、`enemies/`、`backgrounds/`、`relics/` 分类，并复制到可执行文件旁的 `Resources/`。课程源码包已包含构建所需的运行资源，无需重新生成。原始参考、生成规范和旧版本另存于[仓库素材库](https://github.com/liquidhelium/spire/tree/master/assets/素材参考)，不随课程包分发。
 
 Release：
 

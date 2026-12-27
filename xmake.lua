@@ -9,6 +9,8 @@ set_policy("network.mode","private")
 add_rules("mode.debug","mode.release")
 includes("packages/cocos2d-x/xmake.lua")
 add_requires("cocos2d-x 4.0.0",{system=false,build=true,configs={runtimes="MD"}})
+-- Cocos's Windows uv_a.lib imports a uv.dll that requires the non-redistributable debug CRT.
+add_requires("libuv v1.52.1", {system=false, build=true, configs={shared=false, runtimes="MD"}})
 
 -- A separate task leaves the desktop configuration and package cache untouched.
 task("apk")
@@ -46,7 +48,8 @@ target("spire_net")
     add_files("src/net/**.cpp")
     add_includedirs("include","src",{public=true})
     add_deps("spire_session")
-    add_packages("cocos2d-x")
+    add_defines("NOMINMAX")
+    add_packages("libuv")
 
 target("spire_assets")
     set_kind("phony")
@@ -95,11 +98,14 @@ target("spire")
     add_includedirs("include","src")
     add_deps("spire_net","spire_assets")
     add_packages("cocos2d-x")
+    add_linkorders("libuv", "uv_a")
     add_ldflags("/SUBSYSTEM:WINDOWS",{force=true})
     add_ldflags("/NODEFAULTLIB:LIBCMT",{force=true})
     after_build(function(target)
         local engine = target:pkg("cocos2d-x")
-        os.cp(path.join(engine:installdir(), "bin", "*.dll"), target:targetdir())
+        for _, dll in ipairs({"glew32.dll", "libmpg123.dll", "OpenAL32.dll", "zlib1.dll"}) do
+            os.cp(path.join(engine:installdir(), "bin", dll), target:targetdir())
+        end
         os.cp(path.join(engine:installdir(), "share", "cocos2d-x", "licenses", "*.txt"),
               path.join(target:targetdir(), "Resources", "licenses"))
     end)

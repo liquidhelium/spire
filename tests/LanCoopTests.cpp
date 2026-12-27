@@ -462,8 +462,8 @@ void lanRoomHandshakeCharacterReadyAndAuthority() {
     pollUntil(5000ms, "third client rejected with RoomFull", [&] {
         return third.view().disconnected;
     }, {&host, &guest, &third});
-    checkStage(!third.view().lastError.empty() || !third.view().disconnectReason.empty(),
-               "third client has error/disconnectReason");
+    checkStage(third.view().disconnectReason.find("房间已满") != std::string::npos,
+               "third client receives the room-full reason before TCP closes");
 
     pollFor(30ms, {&host, &guest});
     checkStage(host.phase() == LanRoomPhase::Lobby && guest.phase() == LanRoomPhase::Lobby

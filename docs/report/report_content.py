@@ -311,16 +311,15 @@ REPORT = [
   '以上版本及 Ninja。引擎提供的 Windows 预编译依赖为 32 位，构建目标采用 x86。首次构建需联网下载引擎及其依赖。',
   '在仓库根目录依次执行下列命令。前两条构建和启动窗口程序，退出游戏后再执行后两条，构建并运行测试。',
   ('code', 'xmake -y spire\nxmake run spire\nxmake build -y spire_tests\nxmake run spire_tests'),
-  '默认调试输出位于 build/windows/x86/debug/。运行交付包时，将 spire.exe、随包 DLL 和 Resources 目录保留在同一层级。若启动时提示缺少 '
-  'MSVCR110.dll，安装 Visual C++ 2012 Update 4 x86 运行库。',
+  '默认调试输出位于 build/windows/x86/debug/。Windows 版静态链接 libuv 1.52.1，不依赖调试版运行库。运行交付包时，将 spire.exe、随包 DLL 和 Resources 目录保留在同一层级。自行构建时所需的 x86 运行库见 README。',
   '##E.2　Android',
   '在 Windows 上另行准备 Android SDK Platform 35、Build Tools 35.0.0、NDK r27d、JDK 17 或 21、CMake 3.22 '
   '及以上版本、Ninja、Python 3.11 及以上版本和 Pillow 9.1 及以上版本。设置 ANDROID_HOME、ANDROID_NDK_HOME 和 JAVA_HOME，确保 '
   'curl、tar、python 及构建工具可从命令行调用。',
   '执行 xmake apk。脚本使用独立的构建目录，生成并校验调试签名包 build/android/spire.apk，不改变桌面端构建配置。安装目标为支持 arm64-v8a 的 Android 7.0 '
   '及以上设备。联机前使两端版本一致，允许可信网络中的游戏端口互访，按附录 D 操作。手机在对局期间应保持前台运行。',
-  '##E.3　iOS 历史版本',
-  '历史版本 5e1138e 提供了未签名的 Spire.ipa。ios/build.py 和工作流 ios-ipa.yml 用于在 macOS 上通过 Xcode 打包。本报告以 Windows 和 Android 为主，双机实测不含 iOS。'],
+  '##E.3　iOS 侧载',
+  'GitHub Release v0.1.0-ios 提供基于 d73c7d1 构建的未签名 Spire.ipa，采用联机协议 v6。使用 SideStore 重签名和安装的步骤见 docs/IOS_SIDESTORE.md。本次手机端提交 Android 包，双机实测不含 iOS。'],
  [13,
   '##F.1　版本与集成',
   '仓库：https://github.com/liquidhelium/spire。正文以随附源码为准，历史实测另注版本。游戏和测试共用 spire_game、spire_session 和 spire_net。',

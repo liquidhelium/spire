@@ -4,7 +4,7 @@
 
 ## 0. 预编译 IPA 下载（推荐）
 
-已通过 GitHub Actions `macos-latest` 为最新 `master` 分支构建好未签名 `arm64` 安装包（联机协议 **v6**，可与同版本 Windows / Android 跨端联机；课程现场演示移动端默认采用 Android）：
+GitHub Actions `macos-latest` 已为提交 `d73c7d1` 构建未签名 `arm64` 安装包（联机协议 **v6**，可与同版本 Windows / Android 跨端联机；课程现场演示移动端默认采用 Android）：
 
 - **直接下载 `Spire.ipa`**：https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa
 - **GitHub Release 页面**：https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios

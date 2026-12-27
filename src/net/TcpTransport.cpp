@@ -23,7 +23,8 @@ struct ExtraClient {
     uv_tcp_t handle{};
     uv_write_t writeReq{};
     uv_shutdown_t shutdownReq{};
-    std::vector<char> data;
+    std::vector<std::uint8_t> data;
+    std::uint64_t closeDeadline = 0;
     SharedState* state = nullptr;
     bool closing = false;
 };
@@ -77,8 +78,7 @@ struct SharedState : std::enable_shared_from_this<SharedState> {
         };
         closeHandle(server, serverInitialized);
         closeHandle(client, clientInitialized);
-        const auto extras = extraClients;
-        for (auto* extra : extras) {
+        for (auto* extra : extraClients) {
             closeExtraClient(extra);
         }
     }
@@ -191,10 +191,10 @@ void closeExtraClient(ExtraClient* extra) {
     }
 }
 
-void onExtraShutdown(uv_shutdown_t* request, int /*status*/) {
-    auto* extra = static_cast<ExtraClient*>(request->data);
-    if (!extra) return;
-    closeExtraClient(extra);
+void onExtraShutdown(uv_shutdown_t* request, int status) {
+    // A successful shutdown only sends FIN. Keep draining the guest's Hello
+    // until EOF: closing with unread input can reset TCP and lose RoomFull.
+    if (status < 0) closeExtraClient(static_cast<ExtraClient*>(request->data));
 }
 
 void afterExtraWrite(uv_write_t* request, int status) {
@@ -257,11 +257,15 @@ void onConnection(uv_stream_t* server, int status) {
                     return;
                 }
             }
-            raw->data.resize(rejectBytes.size());
-            std::memcpy(raw->data.data(), rejectBytes.data(), rejectBytes.size());
-            (void)uv_read_start(reinterpret_cast<uv_stream_t*>(&raw->handle), allocExtraBuffer, onExtraRead);
+            raw->closeDeadline = uv_now(&state->loop) + 5000;
+            if (uv_read_start(reinterpret_cast<uv_stream_t*>(&raw->handle), allocExtraBuffer, onExtraRead) != 0) {
+                closeExtraClient(raw);
+                return;
+            }
+            raw->data = std::move(rejectBytes);
             raw->writeReq.data = raw;
-            auto buffer = uv_buf_init(raw->data.data(), static_cast<unsigned int>(raw->data.size()));
+            auto buffer = uv_buf_init(reinterpret_cast<char*>(raw->data.data()),
+                                      static_cast<unsigned int>(raw->data.size()));
             if (uv_write(&raw->writeReq, reinterpret_cast<uv_stream_t*>(&raw->handle), &buffer, 1, afterExtraWrite) != 0) {
                 closeExtraClient(raw);
             }
@@ -302,6 +306,9 @@ public:
         if (keepAlive->inPoll) return;
         keepAlive->inPoll = true;
         uv_run(&keepAlive->loop, UV_RUN_NOWAIT);
+        for (auto* extra : keepAlive->extraClients) {
+            if (uv_now(&keepAlive->loop) >= extra->closeDeadline) closeExtraClient(extra);
+        }
         if (keepAlive->closing) uv_run(&keepAlive->loop, UV_RUN_DEFAULT);
         keepAlive->inPoll = false;
     }
