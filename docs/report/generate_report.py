@@ -34,7 +34,6 @@ from docx.enum.text import (
     WD_ALIGN_PARAGRAPH as Align,
     WD_TAB_ALIGNMENT,
     WD_TAB_LEADER,
-    WD_UNDERLINE,
 )
 from docx.oxml import OxmlElement as OX
 from docx.oxml.ns import qn
@@ -49,12 +48,12 @@ except ImportError:
 
 from report_content import ABSTRACT as abstract
 from report_content import CHAPTERS as chapters
+from report_content import COVER_MEMBERS, OUTPUT_DIR, ROSTER
 from report_content import REPORT as report
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = Path(__file__).resolve().parent
-wdpath = OUT / "Spire-程序设计范式期末项目报告.docx"
-pdfpath = OUT / "Spire-程序设计范式期末项目报告.pdf"
+wdpath = OUTPUT_DIR / "Spire-程序设计范式期末项目报告.docx"
+pdfpath = OUTPUT_DIR / "Spire-程序设计范式期末项目报告.pdf"
 
 ink = "161616"
 gray = "494949"
@@ -82,20 +81,14 @@ def newdoc():
  d=_orig_newdoc();hp=d.sections[0].header.paragraphs[0];hp.style='Normal';hp.paragraph_format.tab_stops.clear_all();hp.paragraph_format.tab_stops.add_tab_stop(Mm(bodyW-.6),WD_TAB_ALIGNMENT.RIGHT);return d
 
 
-def _orig_cover(d):
+def cover(d):
  titleline(d,'同　济　大　学',22,0,3,CN,True);titleline(d,'TONGJI  UNIVERSITY',12,0,98,CN)
  titleline(d,'程序设计范式期末项目报告',21,0,19,HEI,True)
  titleline(d,'Spire：联机卡组构筑冒险',24,0,12,HEI,True)
  titleline(d,'选题三',14,0,99,CN)
- for i,t in enumerate(['姓　　名','学　　号','学院专业']):
-  p=pf(d.add_paragraph(),32,align=Align.LEFT);p.paragraph_format.left_indent=Mm(30);addtxt(p,t+'　',14);r=addtxt(p,'　　　　　　　　　',14);r.underline=True
- titleline(d,'二〇二六年十二月',14,88,0,CN)
-
-
-def cover(d):
- _orig_cover(d)
- for p in d.paragraphs[-4:-1]:
-  p.paragraph_format.left_indent=Mm(23);p.paragraph_format.tab_stops.add_tab_stop(Mm(135),WD_TAB_ALIGNMENT.RIGHT);p.runs[-1].text='\t';p.runs[-1].underline=WD_UNDERLINE.SINGLE
+ titleline(d,'项目成员' if ROSTER else '项目成员（GitHub 账号）',14,0,12,CN)
+ titleline(d,'　·　'.join(COVER_MEMBERS),16,0,0,CN,True)
+ titleline(d,'二〇二六年十二月',14,118,0,CN)
 
 
 def tocpage(d):
@@ -136,7 +129,6 @@ def tblock(d,cap,widths,rows):
  for n,(rr,values) in enumerate(zip(tab.rows,rows)):
   trp=rr._tr.get_or_add_trPr();trp.append(el('cantSplit'))
   if n==0:trp.append(el('tblHeader'))
-  if cap.startswith('表 G.1') and n:rr.height=Mm(10)
   for j,(c,v) in enumerate(zip(rr.cells,values)):
    c.width=tab.columns[j].width;c.vertical_alignment=WD_CELL_VERTICAL_ALIGNMENT.CENTER
    p=pf(c.paragraphs[0],16,0,0,0,Align.LEFT);p.paragraph_format.widow_control=False

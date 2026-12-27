@@ -34,15 +34,16 @@ from pygments.token import Number as dNu
 from pygments.token import Operator as dOp
 from pygments.token import String as dSt
 
+from report_content import COVER_MEMBERS, OUTPUT_DIR
+
 try:
     import win32com.client as wc
 except ImportError:
     wc = None
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = Path(__file__).resolve().parent
-pptfile = OUT / "Spire-程序设计范式期末答辩.pptx"
-pppdf = OUT / "Spire-程序设计范式期末答辩.pdf"
+pptfile = OUTPUT_DIR / "Spire-程序设计范式期末答辩.pptx"
+pppdf = OUTPUT_DIR / "Spire-程序设计范式期末答辩.pdf"
 dcpp = CppLexer()
 
 PN = "0A1832"
@@ -115,8 +116,11 @@ enP = [
 ]
 
 def pstart():
- global pdeck,refsP
- pdeck=Presentation();pdeck.slide_width=PP(960);pdeck.slide_height=PP(540);pdeck.core_properties.title='Spire｜联机卡组构筑冒险';pdeck.core_properties.subject='同济大学 · 程序设计范式期末项目答辩';pdeck.core_properties.author='Spire 项目组';pdeck.core_properties.last_modified_by='Spire 项目组';pdeck.core_properties.comments='';pdeck.core_properties.keywords='C++20, OOP, Cocos2d-x, 跨平台, 双人合作';refsP=[]
+ global pdeck, speech
+ speech = Path(__file__).with_name('文字稿.txt').read_text(encoding='utf-8-sig').strip().split('\n\n')
+ if len(speech) != len(dsequence):
+  raise ValueError(f'文字稿应按正文顺序分为 {len(dsequence)} 段，段间空一行。')
+ pdeck=Presentation();pdeck.slide_width=PP(960);pdeck.slide_height=PP(540);pdeck.core_properties.title='Spire｜联机卡组构筑冒险';pdeck.core_properties.subject='同济大学 · 程序设计范式期末项目答辩';pdeck.core_properties.author='Spire 项目组';pdeck.core_properties.last_modified_by='Spire 项目组';pdeck.core_properties.comments='';pdeck.core_properties.keywords='C++20, OOP, Cocos2d-x, 跨平台, 双人合作'
 
 
 def paint(s,color):
@@ -189,10 +193,15 @@ def dhead(section,title):
  return s
 
 
-def dnotes(s,secs,script):
- label=f'建议用时：{secs} 秒' if len(pdeck.slides)<=len(dsequence) else '备答材料，按提问选讲'
- s.notes_slide.notes_text_frame.text=label+'\n\n'+script.strip().replace('|','\n\n')
- refsP.append((secs,script))
+def dnotes(s, secs, extra=''):
+ index = len(pdeck.slides) - 1
+ if index < len(speech):
+  text = f'建议用时：{secs} 秒\n\n{speech[index]}'
+  if extra:
+   text += '\n\n备答（不计入正文）：\n' + extra
+ else:
+  text = '备答材料，按提问选讲\n\n' + extra
+ s.notes_slide.notes_text_frame.text = text.replace('|', '\n\n')
 
 
 def dbox(s,x,y,w,h,ttl,sub=None,col=Dblue,z=19,sz=16.5,fill=None,edge=None,al='c',pad=11):
@@ -238,9 +247,10 @@ def dtitle():
  dtx(s,48,238,504,63,'联机卡组构筑冒险',41,Dink,True)
  dline(s,50,323,487,323,Dline,1.5)
  dtx(s,50,335,480,76,'单人冒险与双人合作，共用一套战斗规则',21.5,Dink)
+ dtx(s,50,412,490,30,'   /   '.join(COVER_MEMBERS),17,Dgray)
  dtx(s,50,463,651,33,'选题三     /     C++20     /     Cocos2d-x 4.0',16,Dgray)
  dfig(s,charP[5],550,83,287,319,'大肥鱼');dfig(s,charP[6],709,230,222,204,'小肥鱼')
- dnotes(s,20,'Spire 是一款回合制卡牌游戏。一个人玩，可以沿着地图闯关，逐步构筑自己的牌组。两个人玩，可以在不同设备上一起打怪。今天主要介绍这两种玩法背后共用的战斗系统。')
+ dnotes(s, 15)
 
 
 def droles():
@@ -278,7 +288,7 @@ def droles():
             y = 370 + 47 * i
             dtx(s, x, y, 97, 40, label, 17, Dink, True)
             dtx(s, x + 104, y, 324, 40, detail, 16.5, Dgray)
-    dnotes(s, 45, '同样是三点能量，大肥鱼看自己有多少盾，小肥鱼看敌人身上有没有幻觉。大肥鱼先叠十点盾，再用算力反冲打十点伤害，盾还在。小肥鱼先投毒，闭源崩塌就能多打一次，剩下一点能量还能打防火墙。大肥鱼打赢能回血，小肥鱼首回合多抽两张，更容易凑齐这套牌。选题三的七项基础功能都已完成。'
+    dnotes(s, 41, '从 START 进入单人冒险或局域网合作。单人使用角色标准牌组；同机双人和自由组牌从模式页的“调试模式”进入。主菜单的 SETTINGS 调音量，ABOUT 查看来源。'
            '|演示选角与出牌：两人的标准开局各 10 张，基础每回合抽 5 张，小肥鱼首回合抽 7 张。按实际手牌选例，双方起初无盾、无状态。两组牌每张均为 1 费。数据投毒打 5 点，闭源崩塌打两次 6 点，合计 17 点。若不再叠加，3 层幻觉在敌人行动前依次扣 3、2、1 点生命，另计。'
            '|战后选牌与双人试玩共用一套筛选规则：按角色从注册表取专属牌和共用牌，排除初始稀有度和升级版。商店随机卡位只卖角色专属牌。'
            '|演示构筑与遗物：战后从三张牌中选一张，下一战查看牌组。28 种基础牌另有 28 种升级版。若获得涡轮散热扇，同回合打出第三张攻击牌可获得 4 点盾；若装备 UPS 备用电源，结束回合时没有盾则获得 3 点盾。连同开战触发的预加载缓存，可以展示多个时机。'
@@ -300,7 +310,7 @@ def dneeds():
         dtx(s, 40, y, 399, 108, need, 21.5, Dink)
         dar(s, 435, y + 54, 486, y + 54, Darr)
         dtx(s, 529, y, 391, 108, choice, 21.5, Dblue, True)
-    dnotes(s, 35, '我们希望玩家既能一个人连续闯关，也能和朋友合作。两种玩法里，出牌和回合的规则是一致的，所以我们先把一场战斗单独做出来。|卡牌和敌人会越来越多，它们各自的特点可以分开写。至于玩家用手机还是电脑，影响的是怎样操作、怎样连接，不应该改变战斗结果。')
+    dnotes(s, 27)
 
 
 def darch():
@@ -351,7 +361,7 @@ def darch():
         node(x, 482, label, Dteal)
         dar(s, x, 432 if x == mid else 446, x, 457, Dteal, 1.8)
 
-    dnotes(s, 40, '先看最下面的绿色区域。一场战斗里，卡牌、敌人和遗物都由战斗引擎组织起来。往上看，单人把多场战斗串成一次冒险，双人则一起打一场。两种玩法用的是同一套战斗规则。|再往上是会话。单人操作在本机处理。联机时，访客的操作通过网络交给房主，房主把双方的操作交给本地会话结算。最上面的游戏场景负责接收操作、显示战况。接下来先看绿色区域。')
+    dnotes(s, 22)
 
 
 def deffects():
@@ -369,7 +379,7 @@ def deffects():
     dsource(s, 42, 404, 467, 91, '''std::vector<std::shared_ptr<const IEffect>>
     effects;''', 17.4, 24)
     dtx(s, 548, 402, 377, 94, '组合已有的效果就能做新牌，\n引擎不用逐个判断卡名。', 19, Dink, ls=30)
-    dnotes(s, 40, '这三张牌的第一步都是攻击，第二步分别是施加易伤、施加幻觉或抽牌。先攻击再施加易伤，所以提示词越狱本身不会吃到这次易伤的加成。我们没有为每张牌写一个子类，而是让卡牌保存一组有顺序的效果。|vector 保留先后顺序。shared_ptr 允许多份定义共享效果，const 限制通过这个指针修改效果。引擎把本次出牌者、目标和消耗的能量交给各个效果的 enqueue，再执行队列中的动作。遇到需要选牌的动作，队列会暂停，等玩家选好再继续。')
+    dnotes(s, 27, '引擎把本次出牌者、目标和消耗的能量交给各个效果的 enqueue，再执行队列中的动作。遇到需要选牌的动作，队列会暂停，等玩家选好再继续。')
 
 
 def denemies():
@@ -389,7 +399,7 @@ def denemies():
         dtx(s, 45, y, 180, 54, label, 18, color, True)
         dsource(s, 230, y, 685, 54, code, 18, 24, color)
     dtx(s, 45, 486, 870, 37, 'EnemyIntent 用 std::variant 保存一种行动，攻击和给队友加盾各有自己的参数。', 16.5, Dgray)
-    dnotes(s, 40, '哨兵按顺序选招，达里奥还要观察生命和阶段。引擎通过 IEnemyAI 调用虚函数 decideIntent，拿到下一招并提前展示。玩家把达里奥打到半血或以下，他还活着时，refreshIntentOnStateChange 会把预告改成终极封号令。若在敌方回合因幻觉或反伤跨线，则保留已预告的招式，下一轮才转阶段。'
+    dnotes(s, 30, '玩家把达里奥打到半血或以下，他还活着时，refreshIntentOnStateChange 会把预告改成终极封号令。若在敌方回合因幻觉或反伤跨线，则保留已预告的招式，下一轮才转阶段。'
            '|下面两行分别取自选招和执行环节。EnemyIntent 的 payload 用 std::variant 表示五种行动之一。攻击有目标、伤害和次数，给队友加盾只需目标和盾值。实际行动时，std::visit 按类型调用对应的处理逻辑。增加使用已有招式的新策略，不用改回合循环。')
 
 
@@ -407,7 +417,7 @@ def dlife():
     std::monostate, game::AdventureRun,
     StandaloneBattle>;''', 17.4, 24)
     dtx(s, 551, 394, 375, 108, '本地会话只有三种状态：\n空闲、冒险或独立战斗。', 19, Dink, ls=30)
-    dnotes(s, 43, '现在往外看，谁拥有这场战斗？单人冒险用 AdventureRun 保存路线和牌组。进入战斗节点时，它用 unique_ptr 独占当前战斗。战后收回剩余生命，释放这场战斗，临时升级过的手牌也不会跟到下一关。|合作模式不需要地图，房主直接组织一场独立战斗。两条线表示两种持有方式，并不同时存在。这一点写在左下角的 variant 里，切换模式时旧对象随之销毁。')
+    dnotes(s, 22, 'AdventureRun 用 unique_ptr 独占当前战斗。图中两条线表示两种持有方式，并不同时存在。这一点写在左下角的 variant 里，切换模式时旧对象随之销毁。')
 
 
 def dturn():
@@ -423,7 +433,7 @@ def dturn():
         dbox(s, 637, y, 280, 64, result, col=color, z=19)
     dline(s, 42, 412, 918, 412)
     dtx(s, 42, 433, 876, 56, '每名玩家分别记录是否结束行动，单人和双人就能用同一条回合规则。', 19.5, Dink)
-    dnotes(s, 30, '战斗引擎保存一组玩家，每名玩家独立记录自己的行动状态。甲点了结束，不会把乙的回合一起结束。只要还有活着的玩家没有结束，就留在玩家阶段。|这条规则同样适用于单人。这里关心的是有几个人在行动，不关心他们用了几台设备。设备之间的事交给下一层。')
+    dnotes(s, 16)
 
 
 def dsessions():
@@ -441,7 +451,7 @@ def dsessions():
         dbox(s, 360, y, 275, 88, role, kind, color, 19, 17)
         dtx(s, 672, y, 252, 88, route, 18.2, Dink)
     dtx(s, 42, 461, 878, 50, '进入战斗时选好会话，出牌时就不需要区分本机还是网络。', 20, Dblue, True)
-    dnotes(s, 40, '画面使用 IGameSession 提交操作，再取回更新。提交和取结果分开，是因为访客可能需要等一段时间，也可能收到队友引起的变化。|单人开局时，选角界面调用传入的工厂函数创建本地会话。联机时，房主画面通过 HostLocalSession 提交，访客通过 RemoteGameSession 发送请求。两边的请求都交给房主的 HostGameSession，由它校验席位，再交给 LocalGameSession 结算。')
+    dnotes(s, 20, '单人开局时，选角界面调用传入的工厂函数创建本地会话。联机时，房主画面通过 HostLocalSession 提交，访客通过 RemoteGameSession 发送请求。两边的请求都交给房主的 HostGameSession，由它校验席位，再交给 LocalGameSession 结算。')
 
 
 def dnetwork():
@@ -451,7 +461,7 @@ def dnetwork():
             dtx(s, x, 105, 421, 39, label, 19.5, color, True, 'c')
             dfig(s, screen.crop((left, 39, left + 915, 689)), x, 154, 421, 299, label + '实测截图')
     dtx(s, 40, 464, 880, 54, '早期版本双窗口实测：敌人生命值相同，底部手牌不同。', 19, Dink, False, 'c')
-    dnotes(s, 36, '这是早期版本的桌面双窗口联调。两边的敌人生命一致，房主手中有浅层思考，访客没有。截图用于比较双方视角，当前版本已为联机角色装配初始遗物，小肥鱼标准开局首回合抽 7 张。|房主逐个处理操作，按接收者移除队友的手牌、抽牌堆和弃牌堆，再分发战况。假如双方都要攻击同一目标，先到的攻击已将其击败，后到的出牌会被拒绝。目标校验在扣能量和移走手牌之前，后出手的人不会损失牌和能量。')
+    dnotes(s, 27, '截图只用于比较两端视角。当前版本已为联机角色装配初始遗物，小肥鱼标准开局首回合抽 7 张。房主按接收者移除队友的手牌、抽牌堆和弃牌堆明细，再分发战况。|Windows 和 Android 交换房主的双机实测对应 23f1bdd，见备答页 A2，不是第 6 版协议的双机实测。')
 
 
 def dclose():
@@ -466,7 +476,7 @@ def dclose():
             dtx(s, x + 26, 211 + 53 * i, 370, 44, text, 19, Dink)
     dline(s, 43, 433, 917, 433)
     dtx(s, 43, 449, 874, 55, '要重新设计的是两个人如何一起闯关，不必重写每一场战斗。', 21, Dink, True, 'c')
-    dnotes(s, 34, '最后用一个还没有实现的玩法，看看这样的划分有什么用。现在双人能合作打完一场战斗，但冒险只保存一名角色的进度。|如果要让两个人一起走完整张地图，我们得重新设计选路、奖励和进度同步，也要扩展界面和协议。好在两个人怎样出牌、敌人怎样行动，都已经有了。这就是把战斗和玩法分开带来的好处。')
+    dnotes(s, 23)
 
 
 def dmap():
