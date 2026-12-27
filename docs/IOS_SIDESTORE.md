@@ -2,13 +2,13 @@
 
 本项目无需本地 Mac 或付费苹果开发者账号：通过在 GitHub Actions 的 `macos-latest` 云端构建机上编译未签名 `arm64` IPA，再使用 iPhone 上的 **SideStore** 重签名侧载即可游玩，并支持与 Windows / Android 进行局域网或 Tailscale 跨平台双人联机。
 
-## 0. 历史 IPA
+## 0. 预编译 IPA 下载（推荐）
 
-课程演示的移动端采用 Android。下列旧包为协议 v4，不可与当前 v6 的 Windows 或 Android 混用。跨端联机需从相同提交构建。
+已通过 GitHub Actions `macos-latest` 为最新 `master` 分支构建好未签名 `arm64` 安装包（联机协议 **v6**，可与同版本 Windows / Android 跨端联机；课程现场演示移动端默认采用 Android）：
 
-- **历史版本**：`5e1138e`，93.27 MB，arm64 未签名
+- **直接下载 `Spire.ipa`**：https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa
 - **GitHub Release 页面**：https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios
-- **SHA-256**：`ef675821a8ceeeb6ade76ee50551fd6128639d25ad80a36d6871f5155baa1cd3`
+- **版本与校验**：`d73c7d1`（93.29 MB，arm64 未签名），SHA-256 `8ab7fafe503650c6d8953b6629e5a7b0fa43691358e642ee19a1ce4c5e2d51bf`
 
 ## 1. 触发云端构建
 

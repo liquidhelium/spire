@@ -95,9 +95,13 @@ Windows 上使用 `xmake apk`，不需要切换桌面的 `xmake f` 配置。该�
 - 点击开始、选角和确认；地图上下滑动、点选节点。将手牌拖到目标松开出牌；拖回手牌区或移出战场取消，卡牌回到原位。点按状态徽记查看说明，弹窗点「关闭」返回。手机系统手势区和刘海不参与画布布局，切后台会取消拖动并暂停声音。
 - 资源根目录直接映射到 APK 的 `assets/`，卡图缩到 512×768，角色、图集和特效保留原始像素坐标，音频保持未压缩以供 Android 按文件描述符读取。没有独立乐曲文件的场景沿用桌面的环境音。
 
-### iOS 侧载版（历史版本）
+### iOS 侧载版（SideStore）
 
-本次手机端使用 Android。iOS 侧载包 `5e1138e` 使用旧版 v4 协议，不能与当前 v6 联机。保留 [SideStore 构建说明](docs/IOS_SIDESTORE.md)，不作为此次联机演示包。
+提供基于 `d73c7d1`（联机协议 v6）在 GitHub Actions `macos-latest` 构建的未签名 `arm64` IPA，可通过 SideStore 重签名侧载，并可与同版本的 Windows / Android 跨端联机（课程现场演示移动端仍默认使用 Android）：
+
+- **直接下载**：[Spire.ipa（93.29 MB）](https://github.com/liquidhelium/spire/releases/download/v0.1.0-ios/Spire.ipa) · [GitHub Release（`v0.1.0-ios`）](https://github.com/liquidhelium/spire/releases/tag/v0.1.0-ios)
+- **SHA-256**：`8ab7fafe503650c6d8953b6629e5a7b0fa43691358e642ee19a1ce4c5e2d51bf`
+- **安装与构建说明**：见 [SideStore 构建说明](docs/IOS_SIDESTORE.md)
 
 ## 当前规则内容
 
