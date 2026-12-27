@@ -144,7 +144,7 @@ Windows 和 Android 可以互相建房、加入，进行双人单场合作战斗
 
 ## 制作与素材说明
 
-项目组自行完成游戏美术、艺术设计与游戏代码，开发中使用了 AI 辅助。成员分工、代表提交、AI 涉及模块见[报告附录 G](docs/report/Spire-程序设计范式期末项目报告.pdf)。玩法参考 Mega Crit 的《Slay the Spire》。下列第三方内容的权利归各自权利人所有。
+项目组负责游戏设计、美术制作与程序开发，使用 AI 辅助生成和修改部分代码、卡图、角色立绘及动作帧。成员分工、代表提交及 AI 辅助范围见[报告附录 G](docs/report/Spire-程序设计范式期末项目报告.pdf)。玩法参考 Mega Crit 的《Slay the Spire》。下列第三方内容的权利归各自权利人所有。
 
 - 引擎与网络：[Cocos2d-x 4.0](https://github.com/cocos2d/cocos2d-x) 及 [libuv](https://github.com/libuv/libuv) 主体采用 MIT 许可；附带组件分别遵循各自许可。引擎许可随构建包提供。
 - 界面字体：本软件使用小米 [MiSans](https://hyperos.mi.com/font/zh/download/)，按小米字体许可原样嵌入；[得意黑](https://github.com/atelier-anchor/smiley-sans) 与 [Chakra Petch](https://github.com/google/fonts/tree/main/ofl/chakrapetch) 采用 SIL OFL 1.1。字体声明和 libuv 许可见 [assets/licenses](assets/licenses/)。
